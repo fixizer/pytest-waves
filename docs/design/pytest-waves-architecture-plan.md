@@ -15,7 +15,6 @@ Revision history:
   * The mutation check of the tests was added to the repository as a script (§1, §6).
   * The tests of architecture §6 were assigned to the implementation stages (architecture §7), and stage 2 was implemented. How to set up the test environment was documented (§6).
 * 2026-12-02:
-  * The documents, the scripts and the comments in the code were translated from Korean into English. The translation adds no rule that the Korean text does not have; where the Korean text was ambiguous, it keeps wording taken from a settled record in the repository.
   * The questions left after the stage 2 implementation were decided: a blocked wave has not started (architecture §2, §3 and §6; concept §9, principle 5), parking takes the nearest later wave that still has an unassigned group (architecture §2 and §6), and the difference in a run stopped with collection errors is kept (open item 11). `CLAUDE.md` now says how to handle a wrong assumption, behavior without a basis and the results of the mutation check, and that the search for the places to change covers the whole repository.
 
 ## 1. Deliverables and principles
