@@ -101,3 +101,14 @@
   * 병렬 실행에서 컨트롤러가 워커의 분류를 선언과 대조한다(2026-12-01에 고쳤다). 워커는 순서를 적용하려고 어차피 분류하므로 같은 규칙을 두 군데에 쓰게 된다.
   * 형식이 틀린 `wave_group`을 없는 것으로 보고 모듈 단위로 묶는다. 이름으로 한 Group에 묶으려던 테스트가 조용히 병렬로 실행될 수 있다.
   * 설정 키에 쓴 Wave 이름을 검사하지 않는다. `waves_continue_on_failure`의 이름이 틀리면 실패가 난 실행에서 뒤 Wave가 차단되고서야 드러난다.
+
+## 12. 패키지와 플러그인의 이름
+
+* 2026-12-01에 정했다. 배포 이름은 `pytest-waves`, import 이름은 `pytest_waves`(`src/pytest_waves/`), pytest에 등록하는 이름은 `waves`다. 테스트는 `tests/`에 둔다.
+* 기준은 더 많이 쓰는 쪽이다. pytest 공식 플러그인 틀(pytest-dev/cookiecutter-pytest-plugin)이 이 모양이다. 널리 쓰이는 플러그인 15개의 저장소를 2026-12-01에 봤다. import 이름은 15개 모두 `pytest_`로 시작한다. 등록 이름은 10개가 접두사 없는 짧은 이름이다. 테스트 디렉터리는 10개가 `tests`이고 2개가 `testing`이며 3개는 최상위 파일이다.
+  * 본 것: pytest-asyncio, pytest-bdd, pytest-benchmark, pytest-cov, pytest-django, pytest-env, pytest-forked, pytest-html, pytest-mock, pytest-order, pytest-randomly, pytest-repeat, pytest-rerunfailures, pytest-sugar, pytest-timeout.
+* 등록 이름이 `waves`이므로 pytest의 `-p no:waves`로 플러그인을 내릴 수 있고, `-p no:pytest_waves`는 통하지 않는다(pytest 9.1.1에서 확인했다). 쓰는 프로젝트에서 끄는 방법은 `--no-waves`다(5번).
+* 택하지 않은 길
+  * import 이름도 pytest-xdist처럼 접두사 없이 `waves`로 한다. 최상위에 `waves`라는 모듈이나 패키지가 있는 프로젝트에서 플러그인이 꺼지거나 import 오류가 난다(pytest 9.1.1에서 확인했다). 꺼지는 경우 `--strict-markers`가 없으면 경고 하나만 내고 통과한다. PyPI의 `waves`와 `waves-workflows`도 `waves`로 import된다.
+  * 등록 이름을 `pytest_waves`로 한다. `-p no:waves`와 `-p no:pytest_waves`가 모두 통하지만 소수 쪽이다(15개 중 5개).
+  * 테스트를 pytest-xdist처럼 `testing/`에 둔다.
