@@ -1,10 +1,10 @@
-"""The channel between the controller and the workers (architecture section 2, 통로).
+"""The channel between the controller and the workers (architecture section 2, "Channel").
 
 The workers put their classification into it, or the configuration error they
 found.  The functional tests of the other modules show what the controller
 does with an error.  Here is what they cannot show: what is in the channel
-while the run goes on, when there is a channel at all, and that nothing is
-left of it afterwards.
+while the run is in progress, when there is a channel at all, and that nothing
+of it is left afterwards.
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def test_classification_arrives_as_it_was_written(channel):
     assert read == CLASSIFICATION
     assert (type(read.waves), type(read.continue_on_failure)) == (tuple, frozenset)
     assert all(type(group) is Group for group in read.groups.values())
-    # The tests stay in the order of the worker.
+    # The tests keep the order in which the worker wrote them.
     assert list(read.groups) == list(CLASSIFICATION.groups)
 
 
@@ -78,7 +78,7 @@ def test_classification_is_there_under_its_name_only_when_it_is_complete(channel
     def fail(source, target):
         raise OSError("the file cannot get its name")
 
-    # The file is written under another name first and gets its name in one step.
+    # The file is first written under another name and then renamed in one step.
     monkeypatch.setattr(channel_module.os, "replace", fail)
 
     with pytest.raises(OSError):
@@ -99,19 +99,20 @@ def test_channel_is_a_directory_of_its_own_until_it_is_removed():
 
 
 class Watcher:
-    """Plugin of the controller of the inner run: looks into the channel that pytest-waves gave the workers.
+    """Plugin of the inner run's controller: looks into the channel that pytest-waves gave the workers.
 
-    It looks when the collection of a worker is finished, and before pytest-waves
-    does, which ends the run there if the worker found a configuration error.
+    It looks when the collection of a worker has finished, before pytest-waves
+    does: pytest-waves ends the run at that point if the worker found a
+    configuration error.
     """
 
     def __init__(self) -> None:
         self.directories: set[Path] = set()
-        #: What the controller can read of each worker then: its classification, or None for nothing.
+        #: What the controller can read for each worker at that point: its classification, or None if the worker wrote nothing.
         self.classifications: dict[str, Classification | None] = {}
         #: Or the configuration error that the worker found.
         self.errors: dict[str, str] = {}
-        #: The number of files in the channel then.
+        #: The number of files in the channel at that point.
         self.files: dict[str, int] = {}
 
     @pytest.hookimpl(optionalhook=True, trylast=True)
@@ -148,7 +149,7 @@ TESTS = """
     def test_2():
         pass
 """
-#: What the workers make of TESTS with the settings of DECLARED.
+#: The classification that the workers make of TESTS with the settings of DECLARED.
 CLASSIFIED = Classification(
     waves=("install", "web"),
     continue_on_failure=frozenset({"web"}),
@@ -181,8 +182,8 @@ def test_configuration_error_of_a_worker_is_in_the_channel_when_its_collection_i
 
     result = run("-n", "2", plugins=[watcher])
 
-    # The worker did not end with the error.  It put the error into the channel and
-    # told the controller that its collection is finished, as it does without an error.
+    # The worker did not exit with the error.  It put the error into the channel and
+    # told the controller that its collection had finished, as it does without an error.
     # The run ends with the first worker that does so.
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     assert list(watcher.errors.values()) == [NO_WAVE]
@@ -206,7 +207,7 @@ def test_id_of_a_worker_need_not_be_fit_for_the_name_of_a_file(pytester, run):
     pytester.makepyfile(test_a=TESTS)
     watcher = Watcher()
 
-    # pytest-xdist takes the id of a worker from the user, if the user gives one.
+    # pytest-xdist takes a worker's id from the user, if the user gives one.
     result = run("--dist", "load", "--tx", "popen//id=a/b", "--tx", "popen//id=c", plugins=[watcher])
 
     assert result.ret == pytest.ExitCode.OK
@@ -215,7 +216,7 @@ def test_id_of_a_worker_need_not_be_fit_for_the_name_of_a_file(pytester, run):
 
 @pytest.fixture
 def made(monkeypatch):
-    """The channels that are made while the test goes on."""
+    """The channels that are created while the test runs."""
     made = []
     create = Channel.create.__func__
 
@@ -279,7 +280,7 @@ def test_channel_is_gone_when_the_run_has_ended(pytester, run, ini, ret):
 def test_channel_is_still_there_when_the_workers_end(pytester, run):
     pytester.makeini(NO_DEFAULT)
     pytester.makepyfile(test_a=TESTS)
-    # A worker notes, when its session ends, whether its channel is there.
+    # When its session ends, a worker notes whether its channel still exists.
     pytester.makeconftest(
         """
         import os
@@ -297,7 +298,7 @@ def test_channel_is_still_there_when_the_workers_end(pytester, run):
     result = run("-n", "2")
 
     # The configuration error ends the run while the workers wait for tests.  pytest-xdist
-    # ends them when the session ends, and only after that the channel is removed.
+    # shuts them down when the session ends, and only after that is the channel removed.
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     notes = {note.name: note.read_text() for note in pytester.path.glob("ended-*")}
     assert notes == {"ended-gw0": "True", "ended-gw1": "True"}
@@ -306,7 +307,7 @@ def test_channel_is_still_there_when_the_workers_end(pytester, run):
 def test_channel_is_gone_when_a_worker_could_not_be_started(pytester):
     pytester.makeini(DECLARED)
     pytester.makepyfile(test_a=TESTS)
-    # The controller notes the directory of the channel that it gives a worker.
+    # The controller notes the channel directory that it gives each worker.
     pytester.makeconftest(
         """
         import pathlib
@@ -321,8 +322,9 @@ def test_channel_is_gone_when_a_worker_could_not_be_started(pytester):
     )
 
     # The second worker has no Python to run with.  pytest ends while it starts the
-    # session, and then it does not call the hooks that end a session.  The run is one
-    # in a process of its own: here the first worker would stay when the run is over.
+    # session, and then it does not call the session-finish hooks.  The run takes place
+    # in a separate process because, in the test's own process, the first worker would
+    # remain after the run is over.
     result = pytester.runpytest_subprocess("--dist", "load", "--tx", "popen", "--tx", "popen//python=/no/such/python")
 
     assert result.ret == pytest.ExitCode.INTERNAL_ERROR

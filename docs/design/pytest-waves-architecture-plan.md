@@ -1,112 +1,125 @@
-# pytest-waves 아키텍처 문서 작성 계획
+# Plan for writing the pytest-waves architecture document
 
-2026-11-30 수정: README가 없고 프로젝트를 오픈소스로 공개한다는 점을 반영했다. 같은 날, 설계 문서는 공개하지 않고 저장소를 둘로 나누기로 정했다(1장). 2026-12-01에 공개 인터페이스, README 초안, 아키텍처 문서를 확정하고 미결 목록을 정리했다(5장). 이 계획의 작업은 끝났고, 남은 것은 구현과 공개 준비(8장)다. 같은 날, 구성을 쓰지 않은 실행에는 개입하지 않기로 정했다(개념 4장 첫머리, 8.1). 같은 날, 저장소를 하나로 합치고 설계 문서도 공개하기로 정했다(1장. 2026-11-30의 분리 결정을 번복했다). 같은 날, 아키텍처 보강 후보를 검토해(5장 8번) 정한 것을 아키텍처 문서, README, 미결 목록에 넣고 저장소 안의 배치를 정했다(1장). 같은 날, 아키텍처 문서의 줄 수 한도를 없앴다(7장). 같은 날, Parking 중인 워커가 죽으면 대기 테스트 대신 워커의 오류를 보고하기로 정했다(미결 목록 10번). 같은 날, 패키지와 플러그인의 이름, 코드와 테스트의 자리를 정하고 뼈대를 만들었다(미결 목록 12번). 같은 날, 1단계 구현에서 나온 넷을 정했다(미결 목록 5, 6, 11번). 같은 날, 테스트의 변이 점검을 스크립트로 저장소에 두었다(1장, 6장). 같은 날, 아키텍처 문서 6절의 테스트를 구현 단계에 나누고(아키텍처 문서 7절) 2단계를 구현했다. 테스트 환경을 만드는 방법을 적었다(6장).
+Revision history:
 
-## 1. 산출물과 원칙
+* 2026-11-30: revised to reflect that there was no README yet and that the project would be released as open source. The same day, it was decided not to publish the design documents and to split the repository in two (§1).
+* 2026-12-01:
+  * The public interface, the README draft and the architecture document were settled, and the open items list was cleaned up (§5). The work of this plan is done; what remains is the implementation and the release preparation (§8).
+  * It was decided that pytest-waves leaves alone the runs that use no configuration (concept §4, opening paragraph, and concept §8.1).
+  * It was decided to merge the repositories into one and to publish the design documents as well (§1; this reversed the split decided on 2026-11-30).
+  * The candidate additions to the architecture were reviewed (§5, step 8). The decisions were put into the architecture document, the README and the open items list, and the layout of the repository was settled (§1).
+  * The line limit of the architecture document was removed (§7).
+  * It was decided that when a parked worker dies, an error is reported for the worker instead of for the waiting test (open item 10).
+  * The names of the package and the plugin and the locations of the code and the tests were decided, and the skeleton was created (open item 12).
+  * The four questions from the stage 1 implementation were decided (open items 5, 6 and 11).
+  * The mutation check of the tests was added to the repository as a script (§1, §6).
+  * The tests of architecture §6 were assigned to the implementation stages (architecture §7), and stage 2 was implemented. How to set up the test environment was documented (§6).
 
-* 산출물은 둘이다.
-  * `README.md` 초안(영어, 80줄 안): 무엇을 하는지, 사용법(공개 인터페이스), 하지 않는 것, 지원하는 판. 사용자 인터페이스는 여기 한 곳에만 적는다.
-  * `pytest-waves-architecture.md`: 개념 문서의 규칙과 확정한 결정을 어떤 구성 요소와 hook으로 지키는지. 내부만 다루고 인터페이스는 README를 가리킨다.
-* 저장소는 하나다(2026-12-01 결정. 2026-11-30의 "저장소를 둘로 나누고 설계 문서는 공개하지 않는다"를 번복했다).
-  * 코드, 테스트, `README.md`와 함께 개념 문서, 아키텍처 문서, 미결 목록, 이 계획, `check_docs.py`, `verify_order_hook.py`, `verify_interface.py`를 같은 공개 저장소에 둔다.
-  * 번복한 이유: 나눠서 얻는 것은 작업 문서를 보이지 않는 것 하나인데, 저장소 둘을 오가는 절차와 규칙(다른 저장소를 붙여 여는 방법, 참조 방향, 비공개 문서를 인용하지 않기)이 생긴다. 설계 문서가 있는 오픈소스는 대개 코드와 함께 둔다.
-  * 설계 문서는 한국어 그대로 두고 번역하지 않는다. 번복 기록과 택하지 않은 길도 그대로 공개된다.
-  * 배치(2026-12-01): `README.md`와 `CLAUDE.md`는 저장소 루트에, 설계 문서와 확인 스크립트는 `docs/design/`에 둔다. 코드는 `src/pytest_waves/`에, 테스트는 `tests/`에 둔다(미결 목록 12번). 테스트를 점검하는 스크립트(`mutation_check.py`)도 `tests/`에 둔다. 목록이 코드의 줄을 따라가서 코드, 테스트와 함께 고치기 때문이다. `CLAUDE.md`에는 문서의 위치와 문서를 고칠 때의 절차를 적는다.
-* 개념 문서나 확정한 결정에 근거가 없는 것은 넣지 않는다. 다루는 오류는 개념 문서에 있는 것(구성 오류 둘, 워커별 테스트 목록 불일치, 워커 장애)과 미결 목록 11번에 정한 것(마커의 형식, 설정 키에 쓴 Wave 이름, 두 번 선언한 Wave 이름), 미결 목록 4번에 정한 것(판정이 빠진 테스트)뿐이다.
-* 공개 인터페이스는 공개한 뒤에 바꾸기 어렵다. 그래서 가장 적게 두고, pytest 플러그인의 관례(마커 등록, 플러그인 이름이 들어간 옵션, pytest의 설정 체계)를 따른다.
-* README에 적은 것만 공개 인터페이스다. 그 밖의 것(스케줄러, 통로의 파일 형식, 모듈 구조)은 내부이며 pytest-xdist가 바뀌면 함께 바꿀 수 있다. 이 경계를 아키텍처 문서 첫머리에 적는다.
-* 하지 않는 것을 README에 밝힌다. 공개한 뒤에 범위를 작게 지키는 근거가 된다. 내용은 개념 7장과 1차에서 제외한 기록에서 가져온다.
-* 범위 밖: 1차에서 제외한 것(미결 목록 3, 4, 8, 10번)과 needs(7번), 구현, 공개 준비(8장).
+## 1. Deliverables and principles
 
-## 2. 입력
+* There are two deliverables.
+  * A `README.md` draft (at most 80 lines): what pytest-waves does, how to use it (the public interface), what it does not do and the supported versions. The user interface is documented here and nowhere else.
+  * `pytest-waves-architecture.md`: which components and hooks enforce the rules of the concept document and the settled decisions. It covers only the internals and refers to the README for the interface.
+* There is one repository (decided on 2026-12-01, reversing the 2026-11-30 decision to "split the repository in two and not publish the design documents").
+  * The concept document, the architecture document, the open items list, this plan, `check_docs.py`, `verify_order_hook.py` and `verify_interface.py` live in the same public repository as the code, the tests and `README.md`.
+  * Reason for the reversal: the only gain from splitting was keeping the working documents out of view, while it would have added procedures and rules for working across two repositories (how to open the other repository alongside, the direction of references, not quoting private documents). Open-source projects that have design documents usually keep them with the code.
+  * The records of reversed decisions and the rejected alternatives are published as they are.
+  * Layout (2026-12-01): `README.md` and `CLAUDE.md` are at the repository root, and the design documents and the verification scripts are in `docs/design/`. The code is in `src/pytest_waves/` and the tests are in `tests/` (open item 12). The script that checks the tests (`mutation_check.py`) is in `tests/` as well, because its list follows the lines of the code and is changed together with the code and the tests. `CLAUDE.md` records where the documents are and the procedure for changing them.
+* Nothing goes in without a basis in the concept document or in a settled decision. The only errors handled are those in the concept document (the two configuration errors, mismatched test lists between workers, worker crashes), those decided in open item 11 (the form of the markers, wave names used in settings, wave names declared twice) and the one decided in open item 4 (tests that are missing a verdict).
+* A public interface is hard to change after release. It is therefore kept as small as possible and follows the conventions of pytest plugins (registered markers, options whose names include the plugin name, pytest's configuration system).
+* Only what the README documents is the public interface. Everything else (the scheduler, the format of the channel files, the module structure) is internal and may change along with pytest-xdist. This boundary is stated at the top of the architecture document.
+* The README states what pytest-waves does not do. After release, this is the basis for keeping the scope small. The content comes from concept §7 and from the records of what was excluded from the first release.
+* Out of scope: what was excluded from the first release (open items 3, 4, 8 and 10), `needs` (open item 7), the implementation and the release preparation (§8).
 
-* `pytest-waves-concept.md`: 지킬 규칙
-* `pytest-waves-architecture-open-items.md`: 확정한 결정(미결 목록 1, 2, 5, 6, 9, 11번)과 제외한 기록
-* `verify_order_hook.py`: 순차 실행의 실행 근거(순서를 적용하는 자리, 구성을 쓰지 않은 실행, 구성 오류)
-* `README.md`: 2026-12-01에 확정한 공개 인터페이스
-* `verify_interface.py`: 공개 인터페이스의 실행 근거. README의 예도 돌려 본다
+## 2. Inputs
 
-순차 실행으로 확인한 것은 모두 `verify_order_hook.py`에 있다(2026-12-01). 순서를 적용하는 자리, 구성 오류, 구성을 쓰지 않은 실행, 실패 처리, 실행 계획이다. 같은 날 병렬 실행이 기대는 pytest의 동작 둘(실행하지 않은 테스트의 보고, 실행 단계에서 낸 수집 보고)을 더했다.
+* `pytest-waves-concept.md`: the rules to follow
+* `pytest-waves-architecture-open-items.md`: the settled decisions (open items 1, 2, 5, 6, 9 and 11) and the records of exclusions
+* `verify_order_hook.py`: evidence from actual runs for the sequential run (where the ordering is applied, runs that use no configuration, configuration errors)
+* `README.md`: the public interface settled on 2026-12-01
+* `verify_interface.py`: evidence from actual runs for the public interface; it also runs the examples in the README
 
-인터페이스를 확인하다 나온 것 셋을 아키텍처 문서에 넣는다(2026-12-01).
+Everything confirmed by running sequential runs is in `verify_order_hook.py` (2026-12-01): where the ordering is applied, configuration errors, runs that use no configuration, failure handling and the plan (`--waves-plan`). The same day, two pytest behaviors that parallel runs rely on were added (the reporting of tests that are not run, and a collection report issued in the run phase).
 
-* `--waves-plan`을 `-n`과 함께 주면 분산을 꺼야 한다. pytest-xdist는 설정 단계의 맨 끝에서, 분산 방식이 켜져 있고 워커 목록이 있을 때만 분산 세션을 만든다(소스로 확인했고, 2026-12-01에 2단계의 테스트가 실행으로 확인했다).
-* 실행 단계를 가로채 계획을 출력하면, 수집 오류가 있어도 계획이 출력되고 종료 코드가 1이 된다. pytest의 `--collect-only`는 같은 경우에 중단하고 종료 코드 2로 끝난다. 같은 확인을 직접 해야 한다(순차 실행으로 확인했다). 계획을 출력하는 자리는 켜짐과 꺼짐의 판정과 따로 둔다. 끈 상태나 개입하지 않는 실행에서도 테스트를 실행하지 않아야 하기 때문이다(개념 8.1).
-* 구성을 쓰지 않은 실행의 판정(개념 4장 첫머리). `waves` 선언이 없으면 스케줄러를 넣지 않는다. pytest-xdist는 워커의 수집이 끝나기 전에 스케줄러를 만들므로, 이 판단은 설정만 보고 한다. 그때도 선택된 테스트에 마커가 있으면 오류여야 하므로 워커가 그런 테스트가 있는지 알리고, 컨트롤러가 워커의 수집 완료 hook(pytest_xdist_node_collection_finished)에서 판정한다(같은 날 고쳤다. 판정은 워커가 하고 컨트롤러는 그 오류를 알린다. 미결 목록 11번). 이 hook은 수집 결과가 스케줄러로 가기 전에 불린다(소스로 확인했고, 2026-12-01에 2단계의 테스트가 실행으로 확인했다. pytest-xdist가 중단을 시작한 뒤에는 불리지 않는다는 것은 그때 알았다). 순차 실행은 `python verify_order_hook.py`로 확인한다.
+Three findings from checking the interface go into the architecture document (2026-12-01):
 
-## 3. 먼저 정할 것
+* `--waves-plan` given with `-n` must turn distribution off. pytest-xdist creates the distributed session at the very end of the configuration phase, and only when a distribution mode is enabled and there is a list of workers (confirmed in the source, and by running in the stage 2 tests on 2026-12-01).
+* If the plan is printed by intercepting the run phase, it is printed even when there are collection errors, and the exit code becomes 1. pytest's `--collect-only` stops in the same case and ends with exit code 2, so the same check has to be made explicitly (confirmed with a sequential run). The place that prints the plan is kept independent of the decision whether pytest-waves is on or off, because no tests may run even when pytest-waves is turned off or leaves the run alone (concept §8.1).
+* The decision for runs that use no configuration (concept §4, opening paragraph). Without a `waves` declaration, the scheduler is not installed. pytest-xdist creates the scheduler before the workers have finished collecting, so this decision is based on the configuration alone. Even then, a marker on a selected test must be an error, so the workers report whether there is such a test, and the controller decides in the hook for a worker's finished collection (`pytest_xdist_node_collection_finished`) (revised the same day: the workers decide, and the controller reports their error; open item 11). This hook is called before the collected tests reach the scheduler (confirmed in the source, and by running in the stage 2 tests on 2026-12-01; those tests also revealed that the hook is not called once pytest-xdist has begun to stop the run). Sequential runs are checked with `python verify_order_hook.py`.
 
-2026-11-30에 네 가지를 모두 확정했다. 1, 3, 4번은 권고대로다.
+## 3. Decisions to make first
 
-1. 인터페이스를 적는 자리. 권고는 README다. 인터페이스는 한국어 표로 먼저 확정하고, 확정한 것을 README에 영어로 적는다. 대안은 아키텍처 문서에 한국어로 두고 공개할 때 README로 옮기는 것이다.
-2. 설계 문서의 언어. 한국어로 쓰고 번역하지 않는다. README는 설계 문서를 가리키지 않게 쓴다. 2026-12-01에 설계 문서를 공개하기로 번복했지만(1장) 이 둘은 그대로 둔다. README만 읽고 쓸 수 있어야 하기 때문이다.
-3. 미결 목록의 처리. 권고는 확정한 결정(1, 2, 5, 6, 9, 11번)을 아키텍처 문서로 옮기고, 남는 것(제외한 기록 3, 4, 8, 10번과 로드맵 7번)을 결정 기록으로 남기는 것이다. 확정한 결정을 두 곳에 적지 않게 되고, 뺀 이유는 기록에 남는다. 대안은 미결 목록을 그대로 두고 아키텍처 문서가 번호로 가리키는 것이다.
-4. 병렬 실행의 근거를 실행으로 확인하는 때. 권고는 미결 목록 9번대로 구현 첫 단계의 기능 테스트에 맡기고, 아키텍처 문서에는 "실행 확인 전"이라고 표시하는 것이다. CI가 그 확인을 계속 돌린다. 대안은 문서를 쓰기 전에 확인용 테스트를 먼저 만들어 돌리는 것이다.
+All four were settled on 2026-11-30. Items 1, 3 and 4 follow the recommendations.
 
-## 4. 문서 구성
+1. Where to document the interface. The recommendation was the README: settle the interface first as a table, then write the settled interface in the README. The alternative was to keep it in the architecture document and move it to the README at release.
+2. References from the README to the design documents. The README is written so that it does not point to the design documents. On 2026-12-01 the decision not to publish the design documents was reversed (§1), but this decision stayed, because users must be able to use pytest-waves with the README alone.
+3. How to handle the open items list. The recommendation was to move the settled decisions (open items 1, 2, 5, 6, 9 and 11) into the architecture document and to keep the rest (the exclusion records 3, 4, 8 and 10 and the roadmap item 7) as a record of decisions. Settled decisions would then not be written in two places, and the reasons for the exclusions would stay on record. The alternative was to keep the open items list as it was and have the architecture document cite it by number.
+4. When to confirm the basis of the parallel run by running it. The recommendation was to leave it to the functional tests of the first implementation stage, as open item 9 says (this wording predates the split of the implementation into stages), and to mark the architecture document "not yet verified by running". CI keeps running those checks. The alternative was to build and run verification tests before writing the documents.
+
+## 4. Document structure
 
 README.md
 
-| 부분 | 적을 것 | 근거 |
+| Part | Content | Basis |
 | --- | --- | --- |
-| 소개 | Wave, Group, Barrier로 무엇을 하는지 한 단락 | 개념 1장 |
-| 사용법 | Wave 선언, Wave와 Group 지정, 옵션 둘(실행 계획 출력, 비활성화), 짧은 예 | 개념 4장, 8장, 미결 11번 |
-| 동작 요약 | 실패 처리, 순차 실행과 병렬 실행 | 개념 5장, 6장 |
-| 하지 않는 것 | 책임 밖인 것, 1차에서 제외한 것 | 개념 7장, 미결 3, 4, 5, 10번 |
-| 지원하는 판 | Python, pytest, pytest-xdist(선택 의존) | 8장에서 정한다 |
+| Introduction | One paragraph on what pytest-waves does with waves, groups and barriers | Concept §1 |
+| Usage | Declaring waves, assigning waves and groups, the two options (printing the plan, turning pytest-waves off), a short example | Concept §4, §8; open item 11 |
+| Behavior | Failure handling, sequential and parallel runs | Concept §5, §6 |
+| What it does not do | What is outside its responsibility, what was excluded from the first release | Concept §7; open items 3, 4, 5 and 10 |
+| Supported versions | Python, pytest, pytest-xdist (optional dependency) | To be decided in §8 |
 
 pytest-waves-architecture.md
 
-| 절 | 적을 것 | 근거 |
+| Section | Content | Basis |
 | --- | --- | --- |
-| 1. 경계 | 공개 인터페이스는 README, 여기는 내부. pytest-xdist는 선택 의존 | 1장의 원칙 |
-| 2. 구성 요소 | 분류, Wave 상태, 순서와 건너뜀, 스케줄러, 통로. 요소마다 맡는 일 한두 줄 | 개념 5장, 6장, 미결 1, 2, 5번 |
-| 3. 실행 흐름 | 순차 실행, 병렬 실행, 중단과 워커 장애를 각각 몇 단계로 | 개념 3장, 5장, 6장 |
-| 4. pytest와 pytest-xdist에 닿는 곳 | 쓰는 hook과 스케줄러 인터페이스 목록. 줄마다 공개된 것인지와 확인 상태(실행 확인, 소스 확인) | 미결 1, 2, 9번 |
-| 5. 소스 구조 | 모듈과 각 모듈이 맡는 구성 요소 | 2절 |
-| 6. 기능 테스트 | pytest의 pytester로 쓰는 테스트 목록: 개념의 규칙별 테스트, 미결 9번의 가정을 거치는 테스트 | 개념 전체, 미결 9번 |
-| 7. 구현 순서 | 순차 실행, 병렬 수집과 분류, 스케줄러, 판정과 워커, 워커 장애 | 5절, 6절 |
-| 8. 개념 대조 | 개념의 규칙마다 담당 구성 요소 | 개념 전체 |
+| 1. Boundaries | The public interface is in the README; this document covers the internals. pytest-xdist is an optional dependency | The principles in §1 of this plan |
+| 2. Components | Classification, wave state, ordering and skipping, scheduler, channel. One or two lines on what each component does | Concept §5, §6; open items 1, 2 and 5 |
+| 3. Execution flow | Sequential runs, parallel runs, and stopping and worker crashes, each in a few steps | Concept §3, §5, §6 |
+| 4. Integration points with pytest and pytest-xdist | The hooks and the scheduler interface used. For each row, whether it is public and its verification status (verified by running, verified from source) | Open items 1, 2 and 9 |
+| 5. Source layout | The modules and the components each one covers | Architecture §2 |
+| 6. Functional tests | The tests to write with pytest's pytester: tests for each rule of the concept, and tests that exercise the assumptions of open item 9 | The whole concept; open item 9 |
+| 7. Implementation order | Sequential run, parallel collection and classification, scheduler, verdicts and workers, worker crashes | Architecture §5, §6 |
+| 8. Concept cross-check | The responsible component for each rule of the concept | The whole concept |
 
-구성 요소 가운데 분류, Wave 상태, 순서와 건너뜀은 순차 실행과 병렬 실행이 함께 쓴다. 스케줄러와 통로만 병렬 전용이고, pytest-xdist가 없으면 쓰지 않는다.
+Of the components, classification, wave state, and ordering and skipping are shared by sequential and parallel runs. Only the scheduler and the channel are specific to parallel runs, and they are not used without pytest-xdist.
 
-## 5. 작업 순서
+## 5. Work steps
 
-1. 3장의 1, 3, 4번을 정한다(승인).
-2. 공개 인터페이스 최소안을 한국어 표로 내고 확정한다(승인). 이름이 pytest와 pytest-xdist의 옵션, 마커, 설정 키와 겹치지 않는지 본다. 설정을 pytest의 설정 체계로 받으면 ini 계열 파일도 그대로 쓸 수 있으므로, 미결 목록 5번의 "지원하지 않는 위치" 항목을 없앨지도 여기서 정한다. 2026-12-01에 확정했다. 최소안(`pytest-waves-interface.md`)은 README에 옮기고 지웠다. 확정하면서 정한 것은 미결 목록 5번과 11번에 적었다.
-3. README 초안을 쓴다. `python verify_interface.py`가 README의 줄 수, 공개 이름, 예를 확인한다.
-4. 아키텍처 문서 초안을 쓴다. 순차 실행 부분은 실행으로 확인한 것만 적고, 확인 스크립트를 함께 낸다(`verify_order_hook.py`에 차단 건너뜀과 구성 오류 확인을 같은 방식으로 더한다). 병렬 부분은 미결 목록 1, 2번을 옮기고 확인 상태를 표시한다. 2026-12-01에 초안을 냈다.
-5. 6장의 방법으로 검증한다.
-6. 필수만 남았는지 검토한다. 개념과 결정에 없는 조치나 세부가 들어갔으면 지운다.
-7. 확정하고(승인), 3장 3번의 결정대로 미결 목록을 정리한다. 2026-12-01에 했다. 미결 목록 1, 2, 5, 6, 9, 11번은 번호를 남기고 규칙 문장만 지웠다. 아키텍처 문서가 이 번호들을 근거로 가리키기 때문이다.
-8. 보강 후보를 검토한다. 2026-12-01에 했다. 통로, 워커 상태, 장애와 중단, pytest-xdist 호환성의 네 후보와 그 밖의 누락을 pytest-xdist 3.8.0과 개발 판의 소스에 대조했다. 결과와 반영한 것은 `pytest-waves-architecture-review.md`에 있다.
+1. Decide items 1, 3 and 4 of §3 (approval).
+2. Present a minimal public interface as a table and settle it (approval). Check that no name collides with an option, marker or setting of pytest or pytest-xdist. Since reading the settings through pytest's configuration system allows ini-style files as well, also decide here whether to drop the "unsupported locations" entry of open item 5. Settled on 2026-12-01. The minimal proposal (`pytest-waves-interface.md`) was moved into the README and deleted. What was decided while settling it is recorded in open items 5 and 11.
+3. Write the README draft. `python verify_interface.py` checks the README's line count, public names and examples.
+4. Write the architecture document draft. For sequential runs, write only what was confirmed by running, and provide verification scripts along with it (add checks for skipping blocked tests and for configuration errors to `verify_order_hook.py` in the same way). For parallel runs, carry over open items 1 and 2 and mark the verification status. The draft was presented on 2026-12-01.
+5. Verify the documents with the methods of §6.
+6. Review whether only the essentials remain. Remove any measures or details that are not in the concept or the decisions.
+7. Settle the drafts (approval), and clean up the open items list as decided in §3, item 3. Done on 2026-12-01. Open items 1, 2, 5, 6, 9 and 11 kept their numbers, and only their rule statements were removed, because the architecture document cites these numbers as its basis.
+8. Review the candidate additions. Done on 2026-12-01. Four candidates (the channel, worker states, crashes and stops, pytest-xdist compatibility) and other omissions were checked against the sources of pytest-xdist 3.8.0 and the development version. The results and what was adopted are in `pytest-waves-architecture-review.md`.
 
-## 6. 검증 방법
+## 6. Verification methods
 
-* 스크립트는 `docs/design`에 있고 자기 위치를 기준으로 문서를 찾는다. 아래 명령은 그 디렉터리에서 돌리는 것으로 적었다. 다른 곳에서는 경로를 붙여 돌린다.
-* 기계 점검: `python check_docs.py`를 돌린다. 개념 문서와 같은 디렉터리의 다른 `pytest-waves-*.md`(이 계획, 아키텍처 문서)의 참조와 인용도 본다(2026-11-30에 고쳤다).
-* 개념 대조: 개념 문서의 규칙 문장("한다", "하지 않는다")마다 담당 구성 요소가 있는지, 구성 요소와 hook마다 근거가 되는 개념 절이나 결정이 있는지 양쪽으로 본다. 근거가 없는 것은 지운다. 결과는 아키텍처 문서 8절에 남긴다.
-* README 대조: README의 사용법, 동작 요약, 하지 않는 것이 개념 문서와 어긋나지 않는지, README의 이름과 아키텍처 문서가 쓰는 이름이 같은지 읽어 본다. README의 줄 수, 공개 이름, 예와 설계 문서가 쓰는 이름은 `python verify_interface.py`가 확인한다. README는 저장소 루트에서 찾고, 없으면 틀린 것으로 센다(2026-12-01에 고쳤다. 전에는 없으면 건너뛰었다).
-* 실행 확인: 순차 실행 부분은 확인 스크립트를 돌린다. 병렬 부분은 3장 4번의 결정을 따른다.
-* 테스트 환경(2026-12-01, 2단계 구현): 가상 환경에 만든다. 저장소 루트에서 `python -m venv .venv`로 만들어 켜고 `pip install -e . pytest-xdist`로 설치한 뒤 `python -m pytest`를 돌린다. pytest-xdist는 플러그인에는 선택 의존이지만 `tests/`에는 필요하다. 병렬 실행의 테스트가 워커를 실제로 띄우기 때문이다. 없으면 `tests/conftest.py`가 테스트를 시작하지 않고 까닭을 알린다. 건너뛰게 두면 병렬 부분을 보지 않은 실행이 통과로 보인다.
-  * 다른 판은 가상 환경을 따로 만들어 판을 적어 설치한다. 예: `pip install -e . pytest==9.1.1 pytest-xdist==3.8.0`. pytest-xdist 개발 판은 `pip install -e . git+https://github.com/pytest-dev/pytest-xdist`로 설치한다. 판을 올릴 때마다 돌린다(미결 목록 9번). 돌려 본 판은 아키텍처 문서 7절에 적는다.
-  * pytest-xdist가 없는 환경에서 플러그인이 올라오는지는 `tests/`가 pytest-xdist를 내린 실행(`-p no:xdist`)으로 본다.
-* 테스트 점검(2026-12-01, 1단계 구현 뒤): `tests/`의 기능 테스트가 구현의 변화를 알아채는지는 변이 점검으로 본다. 저장소 루트에서 `python tests/mutation_check.py`를 돌린다. `src/`의 사본에서 구현의 규칙을 하나씩 깨뜨리고 그 사본으로 테스트를 돌려, 테스트가 모두 통과한 변화를 알린다. 변화의 목록과 결과를 읽는 방법은 스크립트 첫머리에 있다. 1단계에서는 변화 스물아홉 가지로 돌렸고, 드러난 빈 곳에 테스트 셋과 경우 하나를 더했다. 2단계에서는 스물두 가지를 더해 쉰여섯 가지로 돌렸다(2026-12-01). 처음 더한 열일곱 가지는 테스트가 모두 알아챘다. 나머지 다섯은 목록에 없던 변화로, 구현 뒤에 코드와 문서를 따로 검토해 찾았고 테스트 여덟과 함께 더했다(pytest-waves-architecture-review.md 9절). 목록에 없는 변화는 이 점검이 알려 주지 않는다. 병렬 실행의 테스트가 워커를 띄우므로 전체를 도는 데 30분쯤 걸린다. 고친 곳만 볼 때는 이름의 낱말을 줘서 골라 돌린다. pytest-xdist의 판에 따라 드러나는 방식이 다른 변화(워커가 구성 오류를 직접 내는 것)는 개발 판으로도 돌렸다.
+* The scripts are in `docs/design` and find the documents relative to their own location. The commands below are written to be run from that directory; from elsewhere, give the path to the script.
+* Mechanical check: run `python check_docs.py`. It also checks the references and quotations in the other `pytest-waves-*.md` files in the directory of the concept document (for example, this plan and the architecture document) (revised on 2026-11-30).
+* Concept cross-check: check in both directions that every rule statement of the concept document (a statement of what pytest-waves does or does not do) has a responsible component, and that every component and hook has a concept section or a decision as its basis. Remove anything without a basis. The result is kept in architecture §8.
+* README cross-check: read the README to check that its usage, its behavior summary and its list of what pytest-waves does not do are consistent with the concept document, and that it uses the same names as the architecture document. `python verify_interface.py` checks the README's line count, public names and examples, and the names used in the design documents. It looks for the README at the repository root and counts a missing README as a failure (revised on 2026-12-01; previously, a missing README was skipped).
+* Confirmation by running: for sequential runs, run the verification scripts. For parallel runs, follow the decision in §3, item 4.
+* Test environment (2026-12-01, stage 2 implementation): use a virtual environment. At the repository root, create it with `python -m venv .venv`, activate it, install with `pip install -e . pytest-xdist` and run `python -m pytest`. pytest-xdist is an optional dependency of the plugin but is required by `tests/`, because the parallel-run tests actually start workers. Without it, `tests/conftest.py` refuses to start the tests and says why. Skipping those tests instead would make a run that never checked the parallel part look like a pass.
+  * For other versions, create a separate virtual environment and install pinned versions, for example `pip install -e . pytest==9.1.1 pytest-xdist==3.8.0`. Install the pytest-xdist development version with `pip install -e . git+https://github.com/pytest-dev/pytest-xdist`. Run the tests whenever a version is raised (open item 9). Record the versions that were run in architecture §7.
+  * Whether the plugin loads without pytest-xdist is checked in `tests/` with a run that disables pytest-xdist (`-p no:xdist`).
+* Checking the tests (2026-12-01, after the stage 1 implementation): a mutation check shows whether the functional tests in `tests/` detect changes in the implementation. Run `python tests/mutation_check.py` from the repository root. It breaks one rule of the implementation at a time in a copy of `src/`, runs the tests against that copy and reports the changes for which all tests passed. The list of changes and how to read the results are at the top of the script. The check cannot report changes that are not in its list. Because the parallel-run tests start workers, a full run takes about 30 minutes. To check only the part of the implementation you edited, select the matching changes by passing words from their names. Changes whose effect shows differently depending on the pytest-xdist version (a worker raising a configuration error itself) were also run against the development version.
 
-## 7. 확정 조건
+## 7. Conditions for settling
 
-* `check_docs.py` 문제 없음
-* 개념 대조에 빈칸이 없고, 근거 없는 구성 요소나 hook이 없음
-* README 80줄 이내
-* 승인
+* `check_docs.py` reports no problems
+* The concept cross-check has no gaps, and no component or hook lacks a basis
+* The README is at most 80 lines
+* Approval
 
-아키텍처 문서의 줄 수 한도(150줄 이내)는 2026-12-01에 없앴다. 숫자에 근거가 없었다. 한도를 지키려고 새 문장을 긴 줄에 이어 붙이고 관련 없는 항목을 한 줄에 합치게 돼, 분량은 재지 못하고 형태만 망가뜨렸다. 필수만 남기는 일은 1장의 원칙(근거가 없는 것은 넣지 않는다)과 6장의 개념 대조가 한다. README의 한도는 둔다. 사용자가 읽는 분량을 지키는 뜻이 있고 `verify_interface.py`가 확인한다.
+The line limit of the architecture document (at most 150 lines) was removed on 2026-12-01. The number had no basis. Keeping to it meant appending new sentences to long lines and merging unrelated items into one line, so the line count no longer measured the amount of content and only damaged the form. Keeping only the essentials is the job of the principle in §1 (nothing goes in without a basis) and of the concept cross-check in §6. The README limit stays: it keeps what users have to read short, and `verify_interface.py` checks it.
 
-## 8. 공개 준비 (이 계획의 범위 밖)
+## 8. Release preparation (outside the scope of this plan)
 
-잊지 않도록 적어 둔다. 공개 전에 따로 한다.
+Noted here so that it is not forgotten. It is done separately before release.
 
-* 라이선스. 권고는 MIT다. pytest, pytest-xdist와 같다.
-* 지원하는 판을 정하고 패키징한다. 이름과 플러그인 등록은 2026-12-01에 정했고(미결 목록 12번), `pyproject.toml`에는 그것만 적었다. 판 번호(지금은 `1.0.dev0`), 작성자, 저장소 주소도 이때 채운다.
-* CI(Linux, Windows). pytest-xdist는 가장 낮은 지원 판, 최신 판, 개발 판으로 돌린다(2026-12-01 검토). 변경 기록, 기여 안내.
-* PyPI 이름. 2026-11-30 검색에서는 `pytest-waves`라는 프로젝트가 나오지 않았다. 등록 직전에 다시 확인한다.
+* License. MIT is recommended, the same license as pytest and pytest-xdist.
+* Decide the supported versions and package the project. The names and the plugin registration were decided on 2026-12-01 (open item 12), and `pyproject.toml` contains only those. The version number (currently `1.0.dev0`), the author and the repository URL are filled in at this point.
+* CI (Linux, Windows). Run against the lowest supported, the latest and the development version of pytest-xdist (2026-12-01 review). A changelog and a contribution guide.
+* PyPI name. A search on 2026-11-30 found no project named `pytest-waves`. Check again right before registering.

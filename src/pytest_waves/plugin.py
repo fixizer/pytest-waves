@@ -4,10 +4,10 @@ It registers the options, the settings and the markers, puts the tests in wave
 order, skips the tests of blocked waves and prints the plan.  This is the
 sequential run, stage 1 of section 7 in docs/design/pytest-waves-architecture.md.
 
-Of the parallel run with pytest-xdist there is stage 2: the workers put their
-classification into the channel, and the controller ends the run with a
-configuration error they found.  The distribution of the tests and the
-verdicts for the waves come with the later stages.
+Of the parallel run with pytest-xdist, stage 2 is done: the workers put their
+classification into the channel, and if they found a configuration error, the
+controller ends the run with it.  The distribution of the tests and the
+verdicts for the waves come with later stages.
 """
 from __future__ import annotations
 
@@ -23,8 +23,8 @@ from pytest_waves.state import WaveState
 if TYPE_CHECKING:
     from xdist.workermanage import WorkerController
 
-#: Where a worker of a parallel run finds the directory of the channel in its input,
-#: and the number that the controller gave it.
+#: The keys under which a worker of a parallel run finds, in its input, the directory
+#: of the channel and the number that the controller gave it.
 _CHANNEL = "waves_channel"
 _WORKER = "waves_worker"
 
@@ -60,13 +60,13 @@ def pytest_configure(config: pytest.Config) -> None:
         "wave_group(name=None, *, by=None): put the test in the group of this name, "
         'or group the tests by="module" (the default), "class" or "function".',
     )
-    # The plan comes from a sequential run, also when pytest-xdist is asked to
-    # distribute the tests.  pytest-xdist makes its distributed session in a
+    # The plan comes from a sequential run, even when pytest-xdist is asked to
+    # distribute the tests.  pytest-xdist creates its distributed session in a
     # later implementation of this hook, and only when the mode is not "no".
-    # There is no such option without pytest-xdist.
+    # Without pytest-xdist there is no dist option, so the default "no" applies.
     if config.getoption("waves_plan") and config.getoption("dist", "no") != "no":
         config.option.dist = "no"
-    # Turned off, pytest-waves registers its markers and settings and does nothing else.
+    # When turned off, pytest-waves registers its markers and settings and does nothing else.
     if not config.getoption("no_waves"):
         config.stash[_run_key] = run = _Run(config)
         config.pluginmanager.register(run)
@@ -75,18 +75,19 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 class _Run:
-    """Order and blocking in a process that collects the tests and runs them.
+    """Ordering and blocking in a process that collects the tests and runs them.
 
     That is the sequential run, or one worker of a parallel run.
     """
 
     def __init__(self, config: pytest.Config) -> None:
-        #: None before collection has finished, and in a run that pytest-waves leaves alone.
+        #: None before collection has finished, in a run that pytest-waves leaves alone, and in
+        #: a worker that found a configuration error.
         self.classification: Classification | None = None
         self._state: WaveState | None = None
         # pytest-xdist gives a worker its input before it configures the plugins.
         workerinput = getattr(config, "workerinput", None)
-        #: The number of the worker that this process is in a parallel run.  None in every other process.
+        #: The worker number of this process in a parallel run.  None in every other process.
         self.worker: int | None = None if workerinput is None else workerinput[_WORKER]
         self._channel = None if workerinput is None else Channel(workerinput[_CHANNEL])
 
@@ -97,18 +98,18 @@ class _Run:
         This is the very end of collection.  Every other reordering, such as
         --ff, is done by now and cannot move a test out of its wave.  A worker
         of a parallel run has not yet told the controller that it has finished
-        its collection: pytest-xdist does that in an implementation of this
-        hook that comes later.  So the controller finds in the channel what
-        the worker puts there now.
+        its collection: pytest-xdist does that in a later implementation of
+        this hook.  So when the controller reads the channel, it finds what the
+        worker writes there now.
         """
         try:
             self.classification = classify(session.config, session.items)
         except pytest.UsageError as error:
             if self.worker is None:
                 raise
-            # Every worker finds the error, and to the controller of pytest-xdist 3.8.0 a worker
-            # that ends with it is only a worker that has ended.  So the worker goes on, and the
-            # controller ends the run with the error, once.
+            # Every worker finds the error, and the controller of pytest-xdist 3.8.0 sees a worker
+            # that exits with it only as a worker that has exited.  So the worker carries on, and
+            # the controller ends the run with the error, once.
             self._channel.write_configuration_error(self.worker, str(error))
             return
         if self.classification is not None:
@@ -119,7 +120,7 @@ class _Run:
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_setup(self, item: pytest.Item) -> None:
-        """Skip the test of a blocked wave before any of its fixtures is set up.
+        """Skip a test of a blocked wave before any of its fixtures are set up.
 
         The tests are in wave order, so the waves before this one have finished.
         """
@@ -145,7 +146,7 @@ _run_key = pytest.StashKey[_Run]()
 
 
 class _Controller:
-    """The controller of a parallel run, as far as stage 2 goes.
+    """The controller of a parallel run, as far as stage 2 of section 7 goes.
 
     pytest-xdist calls these hooks in the process that distributes the tests
     and nowhere else, so in a sequential run nothing here is used.  Without
@@ -160,39 +161,39 @@ class _Controller:
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_configure_node(self, node: WorkerController) -> None:
-        """Tell a worker that is about to start where the channel is and which number it has there."""
+        """Tell a worker that is about to start where the channel is and which number it has."""
         if self._channel is None:
             self._channel = Channel.create()
-            # pytest runs this after the hooks that end the session, in which pytest-xdist ends the
-            # workers.  It runs it as well when the session failed to start and those hooks are left out.
+            # pytest runs this cleanup after the session-finish hooks, in which pytest-xdist shuts down
+            # the workers.  It also runs it when the session failed to start and those hooks were skipped.
             self._config.add_cleanup(self._channel.remove)
         node.workerinput[_CHANNEL] = str(self._channel.directory)
-        # The number tells the files of the worker from those of the others.  Its id does not
-        # serve for that: the user may have chosen it, and then it need not be fit for a file name.
+        # The number tells the files of the worker apart from those of the others.  Its id cannot
+        # serve that purpose: the user may have chosen it, and then it need not be a valid file name.
         node.workerinput[_WORKER] = self._workers
         self._workers += 1
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_xdist_node_collection_finished(self, node: WorkerController, ids: Sequence[str]) -> None:
-        """End the run with the configuration error that the worker found.
+        """End the run with the configuration error that the worker found, if any.
 
         pytest-xdist calls this before it hands the tests of the worker to its
         scheduler, so no test has run.  A run without a declaration of waves
         comes here as well: pytest-waves does not distribute its tests, but a
-        marker on one of them is an error all the same.
+        marker on one of them is still an error.
 
         pytest-xdist does not call this once it has begun to stop the run, as
-        it does for -x after a collection error.  The run then ends as stopped
-        and the configuration error is not told (open items 11).
+        it does for -x after a collection error.  The run then ends as stopped,
+        and the configuration error is not reported (open item 11).
         """
         self._channel.read_classification(node.workerinput[_WORKER])
 
 
 def _put_in_order(items: list[pytest.Item], classification: Classification) -> None:
-    """Sort the tests by wave and, inside a wave, group after group.
+    """Sort the tests by wave and, within a wave, group after group.
 
-    A group stands where its first test stood.  The tests of a group keep the
-    order pytest gave them.
+    Each group takes the place of its first test.  The tests of a group keep
+    the order pytest gave them.
     """
     wave_index = {wave: index for index, wave in enumerate(classification.waves)}
     first: dict[Group, int] = {}
@@ -208,10 +209,10 @@ def _put_in_order(items: list[pytest.Item], classification: Classification) -> N
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtestloop(session: pytest.Session) -> bool | None:
-    """Print the plan in place of running the tests.
+    """Print the plan instead of running the tests.
 
     This does not depend on what else pytest-waves does in the run: with
-    --waves-plan no test is run, also when pytest-waves is turned off or leaves
+    --waves-plan no test runs, even when pytest-waves is turned off or leaves
     the run alone.  There is no plan then, and one line says why.
     """
     config = session.config

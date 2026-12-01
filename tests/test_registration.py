@@ -36,12 +36,12 @@ def test_plugin_works_without_pytest_xdist(pytester, run):
         """
     )
 
-    # Without pytest-xdist nothing knows the hooks of pytest-xdist that pytest-waves implements.
+    # Without pytest-xdist, nothing knows the pytest-xdist hooks that pytest-waves implements.
     result = run("-p", "no:xdist")
 
     assert result.ret == pytest.ExitCode.OK
     assert result.order == ["test_it.py::test_first", "test_it.py::test_second"]
-    # Nor is there the option of pytest-xdist that pytest-waves looks at for the plan.
+    # Nor does the pytest-xdist option that pytest-waves checks for the plan exist.
     assert list(run("--waves-plan", "-p", "no:xdist").plan) == ["first", "second"]
 
 

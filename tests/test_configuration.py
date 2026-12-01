@@ -1,11 +1,11 @@
-"""Configuration (architecture section 6, 구성).
+"""Configuration (architecture section 6, "Configuration").
 
 The four configuration errors end the run during collection.  A run that uses
 no setting and no marker is left alone, and so is every run with --no-waves.
 
 In a parallel run the workers collect the tests.  Each of them finds the
-configuration error, and the controller ends the run with it before a test is
-run.
+configuration error, and the controller ends the run with it before any test
+runs.
 """
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ def test_configuration_error_ends_the_run_during_collection(pytester, run, ini, 
 
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     assert result.order == []
-    # The error is told once.  It names the test or the setting and what is wrong with it.
+    # The error is reported once.  It names the test or the setting and what is wrong with it.
     assert len(result.errors) == 1
     assert all(part in result.errors[0] for part in message), result.errors[0]
 
@@ -132,7 +132,7 @@ def test_run_without_settings_and_markers_is_left_alone(pytester, run):
 
     # The order after --ff is the one pytest gives without the plugin.  In a parallel run
     # pytest-xdist distributes the tests as it does without the plugin: with four tests
-    # and two workers, the first two of that order to one worker and the rest to the other.
+    # and two workers, the first two in that order go to one worker and the rest to the other.
     orders = [[A2, B2], [B1, A1]] if run.parallel else [[B1, A1, A2, B2]]
     assert run("--ff").worker_orders == run("--ff", "-p", "no:waves").worker_orders == orders
 
@@ -149,9 +149,9 @@ def test_run_with_a_setting_is_not_left_alone(pytester, run):
     run()
 
     # The same tests as above.  Now each module is a group and its tests stay together.
-    # In a parallel run the workers put the tests in this order as well.  Until the
-    # scheduler of stage 3 pytest-xdist distributes them, two that follow each other to
-    # a worker, which here are the two tests of a module.
+    # In a parallel run the workers put the tests in this order as well.  Until stage 3
+    # of section 7 adds the scheduler, pytest-xdist sends two consecutive tests to each
+    # worker, which here are the two tests of a module.
     orders = [[A1, A2], [B1, B2]] if run.parallel else [[B1, B2, A1, A2]]
     assert run("--ff").worker_orders == orders
 

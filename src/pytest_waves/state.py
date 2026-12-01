@@ -14,25 +14,26 @@ class WaveState:
         self._waves = list(waves)
         self._continue_on_failure = frozenset(continue_on_failure)
         self._failed: set[str] = set()
-        # One verdict for each wave that has got one, in the order of the waves:
+        # One verdict for each wave that has received one, in wave order:
         # None to run the wave, or the wave that caused its block.
         self._verdicts: list[str | None] = []
 
     def add_report(self, wave: str, report: pytest.TestReport) -> None:
         """Take a report of a test of ``wave``.
 
-        A failed report makes the wave fail, be it from setup, call or
-        teardown.  Reports of skips and expected failures are not failed.
+        A failed report makes the wave fail, whether it comes from setup, call
+        or teardown.  Reports of skips and expected failures do not count as failed.
         """
         if report.failed:
             self._failed.add(wave)
 
     def blocked_by(self, wave: str) -> str | None:
-        """Give the verdict for ``wave``: None to run it, or the wave that caused its block.
+        """Return the verdict for ``wave``: None to run it, or the wave that caused its block.
 
-        Ask when the waves before it have finished.  The first call settles the
-        verdict of the wave, and of every wave before it, from the reports
-        taken until then.  A verdict does not change afterwards.
+        Call this only after the waves before ``wave`` have finished.  The
+        first call settles the verdict of the wave, and of every wave before
+        it, from the reports taken until then.  A verdict does not change
+        afterwards.
         """
         index = self._waves.index(wave)
         while len(self._verdicts) <= index:

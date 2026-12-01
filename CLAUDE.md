@@ -1,35 +1,35 @@
-# pytest-waves 작업 안내
+# Working on pytest-waves
 
-이 저장소에서 일할 때 따르는 절차다. Claude Code와 사람이 같은 절차를 따른다.
+These are the procedures for working in this repository. Claude Code and human contributors follow the same procedures, and every rule below is mandatory.
 
-## 문서
+## Documents
 
-* `README.md`: 공개 인터페이스. 설정 키, 마커, 옵션은 여기에만 적는다.
-* `docs/design/pytest-waves-concept.md`: 지킬 규칙
-* `docs/design/pytest-waves-architecture.md`: 규칙을 지키는 구성 요소와 hook, 기능 테스트 목록, 구현 순서
-* `docs/design/pytest-waves-architecture-open-items.md`: 결정의 근거, 택하지 않은 길, 1차에서 뺀 것
-* `docs/design/pytest-waves-architecture-review.md`: 2026-12-01 보강 후보 검토. 구현하면서 확인할 것이 6절에, 단계마다 확인한 것이 9절에 있다
-* `docs/design/pytest-waves-architecture-plan.md`: 문서 작성 기록, 검증 방법, 공개 준비
+* `README.md`: the public interface. Describe the setting keys, markers and options here and nowhere else; other files only refer to them by the names the README uses.
+* `docs/design/pytest-waves-concept.md`: the rules that pytest-waves must follow.
+* `docs/design/pytest-waves-architecture.md`: the components and hooks that enforce the rules, the list of functional tests and the implementation order.
+* `docs/design/pytest-waves-architecture-open-items.md`: the rationale for the decisions, the rejected alternatives and what was left out of the first release.
+* `docs/design/pytest-waves-architecture-review.md`: the 2026-12-01 review of candidate additions to the architecture. Section 6 lists what to verify during implementation; section 9 records what each stage verified.
+* `docs/design/pytest-waves-architecture-plan.md`: the record of how the documents were written, the verification methods and the release preparation.
 
-## 구현할 때
+## When implementing
 
-* 코드는 `src/pytest_waves/`에, 테스트는 `tests/`에 둔다.
-* 테스트 환경은 가상 환경에 만든다. `python -m venv .venv`로 만들어 켜고, `pip install -e . pytest-xdist`로 설치한 뒤 `python -m pytest`로 테스트를 돌린다. pytest-xdist가 없으면 테스트가 시작하지 않는다. 다른 판으로 돌리는 방법은 계획 문서 6장에 있다.
-* 아키텍처 문서 7절의 순서로 한다. 단계마다 6절의 해당 테스트(7절의 표)를 먼저 쓰고, 그것이 통과해야 끝난다.
-* 개념 문서나 확정한 결정에 근거가 없는 동작은 넣지 않는다. 필요하면 먼저 문서에서 정한다.
-* 아키텍처 문서의 "소스 확인"은 실행으로 확인하지 않은 것이다. pytest-xdist가 설치된 환경에서 기능 테스트로 확인한다.
-* 실행해 보니 "소스 확인"의 가정이 틀렸으면 멈추고 보고한다. 코드보다 문서를 먼저 고친다.
-* 테스트가 구현의 변화를 알아채는지는 변이 점검으로 확인한다. `python tests/mutation_check.py`가 구현의 규칙을 하나씩 깨뜨린 사본으로 테스트를 돌린다. 단계의 테스트가 통과한 뒤에 돌리고, 알아채지 못한 변화가 나오면 테스트를 더한다. 코드를 고치면 스크립트의 목록도 맞춰 고친다. 전체는 30분쯤 걸리고, 이름의 낱말을 주면 골라 돌린다.
+* Put code in `src/pytest_waves/` and tests in `tests/`.
+* Set up the test environment in a virtual environment: create it with `python -m venv .venv`, activate it, install with `pip install -e . pytest-xdist`, then run the tests with `python -m pytest`. Without pytest-xdist, the tests do not start. Section 6 of the plan document explains how to run them against other versions.
+* Implement in the order given in section 7 of the architecture document. For each stage, first write the stage's tests from section 6 (the table in section 7 assigns them to stages). A stage is finished only when those tests pass.
+* Do not add behavior that has no basis in the concept document or in a settled decision. If such behavior is needed, settle it in the documents first.
+* Statements marked "verified from source" in the architecture document have not been confirmed by running the code. Confirm them with functional tests in an environment where pytest-xdist is installed.
+* If running shows that a "verified from source" assumption is wrong, stop and report it. Fix the documents before the code.
+* Use the mutation check to determine whether the tests detect changes in the implementation. `python tests/mutation_check.py` runs the tests against copies of the implementation, each of which breaks one rule. Run it after the stage's tests pass, and add tests for every change that goes undetected. When you change the code, update the script's list to match. A full run takes about 30 minutes; pass words from the entry names to run only the matching entries.
 
-## 문서를 고칠 때
+## When changing the documents
 
-1. 고치기 전에 같은 내용을 적은 자리를 모두 찾는다(개념 문서, 아키텍처 문서, 미결 목록, README, 스크립트).
-2. 고친 뒤 아래를 돌린다. 모두 통과해야 한다.
-   * `python docs/design/check_docs.py`: 문서 사이의 참조와 인용
-   * `python docs/design/verify_interface.py`: README의 줄 수, 공개 이름, 예. 설계 문서가 쓰는 이름
-   * `python docs/design/verify_order_hook.py`: 순차 실행의 규칙
-   * `python -m pytest`: README를 고쳤을 때. README의 예를 플러그인으로 돌리는 테스트가 있다
-3. README는 80줄을 넘기지 않는다. 아키텍처 문서에는 줄 수 한도가 없고, 근거(개념 절이나 미결 목록 번호)가 있는 것만 적는다.
-4. 번복한 결정과 택하지 않은 길은 지우지 않고 미결 목록에 남긴다.
+1. Before changing anything, find every place that states the same thing: the concept document, the architecture document, the open items list, the README and the scripts.
+2. After the change, run the following. All of them must pass.
+   * `python docs/design/check_docs.py`: the references and quotations between the documents.
+   * `python docs/design/verify_interface.py`: the README's line count, public names and examples, and the names used in the design documents.
+   * `python docs/design/verify_order_hook.py`: the rules of the sequential run.
+   * `python -m pytest`, when the README changed: a test runs the README's example with the plugin.
+3. Keep the README at 80 lines or fewer. The architecture document has no line limit, but write in it only what has a basis (a concept section or an open item number).
+4. Do not delete reversed decisions or rejected alternatives. Keep them in the open items list.
 
-새 절차(실행 순서, 스크립트, 검증 방법)가 생기면 문서에 적고 저장소에 둔다.
+When a new procedure (an order of steps, a script, a verification method) comes up, document it and keep it in the repository.

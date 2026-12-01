@@ -8,22 +8,22 @@ Every entry of MUTATIONS is one small change to the implementation that breaks
 one rule of pytest-waves.  For each entry the script copies src/ to a temporary
 directory, makes the change in the copy and runs the tests against the copy.
 The tests have to fail then.  Nothing in the repository is changed.  The runs
-keep their temporary files in that directory as well, so what a change makes
-the plugin leave behind goes away with the copies.
+keep their temporary files in that directory as well, so whatever a change
+makes the plugin leave behind goes away with the copies.
 
 The first run is the control: the copy without a change, which has to pass.
-With words given, only the entries with one of the words in their name are run
-after it.
+When words are given, only the entries with one of the words in their name
+are run after it.
 
 What a line of the output says
     ok        the control passed
     killed    tests failed, as they should; the first of them are listed
     SURVIVED  all tests passed, so no test covers the rule.  A test is missing,
-              or the changed code does nothing and can go
+              or the changed code does nothing and can be removed
     STALE     the text to change is not in the source exactly once.  The source
               has changed: bring the entry up to date
     BROKEN    pytest gave no test result.  The change breaks more than a rule,
-              for example the import of the plugin, and shows nothing
+              for example the import of the plugin, and so shows nothing
 
 The exit code is 0 if the control passed and every entry that was run was
 killed.
@@ -31,19 +31,19 @@ killed.
 Keeping the list
     The entries follow the source line by line, so they change with it.  New
     code gets one entry for each rule it keeps: take a check out, drop a
-    condition, use the value next to the right one.  Look at the killed
-    entries as well.  If nearly all tests fail, the change broke the plugin as
-    a whole and not one rule.
+    condition, use a neighboring value instead of the right one.  Look at the
+    killed entries as well: if nearly all tests fail, the change broke the
+    plugin as a whole rather than one rule.
 
-The tests run against the copy because PYTHONPATH names it: Python looks there
-before it looks where "pip install -e ." put the package.  The script checks
-this before the first run.  The workers of the parallel runs take the package
+The tests run against the copy because PYTHONPATH points to it: Python looks
+there before it looks where "pip install -e ." put the package.  The script checks
+this before the first run.  The workers of the parallel runs import the package
 from the copy as well: pytest-xdist starts them with the search path of the
 process that runs the tests.
 
 The plugin is loaded into the run of the tests itself as well.  That run gets
---no-waves, so that a change shows only in the runs the tests start themselves
-and it is a test that has to notice it.
+--no-waves, so that a change shows only in the runs that the tests start
+themselves, and a test has to be what notices it.
 """
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ class Mutation(NamedTuple):
     name: str
     #: The module of src/pytest_waves that is changed.
     file: str
-    #: Text that stands in the module exactly once, and the text that takes its place.
+    #: Text that occurs in the module exactly once, and the text that takes its place.
     old: str
     new: str
 
@@ -491,7 +491,7 @@ def _copy(target: Path) -> Path:
 
 
 def _environment(source: Path) -> dict[str, str]:
-    """The environment in which Python takes the package from ``source``.
+    """The environment in which Python imports the package from ``source``.
 
     Temporary files go into a directory beside the copies.
     """
@@ -507,7 +507,7 @@ def _environment(source: Path) -> dict[str, str]:
 
 
 def _is_used(source: Path) -> bool:
-    """Whether Python takes the package from ``source`` and not from where it is installed."""
+    """Whether Python imports the package from ``source`` and not from where it is installed."""
     done = subprocess.run(
         [sys.executable, "-c", "import pytest_waves.plugin as module; print(module.__file__)"],
         env=_environment(source), capture_output=True, text=True,
@@ -516,7 +516,7 @@ def _is_used(source: Path) -> bool:
 
 
 def _run_tests(source: Path) -> tuple[int, list[str], str]:
-    """Run the tests against the package in ``source``: pytest's exit code, the failed tests, the output."""
+    """Run the tests against the package in ``source``; return pytest's exit code, the failed tests and the output."""
     command = [sys.executable, "-m", "pytest", "--no-waves", "-q", "-p", "no:cacheprovider", "--tb=no", "-rfE"]
     done = subprocess.run(
         [*command, str(REPO / "tests")], cwd=REPO, env=_environment(source), capture_output=True, text=True

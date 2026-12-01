@@ -1,143 +1,143 @@
-# pytest-waves 아키텍처 보강 후보 검토 결과
+# Review of candidate additions to the pytest-waves architecture
 
-2026-12-01. 확정한 아키텍처 문서(pytest-waves-architecture.md)에 보강이 필요한지 본 결과다. 보강 후보 넷과 그 밖의 누락을 봤다. 후보를 받아들이는 쪽이 아니라 깨뜨리는 쪽으로 검토했고, 분류는 검토 요청서의 넷(필요, 조건부 필요, 구현 단계 검증, 불필요)을 따랐다. 검토할 때는 아키텍처 문서를 고치지 않았다. 정한 것과 반영한 것은 8절에 있다.
+2026-12-01. This review examined whether the settled architecture document (pytest-waves-architecture.md) needs additions. It examined four candidate additions and other omissions. The candidates were reviewed with the aim of breaking them rather than accepting them, and they were classified into the four categories of the review request (needed, conditionally needed, verify during implementation, not needed). The architecture document was not changed during the review. What was decided and adopted is in §8.
 
-## 1. 방법과 한계
+## 1. Method and limitations
 
-* 아키텍처 문서의 "소스 확인" 문장을 pytest-xdist 3.8.0(태그 v3.8.0)과 개발 판(커밋 5467a24, 2026-11-30)의 소스에 하나씩 대조했다. execnet 개발 판(커밋 8834244)과 설치된 pytest 9.1.1의 소스도 봤다.
-* [소스]는 소스를 읽어 확인한 것이고 [실행]은 돌려 본 것이다. [실행]은 순차 실행의 pytest와 pluggy뿐이다(7절).
-* 병렬 실행은 돌려 보지 못했다. 이 환경에는 pytest-xdist가 없고 패키지 설치가 막혀 있다. 받은 소스를 직접 올려 돌리는 것도 같은 제한에 걸렸다. 병렬 부분의 판단은 모두 소스에 근거하며, 구현 단계의 기능 테스트로 다시 확인해야 한다(미결 9번).
+* Each "verified from source" statement in the architecture document was checked against the source of pytest-xdist 3.8.0 (tag v3.8.0) and of the development version (commit 5467a24, 2026-11-30). The source of the execnet development version (commit 8834244) and of the installed pytest 9.1.1 was also read.
+* [source] marks what was confirmed by reading the source, and [run] marks what was confirmed by running it. [run] covers only pytest and pluggy in sequential runs (§7).
+* Parallel runs could not be tried. The environment of the review had no pytest-xdist, and package installation was blocked. Loading the downloaded source directly to run it hit the same restriction. All judgments about parallel runs are based on the source and have to be confirmed again by the functional tests during implementation (open item 9).
 
-## 2. 결론
+## 2. Conclusions
 
-| 후보 | 분류 | 요지 |
+| Candidate | Category | Summary |
 | --- | --- | --- |
-| 통로 프로토콜과 데이터 생명주기 | 불필요 | 프로토콜 추상화와 식별 규칙은 필요 없다. 정리와 파일 이름은 구현 단계 검증이다. 판정이 없을 때의 해석 하나는 조건부 필요다 |
-| 워커 상태와 Parking 상태 구분 | 불필요 | 스케줄러가 가진 기록에서 나오는 값이다 |
-| 워커 장애와 중단의 정합성 | 필요 | 규칙에 빈 곳이 둘 있다 |
-| pytest-xdist 호환성 관리 | 구현 단계 검증 | 판 범위와 CI는 공개 준비에서 정한다. Adapter 계층은 필요 없다 |
-| 그 밖의 누락 | 필요 | 스케줄러 속성 하나의 뜻이 빠졌다 |
+| Channel protocol and data lifecycle | Not needed | No protocol abstraction or identification rules are needed. Cleanup and file names are to be verified during implementation. One point, how to interpret a missing verdict, is conditionally needed |
+| Distinguishing worker states and the parking state | Not needed | The values follow from records the scheduler already keeps |
+| Consistency between worker crashes and stops | Needed | The rules have two gaps |
+| Managing pytest-xdist compatibility | Verify during implementation | The version range and CI are decided in the release preparation. No adapter layer is needed |
+| Other omissions | Needed | The meaning of one scheduler attribute is missing |
 
-구현 전에 아키텍처 문서에 넣을 것은 셋이다(3.3의 둘, 4절의 하나). 모두 문장 하나씩이고 구성 요소나 모듈은 늘지 않는다.
+Three things have to go into the architecture document before implementation (two from §3.3 and one from §4). Each is a single sentence, and no component or module is added.
 
-## 3. 후보별 검토
+## 3. Review of each candidate
 
-### 3.1 통로 프로토콜과 데이터 생명주기: 불필요
+### 3.1 Channel protocol and data lifecycle: not needed
 
-* 현재 설계의 위험
-  * 동기화 요구는 없다. 통로의 파일은 값만 나르고, 순서는 pytest-xdist의 명령 순서가 정한다. 워커는 분류를 쓴 뒤에 수집 완료를 알리고, 컨트롤러는 판정을 쓴 뒤에 그 Wave의 항목을 보낸다 [소스]. 파일을 기다리거나 잠그는 자리가 없다.
-  * 식별: 분류는 워커 id로, 판정은 Wave로 가르면 된다. 다만 Wave 이름은 사용자가 쓰는 문자열이다. 파일 이름으로 쓰면 경로 구분자가 든 이름에서 깨지고, 대소문자만 다른 이름은 Windows에서 같은 파일이 된다.
-  * 정리: 디렉터리를 누가 지우는지 문서에 없다. 지우지 않으면 실행마다 워커 수만큼의 분류 파일이 남는다.
-  * 첫 Wave: 판정을 Barrier 때 쓴다고만 적혀 있어 첫 Wave의 판정을 쓰는 때가 없다. 배정을 시작하기 전에 써야 한다. 구현하면 바로 드러난다.
-  * 판정이 없을 때: 워커는 실행하지 않고 보고도 하지 않는다(아키텍처 3절). 종료 신호로 풀린 Parking 테스트에는 맞는 해석이다. 그러나 통로가 깨졌거나 스케줄러가 판정보다 먼저 항목을 보낸 경우도 같은 길로 간다. 그러면 테스트가 빠진 채 종료 코드 0으로 끝난다 [실행: 순차 실행에서 실행 절차를 건너뛴 경우].
-* 보강의 근거
-  * 프로토콜 추상화와 식별 규칙에는 근거가 없다. 나르는 값이 둘이고 한 번만 쓴다.
-  * 판정 부재에는 근거가 있다. 정상 흐름에서 판정이 없는 테스트는 종료 신호로 풀린 것뿐이고, 그때 워커가 받는 다음 항목은 없다 [소스]. 다음 항목이 있는데 판정이 없으면 고장이다. 이 둘은 프로토콜을 더하지 않아도 워커에서 갈린다.
-* 보강하지 않으면: 통로 고장이나 구현 오류가 실패가 아니라 "테스트가 빠진 통과"로 나타난다. 올바른 구현에서 통로가 깨질 일은 드물다(같은 컴퓨터, 한 번 쓰는 파일).
-* 권장
-  * 프로토콜 추상화와 식별 규칙은 넣지 않는다.
-  * 구현 단계 검증: 파일 이름은 Wave 이름이 아니라 선언 순번으로 짓는다. 통로 디렉터리는 워커가 모두 끝난 뒤에 지운다. 기능 테스트 한 줄씩이다.
-  * 조건부 필요(정할 것 1): 다음 항목이 있는데 판정이 없으면 그 테스트를 오류로 보고한다. 정상 흐름에서는 걸리지 않으므로 잘못 멈출 일이 없다. 그 점에서 1차에서 뺀 실행 규칙 점검(미결 4번)과 다르지만, 실행 중 점검을 두지 않기로 한 결정의 예외라 결정이 필요하다.
-* 문서 수정: 정할 것 1을 받을 때만 3절(병렬 실행)에 한 문장. 첫 Wave의 판정은 다른 문장을 고칠 때 함께 고친다.
+* Risks in the current design
+  * There is no synchronization requirement. The channel files carry only values, and their order is determined by the order of pytest-xdist's commands. A worker sends the collection-finished event after writing its classification, and the controller sends the items of a wave after writing its verdict [source]. Nothing waits for a file or locks it.
+  * Identification: classifications can be told apart by worker id, and verdicts by wave. Wave names, however, are strings that users write. Used as file names, they break when they contain a path separator, and names that differ only in case become the same file on Windows.
+  * Cleanup: the document does not say who removes the directory. If nobody does, every run leaves behind as many classification files as there are workers.
+  * First wave: the document says only that verdicts are written at the barrier, so there is no point at which the verdict for the first wave is written. It has to be written before assignment starts. This would show up immediately during implementation.
+  * Missing verdict: the worker does not run the test and does not report it (architecture §3). That is the right interpretation for a parked test released by the shutdown command. But a broken channel, or a scheduler that sends an item before the verdict, takes the same path. The run then ends with exit code 0 with tests missing [run: a sequential run that skips the runtest protocol].
+* Case for adding it
+  * There is no basis for a protocol abstraction or identification rules. Two kinds of values are carried, each written once.
+  * There is a basis for handling a missing verdict. In normal operation, the only tests without a verdict are those released by the shutdown command, and the worker then receives no next item [source]. A test that has a next item but no verdict indicates a malfunction. The two cases can be told apart in the worker without adding a protocol.
+* If nothing is added: a channel failure or an implementation error shows up not as a failure but as "a passing run with tests missing". In a correct implementation, the channel rarely breaks (same machine, files written once).
+* Recommendations
+  * Do not add a protocol abstraction or identification rules.
+  * Verify during implementation: name the files by the declaration index of the wave, not by its name. Remove the channel directory after all workers have exited. Each needs one line in the list of functional tests.
+  * Conditionally needed (decision 1): if there is a next item but no verdict, report the test as an error. This never triggers in normal operation, so it cannot stop a run by mistake. In that respect it differs from the run-time checks of the execution rules that were excluded from the first release (open item 4), but it is an exception to the decision not to check anything during the run, so it needs a decision.
+* Document changes: one sentence in architecture §3 (Parallel run), only if decision 1 is accepted. The gap about the verdict for the first wave is closed when another sentence is changed anyway.
 
-### 3.2 워커 상태와 Parking 상태 구분: 불필요
+### 3.2 Distinguishing worker states and the parking state: not needed
 
-* 현재 설계의 위험: 없다. Running, Parking, Finished는 스케줄러가 이미 가진 것에서 나온다. 워커에 보내 둔 항목, 그 맨 앞 항목의 Wave가 시작됐는지, 종료 신호를 보냈는지다. pytest-xdist의 내장 스케줄러도 워커별 남은 항목과 워커 객체의 종료 표시만 쓴다 [소스].
-* 보강의 근거: 없다. 상태를 따로 두면 남은 항목 기록과 상태 값이 어긋날 자리가 하나 는다.
-* 보강하지 않으면: 영향이 없다. 장애와 중단에서 필요한 것은 워커별 상태가 아니라 "실행 전체가 종료 중인가" 하나다(3.3).
-* 권장: 넣지 않는다.
-* 문서 수정: 없음.
+* Risks in the current design: none. The running, parking and finished states follow from what the scheduler already has: the items sent to the worker, whether the wave of the first of them has started and whether the shutdown command has been sent. pytest-xdist's built-in schedulers also use only each worker's pending items and the shutdown flag of the worker object [source].
+* Case for adding it: none. Keeping a state separately adds one more place where the record of pending items and the state value can disagree.
+* If nothing is added: no effect. What crashes and stops need is not a state per worker but a single fact: "is the whole run shutting down?" (§3.3).
+* Recommendation: do not add it.
+* Document changes: none.
 
-### 3.3 워커 장애와 중단의 정합성: 필요
+### 3.3 Consistency between worker crashes and stops: needed
 
-받지 않는 것부터 적는다.
+First, what is not adopted:
 
-* 실행 중인 테스트와 Parking 테스트의 보고를 가르지 않는다. pytest-xdist는 스케줄러가 돌려준 장애 항목의 실패 보고로만 실행을 실패로 만든다 [소스]. Parking 중에 죽은 워커에서 대기 테스트를 돌려주지 않으면 그 실행은 실패 없이 끝난다. 지금 규칙(남은 항목의 첫 항목)이 맞다.
-* 장애 항목과 실행되지 않은 항목의 보고는 이미 갈려 있다(개념 5.4, 5.5).
-* 중단과 워커 장애를 따로 다루지 않는다. 아래 둘을 넣으면 종료의 원인을 가리지 않는 한 가지 규칙이 된다.
+* Distinguishing the reports of a running test from those of a parked test. pytest-xdist makes a run fail only through the failure report of the crash item that the scheduler returns [source]. If the scheduler did not return the waiting test of a worker that died while parked, the run would end without any failure. The current rule (the first pending item) is correct.
+* The reports of crash items and of items that were not run are already distinguished (concept §5.4, §5.5).
+* Handling stops and worker crashes separately. With the two additions below, there is a single rule, whatever caused the shutdown.
 
-빈 곳 1. 중단 뒤에도 Barrier가 충족될 수 있다
+**Gap 1. The barrier can be reached even after a stop**
 
-* 현재 설계의 문제: 아키텍처 2절은 "장애가 난 뒤에는 판정을 내지 않는다"고만 한다. 그런데 pytest-xdist는 `-x`와 `--maxfail`에서도 종료 신호를 보낸 뒤 워커가 모두 끝날 때까지 보고와 완료 알림을 계속 처리한다. 3.8.0과 개발 판이 같다 [소스]. 그 사이에 현재 Wave의 남은 테스트가 모두 끝나면 Barrier가 충족되고, 문서대로면 다음 Wave의 판정을 쓴다.
-* 근거: 종료 신호로 풀린 Parking 테스트의 결과가 판정을 읽는 시점에 따라 갈린다. 판정이 아직 없으면 실행하지 않고, 이미 쓰였으면 실행하거나 건너뜀으로 보고한다. 워커 장애에서 택하지 않은 길(미결 1번)과 같은 경합이다.
-* 보강하지 않으면: `-x` 뒤에 뒤 Wave의 테스트가 드물게 실행되거나 건너뜀으로 보고된다. 순차 실행과 결과가 달라지고(개념 6.4), 아키텍처 6절의 `-x` 테스트가 가끔 깨질 수 있다. 또 종료 신호를 받은 워커에 항목을 보내면 그 항목이 남아, 워커가 정상으로 끝날 때 pytest-xdist의 확인(남은 항목이 없어야 한다)에 걸린다 [소스].
-* 권장: 규칙을 장애에서 모든 종료로 넓힌다. "pytest-xdist가 종료 신호를 보내기 시작한 뒤에는 판정을 쓰지 않고 항목도 보내지 않는다." 알아채는 방법은 스케줄러 안에서 정한다. Parking 중인 워커에는 pytest-waves가 종료 신호를 보내지 않으므로, 그런 워커가 종료 중이면 전체 종료다.
-* 문서 수정: 2절(스케줄러)의 문장 하나를 바꾸고 3절(중단과 장애)에 한 구절을 더한다. 6절에 Barrier가 중단 뒤에 충족되는 구성의 테스트 한 줄을 더한다.
+* Problem in the current design: architecture §2 says only that "no verdicts are given after a crash". But for `-x` and `--maxfail` as well, pytest-xdist keeps processing reports and completion events after sending the shutdown command, until all workers have exited. 3.8.0 and the development version behave the same [source]. If the remaining tests of the current wave all finish in the meantime, the barrier is reached, and according to the document the verdict for the next wave is written.
+* Basis: the outcome of a parked test released by the shutdown command depends on when it reads the verdict. If there is no verdict yet, it does not run; if one has already been written, it runs or is reported as skipped. This is the same race as in the rejected alternative for worker crashes (open item 1).
+* If nothing is added: after `-x`, tests of a later wave occasionally run or are reported as skipped. The results then differ from a sequential run (concept §6.4), and the `-x` test of architecture §6 can fail intermittently. Moreover, an item sent to a worker that has received the shutdown command stays pending, and when the worker exits normally, it fails pytest-xdist's check that no items are pending [source].
+* Recommendation: extend the rule from crashes to every shutdown: "Once pytest-xdist has begun sending the shutdown command, no verdicts are written and no items are sent." How to detect this is decided inside the scheduler. pytest-waves never sends the shutdown command to a parked worker, so if such a worker is shutting down, the whole run is shutting down.
+* Document changes: change one sentence in architecture §2 (Scheduler) and add one clause to architecture §3 (Stopping and crashes). Add to architecture §6 one line for a test in which the barrier is reached after a stop.
 
-빈 곳 2. 장애 항목이 없는 워커 장애
+**Gap 2. A worker crash without a crash item**
 
-* 현재 설계의 문제: 아키텍처 2절은 워커 장애에서 남은 항목의 첫 항목을 돌려준다고 한다. 남은 항목이 없는 워커가 죽는 경우가 빠졌다. 마지막 테스트의 완료를 알리고 끝나기 전의 워커다. pytest-waves는 맡을 Group이 없는 워커를 일찍 끝내므로, 뒤 Wave가 남은 채로 이런 워커가 생긴다.
-* 근거
-  * 이때 pytest-xdist는 실패 보고를 내지 않고, 재시작 한도가 0이라 모든 워커에 종료 신호를 보낸다 [소스]. 실패한 테스트가 없으면 종료 코드는 0이다 [소스].
-  * 개발 판에서는 워커의 세션 종료 hook에서 난 예외도 이 길로 온다. 3.8.0은 예외가 나도 워커가 끝났다고 알리지만, 개발 판은 hook을 감싸는 방식을 바꿔 알리지 않는다 [소스, 실행].
-  * 재시작 한도가 기본값이면 pytest-xdist가 워커를 바꿔 넣고 실행을 이어 간다. 한도를 0으로 고정한 것이 이 경우를 잘린 실행으로 바꾼다.
-* 보강하지 않으면: 뒤 Wave가 실행되지 않았는데 종료 코드 0으로 끝난다. 요약에 워커가 죽었다는 한 줄만 남는다. CI에서는 통과로 보인다.
-* 권장: 워커가 오류로 내려갔으면 실행을 실패로 끝낸다. 이미 실패나 중단이면 그대로 둔다. 워커가 내려갈 때 오류와 함께 불리는 pytest-xdist의 공개 hook으로 알 수 있고 [소스], 종료 코드는 세션 종료 hook에서 바꿀 수 있다 [실행]. 대안은 README에 알려진 대가로 적는 것이다. 통과로 보이는 잘린 실행이라 권하지 않는다.
-* 문서 수정: 2절(스케줄러)과 4절 표에 한 줄씩, 6절에 테스트 한 줄. README의 워커 장애 문장도 한 구절 바뀐다.
+* Problem in the current design: architecture §2 says that on a worker crash the first pending item of that worker is returned. It does not cover the death of a worker with no pending items, that is, a worker whose last test's completion event has arrived and that has not exited yet. pytest-waves ends a worker early when it has no group to take, so such workers appear while later waves remain.
+* Basis
+  * In this case pytest-xdist issues no failure report, and since the restart limit is 0, it sends the shutdown command to all workers [source]. If no test has failed, the exit code is 0 [source].
+  * In the development version, an exception in a worker's session-finish hook also takes this path. With 3.8.0, a worker still sends the event saying that it has finished even when such an exception occurs, but the development version changed how the hook is wrapped, so the worker no longer sends that event [source, run].
+  * With the default restart limit, pytest-xdist would replace the worker and continue the run. Fixing the limit at 0 is what turns this case into a truncated run.
+* If nothing is added: the run ends with exit code 0 even though later waves did not run. The summary shows only one line saying that a worker died. In CI, the run looks like a pass.
+* Recommendation: if a worker goes down with an error, make the run fail. If the run has already failed or been stopped, leave it as it is. This can be detected through the public pytest-xdist hook that is called with the error when a worker goes down [source], and the exit code can be changed in the session-finish hook [run]. The alternative is to document this in the README as a known cost; it is not recommended, because it is a truncated run that looks like a pass.
+* Document changes: one line each in architecture §2 (Scheduler) and in the table of architecture §4, and one test line in architecture §6. One clause of the README's sentence on worker crashes changes as well.
 
-### 3.4 pytest-xdist 호환성 관리: 구현 단계 검증
+### 3.4 Managing pytest-xdist compatibility: verify during implementation
 
-* 현재 설계의 위험: 닿는 곳이 판마다 바뀐다. 3.8.0과 개발 판 사이에 스케줄러 호출의 인자(미결 9번), 워커의 사용 오류 전달, 세션 종료 hook을 감싸는 방식(3.3의 빈 곳 2)이 바뀌었다 [소스].
-* 보강의 근거
-  * 판 범위는 필요하다. 정하는 자리는 패키징이고 계획 8장에 이미 있다. 아키텍처 문서에도 적으면 두 곳에 적게 된다.
-  * 검증 정책은 미결 9번에 있다(판을 올릴 때마다 기능 테스트). 더할 것은 CI가 가장 낮은 지원 판, 최신 판, 개발 판으로 기능 테스트를 돌리는 것 하나다. 계획 8장의 CI에 든다.
-  * Adapter 계층에는 근거가 없다. 스케줄러가 받는 호출 여섯과 속성 넷, 워커 객체에 하는 호출 둘이 전부다. 한 겹 더 싸도 pytest-xdist가 바뀌면 같은 자리를 고친다.
-  * 의존은 scheduler.py에만 모이지 않는다. hook은 plugin.py에 있어야 하고, 워커의 판정 읽기는 워커가 항목을 기다리는 방식에 기댄다. 아키텍처 4절의 표가 그 목록이다. 표를 맞게 두면 된다.
-* 보강하지 않으면: 영향이 없다.
-* 권장
-  * Adapter 계층은 넣지 않는다. plugin.py와 scheduler.py의 경계는 그대로 둔다.
-  * 구현하면서 4절 표에 더할 것: 워커 객체의 종료 표시(3.3), 워커 수를 아는 방법(수집이 다 끝났는지 알려면 필요하다. 공개 hook으로 받을 수 있다 [소스]).
-  * 지원 범위의 바닥을 다음 판으로 올릴 때 다시 볼 것: pytest-xdist가 워커의 사용 오류를 그대로 전하게 되면 구성 오류를 통로로 보내는 길(아키텍처 2절)을 없앨 수 있다.
-* 문서 수정: 지금은 없음. CI에 쓸 판 셋은 공개 준비 때 계획 8장에 적는다.
+* Risks in the current design: the integration points change between versions. Between 3.8.0 and the development version, the arguments of a scheduler call (open item 9), the forwarding of worker usage errors and the way the session-finish hook is wrapped (§3.3, gap 2) all changed [source].
+* Case for adding it
+  * A version range is needed. It is decided during packaging, and plan §8 already covers it. Writing it in the architecture document as well would put it in two places.
+  * The verification policy is in open item 9 (run the functional tests whenever a version is raised). The one addition is that CI runs the functional tests with the lowest supported version, the latest version and the development version. That belongs to the CI entry of plan §8.
+  * There is no basis for an adapter layer. The scheduler receives six calls and has four attributes, and two calls are made on the worker object; that is all. Another layer of wrapping would still need fixing in the same places when pytest-xdist changes.
+  * The dependencies do not all gather in scheduler.py. The hooks have to be in plugin.py, and the worker's reading of verdicts relies on how the worker waits for items. The table in architecture §4 is the list of these dependencies; keeping that table accurate is enough.
+* If nothing is added: no effect.
+* Recommendations
+  * Do not add an adapter layer. Keep the boundary between plugin.py and scheduler.py as it is.
+  * Add to the table in architecture §4 during implementation: the shutdown flag of the worker object (§3.3), and how to know the number of workers (needed to tell whether collection has completed; a public hook provides it [source]).
+  * Revisit when the lowest supported version is raised to the next pytest-xdist release: once pytest-xdist forwards worker usage errors as they are, the path that sends configuration errors through the channel (architecture §2) can be removed.
+* Document changes: none for now. The three versions for CI go into plan §8 during the release preparation.
 
-## 4. 그 밖의 누락: 필요
+## 4. Other omissions: needed
 
-스케줄러 속성 tests_finished의 뜻
+**The meaning of the scheduler attribute tests_finished**
 
-* 현재 설계의 문제: 아키텍처 4절은 이 속성을 pytest-xdist가 읽는다고만 적었다. pytest-xdist는 이벤트를 하나 처리할 때마다 이 값을 보고, 참이면 모든 워커에 종료 신호를 보낸다 [소스]. 내장 스케줄러는 나눠 줄 것이 없고 워커마다 남은 항목이 둘 미만이면 참으로 한다 [소스]. 마지막 항목을 종료 신호로 풀기 위해서다.
-* 근거: Parking 중인 워커는 남은 항목이 하나다. 내장 스케줄러의 정의를 따르면 워커들이 대기하거나 마지막 테스트를 실행하는 순간 참이 되고, pytest-xdist가 종료 신호를 보내 Parking 테스트가 판정 없이 풀린다. "Parking 중인 워커에는 아무것도 보내지 않는다"는 스케줄러의 규칙이라 이것을 막지 못한다.
-* 보강하지 않으면: 내장 스케줄러를 본떠 구현하면 뒤 Wave의 테스트가 실행되지 않고 결과도 없이 종료 코드 0으로 끝난다.
-* 권장: "tests_finished는 모든 테스트가 완료를 알린 뒤에만 참이다"를 적는다. 6절의 Parking 테스트에 한 워커가 대기하는 동안 다른 워커가 마지막 테스트를 실행하는 구성을 밝힌다.
-* 문서 수정: 4절에 한 문장, 6절에 한 구절.
+* Problem in the current design: architecture §4 says only that pytest-xdist reads this attribute. pytest-xdist checks the value after handling each event and, if it is true, sends the shutdown command to all workers [source]. The built-in schedulers set it to true when there is nothing left to hand out and every worker has fewer than two pending items [source], so that the last item is released by the shutdown command.
+* Basis: a parked worker has one pending item. Under the built-in schedulers' definition, the value would become true as soon as the workers are waiting or running their last tests, and pytest-xdist would send the shutdown command, releasing the parked tests without a verdict. "Nothing is sent to a parked worker" is a rule of the scheduler, so it cannot prevent this.
+* If nothing is added: an implementation modeled on the built-in schedulers would end with exit code 0 without running the tests of later waves and without reporting them.
+* Recommendation: state that "tests_finished is true only after the completion events of all tests have arrived". In the parking test of architecture §6, specify a scenario in which one worker waits while another runs the last test.
+* Document changes: one sentence in architecture §4 and one clause in architecture §6.
 
-새 구성 요소나 계약이 필요한 누락은 더 찾지 못했다.
+No other omission that needs a new component or contract was found.
 
-## 5. 깨뜨리려 했으나 버틴 것
+## 5. What survived attempts to break it
 
-* 대기 시간은 실행 시간과 timeout에 들지 않는다. 워커는 실행 절차를 부르기 전에 다음 항목을 기다린다 [소스].
-* Barrier 때 Wave 결과에 빠진 보고가 없다. 워커는 보고를 보낸 뒤에 완료를 알리고 컨트롤러는 받은 순서대로 처리한다 [소스].
-* 워커는 분류를 쓴 뒤에 테스트 목록을 보낸다. pytest-xdist의 수집 끝 hook에는 순서 지정이 없어 tryfirst보다 뒤에 불린다 [소스].
-* 워커 재시작 한도를 고치는 때가 맞다. 분산 세션은 pytest-xdist의 설정 hook(trylast)에서 만들어지고 그때 한도를 읽는다 [소스].
-* `-x`에서 실패한 워커는 스스로 멈춰 받아 둔 항목을 남긴다. pytest-xdist는 그 워커의 남은 항목을 확인하지 않으므로 문제가 없다 [소스].
-* 컨트롤러가 모르는 이벤트를 거부한다는 통로의 근거(미결 2번)는 그대로다 [소스].
+* Waiting time does not count toward the duration or the timeout of a test. A worker waits for its next item before it calls the runtest protocol [source].
+* At the barrier, no report is missing from the wave outcome. A worker sends a test's reports before the test's completion event, and the controller handles events in the order it receives them [source].
+* A worker sends its test list after writing its classification. pytest-xdist's end-of-collection hook has no ordering specified, so it is called after tryfirst implementations [source].
+* The worker restart limit is changed at the right time. The distributed session is created in pytest-xdist's configuration hook (trylast), which reads the limit at that point [source].
+* A worker that fails under `-x` stops by itself and leaves the items it has received unrun. pytest-xdist does not check that worker's pending items, so this causes no problem [source].
+* The channel's rationale that the controller rejects unknown events (open item 2) still holds [source].
 
-## 6. 최종 판단
+## 6. Final assessment
 
-1. 현재 아키텍처를 유지할 수 있다. 구성 요소 다섯, 모듈 다섯, 파일 통로, Parking 방식을 그대로 둔다.
-2. 구현 전에 보완할 것은 셋이다. 종료가 시작된 뒤의 규칙(3.3 빈 곳 1), 장애 항목이 없는 워커 장애(3.3 빈 곳 2), tests_finished의 뜻(4절).
-3. 구현 단계에서 검증할 것은 통로의 파일 이름과 정리(3.1), 4절 표에 더할 닿는 곳과 판 범위·CI(3.4), 그리고 이 검토의 [소스] 판단 전부다.
-4. 불필요한 보강은 통로 프로토콜 추상화와 식별 규칙(3.1), 워커 상태 구분(3.2), 실행 중과 Parking의 보고 구분(3.3), Adapter 계층(3.4)이다.
-5. 새 구성 요소나 모듈은 필요 없다.
+1. The current architecture can stay as it is: five components, five modules, the file-based channel and the parking approach.
+2. Three things have to be added before implementation: the rule after the shutdown has begun (§3.3, gap 1), worker crashes without a crash item (§3.3, gap 2) and the meaning of tests_finished (§4).
+3. To verify during implementation: the channel's file names and cleanup (§3.1), the integration points to add to the table in architecture §4 and the version range and CI (§3.4), and every [source] judgment in this review.
+4. Unnecessary additions: a channel protocol abstraction and identification rules (§3.1), distinguishing worker states (§3.2), distinguishing the reports of running and parked tests (§3.3) and an adapter layer (§3.4).
+5. No new component or module is needed.
 
-정할 것
+**Decisions to make**
 
-1. 다음 항목이 있는데 판정이 없으면 오류로 보고할지(3.1). 권고는 넣는 것이다.
-2. 3.3의 두 규칙과 4절의 한 문장을 아키텍처 문서에 넣을지. 권고는 넣는 것이다. 빈 곳 2는 README의 문장도 바뀐다.
+1. Whether to report an error when there is a next item but no verdict (§3.1). The recommendation is to adopt it.
+2. Whether to put the two rules of §3.3 and the one sentence of §4 into the architecture document. The recommendation is to adopt them. Gap 2 also changes a sentence of the README.
 
-## 7. 다시 확인하는 방법
+## 7. How to recheck
 
-소스(줄 번호는 pytest-xdist 커밋 5467a24)
+**Source** (line numbers refer to pytest-xdist commit 5467a24)
 
-* `src/xdist/dsession.py`: 종료 신호 뒤에도 도는 실행 단계(136~151), tests_finished를 보는 자리(172), 정상 종료 때의 확인(229~231), 워커 장애(252~281)
-* `src/xdist/remote.py`: 세션 종료 hook(142~156), 다음 항목을 기다리는 자리와 종료 신호로 풀릴 때의 다음 항목(218~229), 수집 끝 hook(265~278)
-* `src/xdist/scheduler/loadscope.py`: tests_finished(124~135), 종료 중인 워커에 보내지 않는 자리(340)
-* `src/xdist/newhooks.py`: 워커 목록을 받는 공개 hook(33), 워커가 내려갈 때 불리는 공개 hook(84)
-* 3.8.0은 `git fetch --depth 1 origin tag v3.8.0` 뒤 `git show v3.8.0:<파일>`로 본다.
-* pytest 9.1.1 `_pytest/main.py`의 `_main`: 종료 코드를 실패 수와 수집 수로 정한다.
+* `src/xdist/dsession.py`: the run phase, which keeps going after the shutdown command (136–151), where tests_finished is checked (172), the check at a normal shutdown (229–231), worker crashes (252–281)
+* `src/xdist/remote.py`: the session-finish hook (142–156), where a worker waits for its next item and the next item when it is released by the shutdown command (218–229), the end-of-collection hook (265–278)
+* `src/xdist/scheduler/loadscope.py`: tests_finished (124–135), where nothing is sent to a worker that is shutting down (340)
+* `src/xdist/newhooks.py`: the public hook that receives the list of workers (33), the public hook called when a worker goes down (84)
+* For 3.8.0, run `git fetch --depth 1 origin tag v3.8.0`, then `git show v3.8.0:<file>`.
+* pytest 9.1.1, `_main` in `_pytest/main.py`: determines the exit code from the number of failures and the number of collected tests.
 
-실행(pytest 9.1.1, pluggy 1.6.0)
+**Running** (pytest 9.1.1, pluggy 1.6.0)
 
-* 실행 절차를 건너뛰면 보고가 없고 종료 코드가 0이다. 아래 conftest.py와 실패하는 테스트 하나를 둔 디렉터리에서 `SKIP_RUN=1 python -m pytest -q`를 돌리면 "no tests ran"과 종료 코드 0이 나온다. `FORCE_FAIL=1`을 더하면 종료 코드가 1이 된다.
+* Skipping the runtest protocol leaves no report and exit code 0. In a directory with the conftest.py below and one failing test, `SKIP_RUN=1 python -m pytest -q` prints "no tests ran" and exits with code 0. Adding `FORCE_FAIL=1` makes the exit code 1.
 
 ```python
 import os
@@ -154,7 +154,7 @@ def pytest_sessionfinish(session, exitstatus):
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 ```
 
-* hook을 감싸는 두 방식의 차이. 안쪽 구현이 예외를 낼 때 `hookwrapper=True`는 `yield` 뒤의 코드를 실행하고 `wrapper=True`는 실행하지 않는다. 아래를 `python`으로 돌리면 `Old True`, `New False`가 나온다.
+* The difference between the two ways of wrapping a hook. When the inner implementation raises an exception, `hookwrapper=True` runs the code after `yield`, and `wrapper=True` does not. Running the following with `python` prints `Old True` and `New False`.
 
 ```python
 import pluggy
@@ -200,29 +200,29 @@ for wrapper in (Old, New):
         print(wrapper.__name__, bool(ran))
 ```
 
-## 8. 반영 (2026-12-01)
+## 8. Adoption (2026-12-01)
 
-6절의 정할 것 둘을 권고대로 정하고 넣었다.
+Both decisions of §6 were made as recommended and put into the documents.
 
-* 아키텍처 문서: 1절, 2절(Wave 상태, 스케줄러), 3절(병렬 실행, 중단과 장애), 4절(표와 스케줄러 속성), 6절, 7절, 8절.
-* README의 워커 장애 문장, 미결 목록 1, 2, 4, 9, 10번, 계획의 1장, 5장, 6장, 8장.
-* 권고와 달라진 것: 3.3의 빈 곳 2는 종료 코드를 고치지 않고 그 워커의 실패한 수집 보고를 낸다. 종료 코드만 고치면 보고에 흔적이 남지 않고, 종료 코드는 pytest가 정하게 둔다는 원칙(개념 9장 원칙 7)과 어긋난다. 실패한 수집 보고는 pytest-xdist의 내장 스케줄러가 워커별 수집 불일치를 알릴 때 쓰는 방식이다 [소스]. 실행 단계에서 낸 실패한 수집 보고가 오류 하나로 보고되고 실행을 실패로 끝내는 것은 `python verify_order_hook.py`의 8번이 확인한다 [실행].
-* 7절의 첫 실행 확인(실행 절차를 건너뛰면 보고가 없다)도 같은 8번에 넣었다.
-* 다시 본 것: 3.3은 "대기 테스트를 돌려주지 않으면 실패 없이 끝난다"를 근거로 Parking 중 장애의 보고를 가르지 않았다. 빈 곳 2를 넣은 뒤에는 이 근거가 사라진다. 그래서 같은 날 바꿨다. 대기 테스트를 실패로 보고하지 않고 워커의 오류를 보고한다(아키텍처 2절, 3절, 미결 목록 10번).
-* 같은 날 아키텍처 문서의 줄 수 한도(150줄)를 없앴다(계획 7장). 한도를 지키려고 6절에서 한 줄에 합쳤던 테스트 둘을 다시 나눴다.
+* Architecture document: §1, §2 (Wave state, Scheduler), §3 (Parallel run; Stopping and crashes), §4 (the table and the scheduler attributes), §6, §7 and §8.
+* The README's sentence on worker crashes; open items 1, 2, 4, 9 and 10; plan §1, §5, §6 and §8.
+* Deviation from the recommendations: for gap 2 of §3.3, the exit code is not changed; a failed collection report is issued for that worker instead. Changing only the exit code would leave no trace in the reports and would contradict the principle that pytest determines the exit code (concept §9, principle 7). A failed collection report is what pytest-xdist's built-in schedulers use to report that the workers collected different tests [source]. That a failed collection report issued in the run phase is reported as one error and makes the run fail is checked by check 8 of `python verify_order_hook.py` [run].
+* The first check by running in §7 (skipping the runtest protocol leaves no report) was put into the same check 8.
+* Reconsidered: §3.3 did not distinguish the reports of a crash during parking, on the grounds that "if the waiting test is not returned, the run ends without a failure". Once gap 2 was adopted, those grounds no longer held. So it was changed the same day: the waiting test is not reported as failed, and an error is reported for the worker instead (architecture §2, §3; open item 10).
+* The same day, the line limit of the architecture document (150 lines) was removed (plan §7). Two tests in architecture §6 that had been merged into one line to stay within the limit were split again.
 
-## 9. 구현 단계에서 확인한 것
+## 9. What was verified during implementation
 
-6절 3번의 목록에서 구현하면서 확인한 것을 단계마다 적는다. 문장마다의 확인 상태는 아키텍처 문서에 있다.
+This section records, for each stage, what was verified during implementation from the list in §6, item 3. The verification status of each statement is in the architecture document.
 
-2단계(2026-12-01. pytest-xdist 3.8.0과 개발 판 5467a24, pytest 9.2.0과 9.1.1)
+**Stage 2** (2026-12-01; pytest-xdist 3.8.0 and the development version 5467a24, pytest 9.2.0 and 9.1.1)
 
-* 통로의 정리(3.1): 워커가 모두 끝난 뒤에 지운다. 지우는 때는 pytest가 설정을 정리할 때로 정했다(미결 2번). 기능 테스트가 워커가 끝날 때 통로가 있는 것과 실행 뒤에 없는 것을 본다.
-* 통로의 파일 이름(3.1): 분류 파일은 컨트롤러가 워커에 매긴 번호로 지었다. 워커 id도 사용자가 정할 수 있는 문자열이라, 3.1이 Wave 이름에 든 까닭이 그대로 든다(미결 2번). 판정 파일의 이름은 4단계에 남았다.
-* 4절 표에 더한 닿는 곳(3.4): 설정 정리에 넣는 함수 하나다. 워커 객체의 종료 표시와 워커 수를 아는 방법은 3단계에 남았다.
-* 실행한 [소스] 판단
-  * 워커는 분류를 쓴 뒤에 수집 완료를 알린다(3.1, 5절). 컨트롤러가 수집 완료를 받을 때 그 워커의 분류가 통로에 있다. 그때 받는 테스트 목록이 순서를 적용한 것인지는 3단계의 순서 테스트가 본다.
-  * 개발 판은 워커의 사용 오류를 컨트롤러로 전하고 3.8.0은 전하지 않는다(3.4). 워커가 구성 오류를 직접 내게 고친 사본으로 돌려 봤다(미결 11번).
-  * 아키텍처 문서와 계획 2장에 적은 것: 분산 세션을 만드는 때, 워커 입력, 수집 완료 hook이 불리는 자리, 컨트롤러에서 낸 UsageError.
-* 틀린 판단은 없었다. 놓친 조건이 하나 있었다. 수집 완료 hook은 pytest-xdist가 중단을 시작한 뒤에는 불리지 않는다(미결 9, 11번).
-* 구현을 마친 뒤 코드와 문서를 따로 검토해 고친 것(같은 날): 워커 id를 파일 이름에 쓰던 것(미결 2번), 테스트가 없던 규칙 다섯(pytest-xdist가 없을 때의 실행 계획, 워커가 오류를 내지 않는 것, 통로를 만드는 때, 지우는 때 둘).
+* Cleanup of the channel (§3.1): the directory is removed after all workers have exited. The removal happens when pytest cleans up the configuration (open item 2). The functional tests check that the channel exists when the workers exit and that it is gone after the run.
+* File names in the channel (§3.1): each classification file is named after the number the controller gives a worker. A worker id is also a string the user can choose, so the reason §3.1 gave for wave names applies to it as well (open item 2). The names of the verdict files are left for stage 4.
+* Integration points added to the table in architecture §4 (§3.4): one, the function registered for config cleanup. The shutdown flag of the worker object and how to know the number of workers are left for stage 3.
+* [source] judgments now verified by running
+  * A worker sends the collection-finished event after writing its classification (§3.1, §5). When the controller receives that event, that worker's classification is in the channel. Whether the test list the controller then receives is the reordered one is checked by the order tests of stage 3.
+  * The development version forwards worker usage errors to the controller, and 3.8.0 does not (§3.4). This was run with a copy changed so that the workers raise the configuration error themselves (open item 11).
+  * Recorded in the architecture document and in plan §2: when the distributed session is created, the worker input, where the collection-finished hook is called and a UsageError raised in the controller.
+* No judgment was wrong. One condition had been missed: the collection-finished hook is not called once pytest-xdist has begun to stop the run (open items 9 and 11).
+* Fixed after the code and the documents were reviewed separately once the implementation was done (the same day): the use of worker ids in file names (open item 2), and five rules that had no tests (the plan without pytest-xdist, workers not raising errors, the time the channel is created and two rules on when it is removed).

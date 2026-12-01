@@ -1,7 +1,7 @@
 """Classification: the wave and the group of every selected test.
 
-It also finds the configuration errors and tells the runs that pytest-waves
-leaves alone (section 2 of docs/design/pytest-waves-architecture.md).
+It also finds the configuration errors and identifies the runs that
+pytest-waves leaves alone (section 2 of docs/design/pytest-waves-architecture.md).
 """
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ import pytest
 
 
 class Group(NamedTuple):
-    """A group.  The same key in another wave is another group."""
+    """A group.  The same key in a different wave is a different group."""
 
     wave: str
-    #: What the key is: "module", "class", "function" or "name".  A group named
-    #: like a module is not the group of that module.
+    #: What the key is: "module", "class", "function" or "name".  A group given a
+    #: name that equals the node id of a module is not the group of that module.
     kind: str
     #: The node id of the module, class or function, or the name of the group.
     key: str
@@ -32,7 +32,7 @@ class Classification(NamedTuple):
 
 
 def classify(config: pytest.Config, items: Sequence[pytest.Item]) -> Classification | None:
-    """Give every selected test its wave and group.
+    """Determine the wave and the group of every selected test.
 
     Returns None for a run that pytest-waves leaves alone: no setting is used
     and no selected test has a marker.  Raises ``pytest.UsageError`` for a
@@ -44,7 +44,7 @@ def classify(config: pytest.Config, items: Sequence[pytest.Item]) -> Classificat
     if not (waves or default or continue_on_failure or any(_has_marker(item) for item in items)):
         return None
 
-    # The declared order is the run order, so a name stands in one place only.
+    # The declared order is the run order, so a name can appear in only one place.
     for name in waves:
         if waves.count(name) > 1:
             raise pytest.UsageError(f"waves: wave {name!r} is declared more than once")
@@ -80,7 +80,7 @@ def _wave(item: pytest.Item, waves: Sequence[str], default: str) -> str:
 
 
 def _group(item: pytest.Item) -> tuple[str, str]:
-    """The kind and the key of the group that the closest ``wave_group`` marker gives, or of the module."""
+    """The kind and the key of the group given by the closest ``wave_group`` marker, or of the module."""
     marker = item.get_closest_marker("wave_group")
     if marker is None:
         by = "module"
@@ -94,8 +94,8 @@ def _group(item: pytest.Item) -> tuple[str, str]:
             f'wave_group(by="module" | "class" | "function"), not {_written(marker)}'
         )
 
-    # The keys come from the collection tree, not from cutting the node id of the
-    # test: a parametrized id may hold "::" or "[" itself.
+    # The class and function keys come from the collection tree, not from splitting
+    # the node id of the test: a parametrized id may itself contain "::" or "[".
     if by == "function":
         if isinstance(item, pytest.Function):
             # All parametrized cases of the function.
@@ -109,7 +109,7 @@ def _group(item: pytest.Item) -> tuple[str, str]:
 
 
 def _written(marker: pytest.Mark) -> str:
-    """The marker as it stands in the test file."""
+    """The marker rebuilt as a call, close to how it is written in the test file."""
     arguments = [repr(value) for value in marker.args]
     arguments += [f"{name}={value!r}" for name, value in marker.kwargs.items()]
     return f"{marker.name}({', '.join(arguments)})"

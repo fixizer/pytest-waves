@@ -1,4 +1,4 @@
-"""Failure handling (architecture section 6, 실패 처리).
+"""Failure handling (architecture section 6, "Failure handling").
 
 A wave fails with a failed or errored test.  A failed wave blocks the later
 waves unless it is listed in waves_continue_on_failure.  Blocked tests are
@@ -15,8 +15,8 @@ T3, T4 = "test_b.py::test_3", "test_c.py::test_4"
 def three_waves(pytester, *, setup="pass", call="pass", teardown="pass", third="pass", ini=""):
     """Waves a, b and c: wave a with two modules, waves b and c with one test each.
 
-    ``setup``, ``call`` and ``teardown`` are the statements test_1, the first
-    test of wave a, runs in these phases.  ``third`` is the body of test_3, the
+    ``setup``, ``call`` and ``teardown`` are the statements that test_1, the
+    first test of wave a, runs in these phases.  ``third`` is the body of test_3, the
     test of wave b.  ``ini`` is added to the settings.
     """
     pytester.makeini("[pytest]\nwaves = a b c\n" + ini)
@@ -86,7 +86,7 @@ def test_failed_wave_blocks_the_later_waves(pytester, run):
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     # The failed wave runs to its end.  The tests of the later waves are skipped.
     assert result.outcomes == {T1: "failed", T2: "passed", MORE: "passed", T3: "skipped", T4: "skipped"}
-    # Wave c is blocked because wave b is.  Its reason names wave a all the same.
+    # Wave c is blocked because wave b is.  Its reason still names wave a.
     assert result.skip_reasons == {
         T3: "wave 'b' is blocked: wave 'a' failed",
         T4: "wave 'c' is blocked: wave 'a' failed",
@@ -157,7 +157,7 @@ def test_reason_names_the_failed_wave_that_caused_the_block(pytester, run):
 
     result = run()
 
-    # Wave a failed first, but the run went on after it.  Wave b is what blocks wave c.
+    # Wave a failed first, but the run continued after it.  Wave b is what blocks wave c.
     assert result.outcomes == {T1: "failed", T2: "passed", MORE: "passed", T3: "failed", T4: "skipped"}
     assert result.skip_reasons == {T4: "wave 'c' is blocked: wave 'b' failed"}
 

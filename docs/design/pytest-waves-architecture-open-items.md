@@ -1,135 +1,135 @@
-# pytest-waves 아키텍처 단계 미결 목록
+# pytest-waves architecture open items
 
-개념 문서(pytest-waves-concept.md)에서 구현 단계로 넘긴 항목의 기록이다. 2026-11-30에 모든 항목의 권고를 확정했고, 2026-12-01에 아키텍처 문서(pytest-waves-architecture.md)를 확정하면서 정리했다. 같은 날 보강 후보 검토(pytest-waves-architecture-review.md)에서 정한 것을 1, 2, 4, 9, 10번에 더했다. 같은 날 1단계 구현에서 나온 넷을 정해 5, 6, 11번에 더했다. 같은 날 2단계 구현에서 정한 것과 실행해 본 것을 2, 9, 11번에 더했다. 확정한 규칙은 아키텍처 문서와 README에 있다. 여기에는 근거, 택하지 않은 길, 1차에서 제외한 기록을 남긴다. 번호는 아키텍처 문서가 근거로 가리키므로 바꾸지 않는다.
+This list records the items that the concept document (pytest-waves-concept.md) left to the implementation phase. The recommendations for all items were settled on 2026-11-30, and the list was cleaned up on 2026-12-01, when the architecture document (pytest-waves-architecture.md) was settled. The same day, the decisions from the review of candidate additions (pytest-waves-architecture-review.md) were added to items 1, 2, 4, 9 and 10; the four questions that came up in the stage 1 implementation were decided and added to items 5, 6 and 11; and what was decided and tried out during the stage 2 implementation was added to items 2, 9 and 11. The settled rules are in the architecture document and the README. This list keeps the rationale, the rejected alternatives and the record of what was left out of the first release. The architecture document cites the item numbers as its basis, so the numbers do not change.
 
-근거로 든 pytest와 pytest-xdist의 동작은 2026-11-20에 당시 최신 판(pytest 9.2.0, pytest-xdist 3.8.0, pytest-timeout 2.4.0)의 문서와 소스로 확인했고, 2026-11-30에 다시 확인했다(새 판은 없고, pytest-xdist는 개발 판 소스로 봤다). 2026-12-01에는 pytest-xdist 개발 판 소스와 pytest 9.2.0의 변경 기록을 다시 봤다. 같은 날 검토에서는 pytest-xdist 3.8.0과 개발 판의 소스를 받아 대조했다. 구현 2~5단계에서 실행으로 다시 확인한다(9번).
+The pytest and pytest-xdist behavior cited as rationale was checked on 2026-11-20 against the documentation and source of the versions current at the time (pytest 9.2.0, pytest-xdist 3.8.0, pytest-timeout 2.4.0), and checked again on 2026-11-30 (there were no new releases; for pytest-xdist, the source of the development version was read). On 2026-12-01, the source of the pytest-xdist development version and the pytest 9.2.0 changelog were read again. The same day, the review downloaded the sources of pytest-xdist 3.8.0 and the development version and compared them. Implementation stages 2 to 5 confirm this behavior again by running it (item 9).
 
-1차에서 뺀 것은 3번, 4번, 5번, 10번에 기록으로 남겼다. 문서를 고치면 `python check_docs.py`로 참조와 인용을 점검한다.
+What was left out of the first release is recorded in items 3, 4, 5 and 10. After changing the documents, check the references and quotations with `python check_docs.py`.
 
-## 1. Parking 구현 세부
+## 1. Parking implementation details
 
-* 규칙은 아키텍처 문서 2절(스케줄러)과 3절(병렬 실행, 중단과 장애)에 있다. 개념은 개념 6.3이다.
-* 근거: pytest-xdist 워커는 다음 항목이나 종료 신호를 받아야 받아 둔 테스트를 실행한다. 종료 신호는 대기열 맨 뒤에 붙는다.
-* 근거(2026-12-01 검토): pytest-xdist는 스케줄러의 tests_finished가 참이면 모든 워커에 종료 신호를 보낸다. 중단이나 워커 장애로 종료 신호를 보낸 뒤에도 워커가 모두 끝날 때까지 보고와 완료 알림을 스케줄러에 넘긴다. 3.8.0과 개발 판이 같다.
-* 택하지 않은 길
-  * Parking 테스트가 실행 절차 안에서 판정을 기다리게 한다. 대기가 그 테스트의 실행 시간과 timeout에 들어간다(개념 6.3).
-  * 먼 Wave의 Group부터 Parking한다. 가까운 Wave를 맡을 워커가 남지 않아 교착이 될 수 있다.
-  * Group의 테스트를 한 워커에 한꺼번에 보낸다(2026-12-01). 워커는 받아 둔 항목을 종료 신호 전에 모두 실행하므로, `-x`로 멈춘 뒤에도 Group을 끝까지 실행한다.
-  * pytest-xdist가 모든 워커에 종료 신호를 보낸 뒤에도 판정을 낸다(2026-12-01. 처음에는 워커 장애 뒤만 막았다가 같은 날 중단 뒤까지 넓혔다). 드물게 중단이나 장애 뒤에 뒤 Wave가 시작될 수 있다(개념 5.4, 5.5).
-  * tests_finished를 내장 스케줄러처럼 정한다(2026-12-01). 워커마다 남은 항목이 둘 미만이면 참이 되어, Parking 테스트가 판정 없이 풀리고 실행되지 않은 채 끝난다.
-  * 워커의 상태(실행 중, 대기 중, 끝남)를 따로 기록한다(2026-12-01). 워커에 보내 둔 항목과 종료 신호 여부에서 나오는 값이라, 따로 두면 어긋날 자리만 는다.
+* The rules are in architecture §2 (Scheduler) and §3 (Parallel run; Stopping and crashes). The underlying concept is concept §6.3.
+* Rationale: a pytest-xdist worker runs a test it has received only after it receives the next item or the shutdown command. The shutdown command is appended to the end of the queue.
+* Rationale (2026-12-01 review): pytest-xdist sends the shutdown command to all workers when the scheduler's tests_finished is true. Even after sending the shutdown command because of a stop or a worker crash, it keeps passing reports and completion events to the scheduler until all workers have exited. 3.8.0 and the development version behave the same.
+* Rejected alternatives
+  * Having a parked test wait for its verdict inside the runtest protocol. The wait would count toward that test's duration and timeout (concept §6.3).
+  * Parking on groups of more distant waves first. There might be no worker left for the nearer wave, which could deadlock.
+  * Sending all tests of a group to one worker at once (2026-12-01). Before it acts on the shutdown command, a worker runs every item it has received, so even after `-x` stopped the run, the group would run to the end.
+  * Giving verdicts even after pytest-xdist has sent the shutdown command to all workers (2026-12-01; at first this was prevented only after a worker crash, and the same day it was extended to stops). A later wave could occasionally start after a stop or a crash (concept §5.4, §5.5).
+  * Defining tests_finished as the built-in schedulers do (2026-12-01). It becomes true when every worker has fewer than two pending items, so a parked test would be released without a verdict and the run would end without running it.
+  * Recording worker states (running, waiting, finished) separately (2026-12-01). They follow from the items sent to each worker and from whether the shutdown command has been sent, so keeping them separately only adds places where the two can disagree.
 
-## 2. 컨트롤러와 워커 사이 통로
+## 2. Channel between the controller and the workers
 
-* 규칙은 아키텍처 문서 2절(통로, 스케줄러)에 있다.
-* 근거: pytest-xdist의 공개 경로로는 전달할 수 없다. 수집 완료 알림에는 nodeid만 실리고, 통과한 수집 보고는 보내지 않으며, 컨트롤러는 모르는 이벤트를 거부하고, 컨트롤러가 보내는 명령은 runtests 계열, shutdown, steal뿐이다.
-* 근거: 파일을 한 번만 쓰고 덮어쓰지 않으므로 Windows에서 열린 파일을 교체하다 실패하는 문제를 피한다.
-* 근거: pytest-xdist는 테스트 목록이 워커마다 같은지 내장 스케줄러 안에서만 확인한다. 그래서 pytest-waves의 스케줄러가 직접 맞춰 본다(개념 6.2).
-* 택하지 않은 길: pytest-xdist 내부(워커의 명령 처리, 컨트롤러의 이벤트 처리)를 감싸 기존 채널에 얹는다. 원격 워커도 되지만 pytest-xdist 판마다 깨질 수 있다.
-* 택하지 않은 길(2026-12-01): 통로에 프로토콜 계층이나 데이터 식별 규칙을 따로 둔다. 나르는 값이 둘이고 한 번만 쓰며, 순서는 파일이 아니라 pytest-xdist의 명령 순서가 정한다.
-* 통로를 지우는 때(2026-12-01, 2단계 구현): pytest가 설정을 정리할 때 지운다. 세션 종료 hook 뒤라 pytest-xdist가 워커를 모두 끝낸 다음이다. 세션 시작이 실패하면 pytest는 컨트롤러의 세션 종료 hook을 부르지 않지만 설정은 정리하므로, 그런 실행에서도 디렉터리가 남지 않는다. 그때는 먼저 뜬 워커가 아직 살아 있을 수 있고, 그 워커는 쓰지 못할 뿐이다. 둘째 워커를 띄울 수 없는 실행으로 기능 테스트가 본다.
-* 알려진 대가(2026-12-01, 2단계 구현): 컨트롤러가 정리할 틈 없이 죽으면(SIGTERM, 강제 종료) 디렉터리가 임시 디렉터리에 남는다. 다음 실행이 지우지 않는다. 인터럽트(Ctrl-C)로 끝난 실행은 지운다(pytest-xdist 3.8.0에서 실행해 봤다).
-* 분류 파일의 이름(2026-12-01, 2단계 구현): 컨트롤러가 워커를 띄울 때 매긴 번호로 짓는다. 워커 id는 `--tx`에 적어 사용자가 정할 수 있는 문자열이다. 판정 파일의 이름을 Wave 이름으로 짓지 않는 것과 같은 까닭이다(pytest-waves-architecture-review.md 3.1).
-* 택하지 않은 길(2026-12-01, 2단계 구현)
-  * 워커 id를 파일 이름에 그대로 쓴다(2단계 구현이 처음에 한 대로다. 같은 날 고쳤다). id에 경로 구분자가 있으면 워커가 분류를 쓰다가 내부 오류로 끝난다(pytest-xdist 3.8.0에서 실행해 봤다).
-  * 세션 종료 hook에서 지운다. 위의 실행에서 디렉터리가 남는다.
-  * 통로를 pytest의 임시 디렉터리 아래에 둔다. pytest가 지난 실행의 것을 남겨 두는 자리라 세션 전용이 아니고, 그 플러그인을 내린 실행에서는 쓸 수 없다.
+* The rules are in architecture §2 (Channel, Scheduler).
+* Rationale: the public paths of pytest-xdist cannot carry the data. The collection-finished event carries only node ids, passing collection reports are not sent, the controller rejects unknown events, and the only commands the controller sends are the runtests family, shutdown and steal.
+* Rationale: each file is written once and never overwritten, which avoids failures on Windows when replacing a file that is open.
+* Rationale: pytest-xdist checks that all workers have the same test list only inside its built-in schedulers. The pytest-waves scheduler therefore compares them itself (concept §6.2).
+* Rejected alternative: wrapping pytest-xdist internals (the worker's command handling, the controller's event handling) to piggyback on pytest-xdist's existing execnet channel. This would also work for remote workers, but it could break with any pytest-xdist release.
+* Rejected alternative (2026-12-01): adding a protocol layer or rules for identifying data to the channel. The channel carries two kinds of values, each written once, and their order is determined by the order of pytest-xdist's commands, not by the files.
+* When the channel is removed (2026-12-01, stage 2 implementation): when pytest cleans up the configuration. That is after the session-finish hooks, so pytest-xdist has already ended all workers. If the session fails to start, pytest does not call the controller's session-finish hooks but still cleans up the configuration, so the directory does not remain after such a run either. A worker that started earlier may still be alive at that point; it just cannot use the channel. A functional test checks this with a run in which the second worker cannot be started.
+* Known cost (2026-12-01, stage 2 implementation): if the controller dies without a chance to clean up (SIGTERM, a forced kill), the directory remains in the temporary directory. The next run does not remove it. A run ended by an interrupt (Ctrl-C) does remove it (tried with pytest-xdist 3.8.0).
+* Names of the classification files (2026-12-01, stage 2 implementation): each file is named after the number that the controller gives a worker when starting it. A worker id is a string that the user can choose in `--tx`. This is the same reason the verdict files are not named after wave names (pytest-waves-architecture-review.md, §3.1).
+* Rejected alternatives (2026-12-01, stage 2 implementation)
+  * Using the worker id itself as the file name (what the stage 2 implementation did at first; fixed the same day). If the id contains a path separator, the worker fails with an internal error while writing its classification (tried with pytest-xdist 3.8.0).
+  * Removing the channel in a session-finish hook. After the run described above, the directory would remain.
+  * Putting the channel under the temporary directory that pytest manages. pytest keeps the directories of earlier runs there, so it is not dedicated to the session, and it is unavailable in a run that disables the plugin that provides it.
 
-## 3. session 범위 정리 오류 가려내기 (1차에서 제외한 기록)
+## 3. Detecting session-scope teardown errors (excluded from the first release)
 
-* 2026-11-30 1차에서 제외했다. 이전에 기록된 결정(session 범위 fixture 정리의 오류와 그 정리 중의 워커 장애는 Wave 결과에서 뺀다)을 번복한 것이다.
-* 대신: 워커가 끝날 때의 정리 오류도 다른 teardown 오류와 같이 센다(개념 5.1).
-* 다시 넣는다면 참고할 검토 결과: 다음 항목 없이 실행되는 테스트의 teardown을 session 아래 범위와 session 범위 두 단계로 나눠 오류를 가른다. pytest 비공개 API(session._setupstate) 한 곳에 의존한다. 정리 중 워커 장애는 두 단계 사이에 남긴 기록(2번 통로의 파일)으로 가른다. 마지막 테스트의 teardown 오류를 모두 제외하는 대안은 그 테스트 자신의 정리 오류를 놓친다.
+* Excluded from the first release on 2026-11-30. This reversed an earlier recorded decision (errors in the teardown of session-scoped fixtures, and worker crashes during that teardown, are left out of wave outcomes).
+* Instead: teardown errors when a worker finishes count like any other teardown error (concept §5.1).
+* Review findings to consult if it is reintroduced: split the teardown of a test that runs without a next item into two steps, the scopes below session and the session scope, and tell the errors of the two apart. This depends on one private pytest API (session._setupstate). A worker crash during teardown is told apart by a record left between the two steps (the channel files of item 2). The alternative of excluding every teardown error of the last test would miss errors in that test's own teardown.
 
-## 4. 실행 규칙 점검 (1차에서 제외한 기록)
+## 4. Run-time checks of the execution rules (excluded from the first release)
 
-* 2026-11-30 1차에서 제외했다. 이전에 기록된 결정(실행 중에 실행 규칙을 점검하고, 깨진 것을 발견하면 실행을 끝낸다)을 번복한 것이다.
-* 대신: 실행 규칙은 플러그인 자체 테스트로 검증한다. 점검 코드가 잘못 판단해 정상 실행을 멈추는 일도 없어진다.
-* 다시 넣는다면 참고할 점검 후보: 앞 Wave의 Barrier가 충족되기 전에 뒤 Wave의 테스트가 시작하지 않는다. 한 Group의 테스트는 한 워커에서 순서대로 이어서 실행된다.
-* 예외 하나(2026-12-01): 워커가 다음 항목을 받았는데 그 테스트의 Wave에 판정이 없으면 그 테스트를 오류로 보고한다. 정상 흐름에서는 일어나지 않아 잘못 멈출 일이 없다. 두지 않으면 통로 고장이나 구현 오류가 테스트가 빠진 채 통과하는 실행으로 끝난다.
+* Excluded from the first release on 2026-11-30. This reversed an earlier recorded decision (check the execution rules during the run, and end the run when a violation is found).
+* Instead: the plugin's own tests verify the execution rules. This also removes the risk that checking code misjudges a correct run and stops it.
+* Checks to consider if it is reintroduced: no test of a later wave starts before the barrier of the earlier wave is reached; the tests of a group run in order and consecutively on one worker.
+* One exception (2026-12-01): if the test a worker is about to run has a next item but its wave has no verdict, that test is reported as an error. This never happens in normal operation, so it cannot stop a run by mistake. Without it, a broken channel or an implementation error would end in a passing run with tests missing.
 
-## 5. 옵션·설정·플러그인별 처리 (개념 7.1, 개념 4장)
+## 5. Handling of options, settings and other plugins (concept §7.1, concept §4)
 
-* 규칙은 아키텍처 문서 1절(가려내지 않는 것), 2절(분류), 3절(순차 실행)과 README에 있다.
-* 순서를 적용하는 자리의 근거: 수집의 맨 끝은 다른 구현의 순서 조정(`--ff`, `--nf` 포함)이 모두 끝난 뒤다. 그래서 Wave 순서가 흐트러지지 않고, 오류로 막을 옵션이 없다. modifyitems에서 적용하면 `--ff`가 Wave 순서를 깬다(2026-11-30, 확인은 `python verify_order_hook.py`로 다시 할 수 있다).
-* 설정은 pytest의 설정 체계로 받는다(2026-12-01, ini 계열 설정 파일은 지원하지 않는다는 이전 결정을 번복했다). pytest가 읽는 설정 파일이면 어디에 써도 된다. 1차의 설정은 키 셋이라 ini로 쓸 수 있고, 설정 파일을 찾고 읽는 일을 pytest가 한다. 확인은 `python verify_interface.py`로 다시 할 수 있다(pytest 9.1.1에서 실행했다. pytest 9.2.0은 변경 기록으로, pytest-xdist의 이름은 개발 판 소스로 봤다).
-* 구성을 쓰지 않은 실행에는 개입하지 않는다(개념 4장 첫머리. 2026-12-01에 정했고, 같은 날 먼저 적은 "선언이 없으면 오류로 둔다"를 번복했다). 설치만 하고 쓰지 않는 프로젝트가 옵션을 줄 필요가 없다. 설정 키 셋이나 선택된 테스트의 마커(`wave`, `wave_group`)가 하나라도 있으면 규칙을 적용하므로, 선언을 빠뜨린 프로젝트는 개념 4.1, 4.2의 오류가 난다. 실행 계획을 요청하면 이때도 테스트를 실행하지 않는다(개념 8.1). 확인은 `python verify_order_hook.py`로 다시 할 수 있다.
-  * 알려진 대가: 설정 파일이 다른 설정 파일에 가려져 설정을 통째로 잃은 프로젝트는 마커를 단 테스트가 선택된 실행에서만 오류가 난다. 오류 없이 지나가는 실행에서는 선택된 테스트가 모두 기본 Wave에 속할 테스트라 Wave 순서와 차단은 걸려 있지 않다. 잃는 것은 Group 묶임이다. pytest-xdist에서 한 모듈이 한 워커에 묶이지 않는다.
-  * 검토하고 택하지 않은 규칙
-    * 항상 켜 둔다. 설정을 잃으면 반드시 오류가 나서 가장 안전하다. 그러나 설치만 하고 쓰지 않는 프로젝트가 매번 옵션을 줘야 한다.
-    * 설정에 `waves` 선언이 있는지만 본다. 설정을 잃은 프로젝트는 테스트에 마커가 있어도 쓰지 않는 프로젝트로 보여, 오류 없이 Wave 순서 없이 실행된다.
-    * 마커를 볼 때 `-k`나 `-m`으로 빠진 테스트까지 본다. 설정을 잃은 프로젝트에서 마커를 단 테스트를 빼고 실행해도 오류가 난다. 그러나 그 실행에서 도는 테스트는 모두 기본 Wave에 속할 테스트라, 오류를 내지 않아도 잃는 것은 Group 묶임뿐이다. 얻는 것이 작아 넣지 않았다.
-  * 되돌리기: 이 규칙으로 공개한 뒤 "항상 켜 둔다"로 바꾸면 쓰지 않는 프로젝트가 깨진다. 반대 방향으로 바꾸는 것은 깨지는 것이 없다.
-* 끈 상태나 개입하지 않는 실행에서 실행 계획을 요청하면 계획 대신 그 사실을 한 줄로 알린다(2026-12-01, 1단계 구현 뒤에 정했다). 규칙은 아키텍처 문서 3절(옵션)에 있다.
-  * 근거: 위의 알려진 대가를 줄인다. 설정을 잃은 프로젝트가 `--waves-plan`을 주면, 오류 없이 지나가는 실행에서도 설정과 마커를 쓰지 않는 실행이라는 알림을 보고 알아챌 수 있다.
-  * 택하지 않은 길: 아무것도 출력하지 않는다(1단계 구현이 처음에 한 대로다. 시험용 conftest도 그랬다). 테스트를 실행하지 않았다는 pytest의 요약만 나오고, 계획이 없는 까닭은 출력에 남지 않는다.
-* 가려내지 않는 것(2026-11-30, 이전 결정 번복)
-  * `load`가 아닌 `--dist`와 `xdist_group` 마커: 효력이 없을 뿐이다(개념 6.2). `--maxschedchunk`도 같다. 오류나 경고를 내지 않는다.
-  * popen이 아닌 `--tx`: 다른 컴퓨터의 워커는 지원하지 않는다(개념 7.4).
-  * 다른 플러그인(pytest-randomly, pytest-order, pytest-dependency, pytest-rerunfailures): 호환을 보장하지 않는다(개념 7.1). 같은 모듈·같은 Wave 안의 pytest-dependency 의존에 따라 Group을 합치는 이전 결정도 철회했다. 개념 1.2의 "의존 관계를 판단하지 않는다"와 어긋난다.
-* 다시 넣는다면 이전 판(2026-11-20)의 이 항목을 참고한다.
+* The rules are in architecture §1 (what is not detected), §2 (Classification) and §3 (Sequential run), and in the README.
+* Rationale for where the ordering is applied: the very end of collection comes after every reordering done by other hook implementations (including `--ff` and `--nf`). So the wave order is not disturbed, and no option needs to be rejected with an error. Applying the ordering in modifyitems lets `--ff` break the wave order (2026-11-30; recheck with `python verify_order_hook.py`).
+* Settings are read through pytest's configuration system (2026-12-01; this reversed the earlier decision not to support ini-style configuration files). They may be written in any configuration file that pytest reads. Since the first release has only three settings, they can be written in ini syntax, and pytest does the work of finding and reading the configuration file. Recheck with `python verify_interface.py` (run with pytest 9.1.1; pytest 9.2.0 was checked against its changelog, and the pytest-xdist names against the source of the development version).
+* A run that uses no configuration is left alone (concept §4, opening paragraph; decided on 2026-12-01, reversing "treat a missing declaration as an error", which had been written earlier that day). A project that installs pytest-waves without using it needs no option. If any of the three settings, or any marker (`wave`, `wave_group`) on a selected test, is present, the rules apply, so a project that forgot a declaration gets the errors of concept §4.1 and §4.2. Even in a run that is left alone, requesting the plan runs no tests (concept §8.1). Recheck with `python verify_order_hook.py`.
+  * Known cost: a project that has lost its whole configuration, because one configuration file shadows another, gets an error only in runs that select a test with a marker. In the runs that go through without an error, every selected test would belong to the default wave, so wave order and blocking are not involved. What is lost is the grouping: under pytest-xdist, a module is not kept on one worker.
+  * Rules considered and rejected
+    * Always on. Losing the configuration always causes an error, which is the safest. But a project that installs pytest-waves without using it would have to pass an option every time.
+    * Checking only whether the configuration declares `waves`. A project that has lost its configuration would look like a project that does not use pytest-waves, even if its tests have markers, and would run without errors and without wave order.
+    * Also looking at the markers of tests deselected with `-k` or `-m`. A project that has lost its configuration would get an error even when it deselects the tests with markers. But every test that runs in such a run would belong to the default wave anyway, so without the error only the grouping is lost. The gain was too small to include it.
+  * Reversibility: if this rule were changed to "always on" after release, projects that do not use pytest-waves would break. A change in the opposite direction breaks nothing.
+* When the plan is requested in a run that is turned off or left alone, a single line says so instead of a plan (2026-12-01, decided after the stage 1 implementation). The rule is in architecture §3 (Options).
+  * Rationale: this reduces the known cost above. If a project that has lost its configuration passes `--waves-plan`, it can tell from the notice that the run uses no settings or markers, even in a run that goes through without an error.
+  * Rejected alternative: printing nothing (what the stage 1 implementation did at first, as did the prototype conftest). Only pytest's summary that no tests ran is printed, and the output does not say why there is no plan.
+* Not detected (2026-11-30, reversing an earlier decision)
+  * `--dist` other than `load`, and the `xdist_group` marker: they simply have no effect (concept §6.2). The same applies to `--maxschedchunk`. No error or warning is issued.
+  * `--tx` other than popen: workers on other machines are not supported (concept §7.4).
+  * Other plugins (pytest-randomly, pytest-order, pytest-dependency, pytest-rerunfailures): compatibility is not guaranteed (concept §7.1). The earlier decision to merge groups along pytest-dependency dependencies within the same module and wave was also withdrawn. It contradicts the rule that pytest-waves "does not decide dependencies between tests" (concept §1.2).
+* If any of this is reintroduced, consult this item in the previous version (2026-11-20).
 
-## 6. 차단 사유 문구와 건너뜀의 위치 (개념 5.4)
+## 6. Wording of the skip reason and location of the skip (concept §5.4)
 
-* 규칙은 아키텍처 문서 2절(Wave 상태)에 있다. 차단을 일으킨 Wave를 적는다.
-* 건너뜀의 위치는 그대로 둔다(2026-12-01, 1단계 구현 뒤에 정했다). 차단된 테스트는 플러그인이 `pytest.skip`을 부른 자리에서 건너뛴 것으로 보고된다. pytest의 `-rs`는 위치와 사유가 같은 건너뜀을 한 줄로 접으므로, 사유가 같은 차단된 테스트가 한 줄로 나온다(pytest 9.2.0에서 실행해 확인했다).
-* 택하지 않은 길
-  * 바로 앞 Wave를 적는다. 연쇄 차단에서 실패하지 않은 Wave가 원인으로 보인다.
-  * 처음 실패한 Wave를 적는다(2026-12-01에 고쳤다). 실패 후 계속 진행을 지정한 Wave가 먼저 실패했으면 차단의 원인이 아닌 Wave가 나온다.
-  * 건너뜀을 테스트의 위치로 보고한다(2026-12-01). pytest의 비공개 인자(건너뜀 예외의 `_use_item_location`)를 써야 한다. 위치가 테스트 함수마다 달라져 `-rs`가 차단된 테스트를 함수마다 한 줄씩 출력한다(pytest 9.2.0에서 실행해 확인했다).
+* The rule is in architecture §2 (Wave state): the reason names the wave that caused the block.
+* The location of the skip stays as it is (2026-12-01, decided after the stage 1 implementation). Blocked tests are reported as skipped at the place where the plugin calls `pytest.skip`. pytest's `-rs` folds skips with the same location and reason into one line, so blocked tests with the same reason appear as one line (verified by running with pytest 9.2.0).
+* Rejected alternatives
+  * Naming the immediately preceding wave. In a cascading block, a wave that did not fail would appear to be the cause.
+  * Naming the first failed wave (fixed on 2026-12-01). If a wave with continue on failure failed first, a wave that did not cause the block would be named.
+  * Reporting the skip at the location of the test (2026-12-01). This requires a private pytest argument (`_use_item_location` of the skip exception). The location would then differ for each test function, so `-rs` would print one line for each blocked test function (verified by running with pytest 9.2.0).
 
-## 7. 2차 needs (로드맵)
+## 7. `needs` in the second release (roadmap)
 
-* 1차가 1.0이므로 Wave 순서(개념 2.1)와 차단 전파(개념 5.2)는 1.x 동안 기본 동작이다. needs는 지정한 Wave에만 적용되는 추가 기능으로 설계한다.
+* Because the first release is 1.0, the wave order (concept §2.1) and the propagation of blocks (concept §5.2) remain the default behavior throughout 1.x. `needs`, with which a wave names the waves it depends on, will be designed as an add-on that applies only to the waves it is specified for.
 
-## 8. Wave 저장소 (개념에서 제외한 기록)
+## 8. Wave store (excluded from the concept)
 
-* 2026-11-20 개념에서 제외했다. 이전에 기록된 저장소 결정(경계 게시, 통과해야 확정, 앞뒤 없는 쓰기는 충돌)을 번복한 것이다.
-* 대신: Wave 사이 값 전달은 테스트 작성자가 파일 등으로 하며, 순서는 Barrier가 보장한다(개념 7.2).
-* 다시 넣는다면 참고할 검토 결과: 충돌은 그 키를 읽을 때 오류로 한다(쓸 때 오류로 하면 병렬에서 어느 테스트가 실패할지 시점에 따라 달라진다). 값은 JSON으로 나타낼 수 있는 것만 받는다. 확정은 최종 결과가 통과일 때만 하고, 재실행이 있으면 마지막 시도의 쓰기만 확정한다. 순차 실행에서도 Barrier에서 게시한다.
+* Excluded from the concept on 2026-11-20. This reversed an earlier recorded decision on the store (values are published at the boundary; a write is committed only if the test that made it passes; writes with no order between them are conflicts).
+* Instead: test authors pass values between waves through files or similar means, and the barrier guarantees the order (concept §7.2).
+* Review findings to consult if it is reintroduced: a conflict is an error when the key is read (making it an error at write time would make which test fails in a parallel run depend on timing). Only values that can be represented as JSON are accepted. Writes are committed only when the final outcome is passed, and if a test is rerun, only the writes of the last attempt are committed. Sequential runs also publish at the barrier.
 
-## 9. 가정 검증
+## 9. Verifying the assumptions
 
-* 규칙은 아키텍처 문서 6절에 있다. 근거로 쓴 pytest-xdist 동작을 거치는 기능 테스트를 구현 첫 단계에 만든다.
-* 가정만 따로 검증하는 테스트는 두지 않는다(2026-11-30, 이전 결정 번복). 의존하는 패키지의 판을 올릴 때마다 기능 테스트를 돌린다.
-* 가정을 거치는 테스트는 구현 2~5단계에 나눠 쓴다(2026-12-01). 나눈 표는 아키텍처 문서 7절에 있다. 병렬 실행을 처음 돌리는 것은 2단계이고, 가정은 그것을 거치는 테스트의 단계에서 확인한다. 위의 "구현 첫 단계"는 단계를 나누기 전(2026-11-30)의 표현이다.
-* 2단계의 테스트가 실행한 가정(2026-12-01. pytest 9.2.0과 9.1.1, pytest-xdist 3.8.0과 개발 판 5467a24): pytest-xdist가 분산 세션을 만드는 때(설정 단계의 맨 끝이고, 분산 방식이 꺼져 있으면 만들지 않는다), 워커 입력에 넣은 값이 워커에 닿는 것, 워커의 수집 끝 hook 가운데 pytest-waves의 것이 pytest-xdist의 것보다 먼저 불리는 것, 수집 완료 hook이 수집 결과가 스케줄러로 가기 전에 불리는 것, 그 hook에서 낸 UsageError가 테스트를 실행하지 않고 종료 코드 4로 끝내는 것. 모두 소스로 본 대로였다. 소스에서 놓친 조건이 하나 있었다. pytest-xdist는 중단을 시작한 뒤에 온 수집 완료에는 hook을 부르지 않는다(3.6.1, 3.8.0, 개발 판이 같다). 그때는 수집 결과도 스케줄러로 가지 않아 테스트는 실행되지 않는다. 여기서 나온 차이는 11번에 적었다.
-* pytest-xdist 개발 판(2026-11-17, #1402, 미출시)은 스케줄러의 add_node_collection에 group_names 인자를 더해 위치 인자로 넘긴다. 다음 판이 나오면 스케줄러 인터페이스부터 확인한다.
-* 2026-12-01에 소스로 다시 본 것: 워커가 다음 항목을 기다리는 자리, 한 테스트의 보고와 완료 알림의 순서, 워커가 설정을 만드는 방식, 워커 재시작 한도를 읽는 때, 스케줄러가 받는 호출, 수집 완료 hook이 불리는 자리.
-* 개발 판(2026-11-30)은 워커의 사용 오류를 컨트롤러로 전하고, 세션 종료 hook을 감싸는 방식을 바꿨다. 뒤의 것 때문에 워커의 세션 종료 hook에서 난 예외가 워커 장애로 온다(10번).
-* pytest-xdist와 닿는 곳을 감싸는 계층은 두지 않는다(2026-12-01). 닿는 곳이 스케줄러 인터페이스와 hook 몇 개뿐이라, 감싸도 pytest-xdist가 바뀌면 같은 자리를 고친다.
+* The rules are in architecture §6. The functional tests that exercise the pytest-xdist behavior used as rationale are written in the first implementation stage.
+* There are no tests that verify only the assumptions (2026-11-30, reversing an earlier decision). The functional tests are run whenever the version of a dependency is raised.
+* The tests that exercise the assumptions are spread over implementation stages 2 to 5 (2026-12-01). The table of this split is in architecture §7. Stage 2 is the first to run in parallel, and each assumption is confirmed in the stage of the test that exercises it. "The first implementation stage" above is the wording from before the work was split into stages (2026-11-30).
+* Assumptions exercised by the stage 2 tests (2026-12-01; pytest 9.2.0 and 9.1.1, pytest-xdist 3.8.0 and the development version 5467a24): when pytest-xdist creates the distributed session (at the very end of the configuration phase, and not at all if the distribution mode is off); that values put into the worker input reach the worker; that among a worker's end-of-collection hooks, the one from pytest-waves is called before the one from pytest-xdist; that the collection-finished hook is called before the collected tests reach the scheduler; and that a UsageError raised in that hook ends the run with exit code 4 without running any test. All behaved as read in the source. The source reading had missed one condition: pytest-xdist does not call the hook for a collection-finished event that arrives after it has begun to stop the run (3.6.1, 3.8.0 and the development version behave the same). The collected tests then do not reach the scheduler either, so no tests run. The resulting difference is recorded in item 11.
+* The pytest-xdist development version (2026-11-17, #1402, unreleased) adds a group_names argument to the scheduler's add_node_collection and passes it positionally. When the next version is released, check the scheduler interface first.
+* Read again in the source on 2026-12-01: where a worker waits for its next item, the order of a test's reports and its completion event, how a worker builds its configuration, when the worker restart limit is read, the calls the scheduler receives and where the collection-finished hook is called.
+* The development version (2026-11-30) forwards a worker's usage errors to the controller and changes how the session-finish hook is wrapped. Because of the latter, an exception in a worker's session-finish hook arrives as a worker crash (item 10).
+* There is no layer that wraps the integration points with pytest-xdist (2026-12-01). The integration points are only the scheduler interface and a few hooks, so even with a wrapper, a change in pytest-xdist would require fixing the same places.
 
-## 10. 워커 장애 뒤 실행 이어 가기 (1차에서 제외한 기록)
+## 10. Continuing the run after a worker crash (excluded from the first release)
 
-* 2026-11-30 1차에서 제외했다. 이전 개념(시작하지 않은 Group은 다른 워커에 다시 배정하고, 시작한 Group은 남은 테스트를 오류로 보고하며, 같은 Wave의 다른 Group은 계속 실행한다)을 번복한 것이다.
-* 대신: 워커 장애가 나면 실행을 끝낸다(개념 5.5).
-* 알려진 대가: 실패 후 계속 진행을 지정한 Wave에서 장애가 나도 뒤 Wave는 실행되지 않는다. pytest-timeout의 thread 방식은 timeout 때 프로세스를 끝내므로, signal 방식을 쓸 수 없는 Windows에서는 timeout 한 번에 실행이 끝난다.
-* 다시 넣는다면 참고할 검토 결과: 시작 기준은 "실행 판정을 보냈고 그 워커가 앞 테스트를 끝냈다는 알림을 받았으면 시작한 것"으로 한다. Parking 중인 워커에는 다시 배정하는 Group도 보내지 않는다(교착). 다시 배정하지 않고 끝나지 않은 테스트만 실패와 오류로 닫은 뒤 계속 진행하는 중간안도 있다. 자세한 규칙은 이전 판(2026-11-20)의 1번과 개념 문서 이전 판의 워커 장애 절에 있다.
-* 남은 항목이 없는 워커가 오류로 내려가도 실행을 실패로 끝낸다(2026-12-01). pytest-xdist는 장애 항목이 없으면 실패를 보고하지 않고, 재시작 한도가 0이라 실행을 끝낸다. 그대로 두면 뒤 Wave가 실행되지 않은 채 종료 코드 0으로 끝난다. 종료 코드를 직접 고치지 않고 그 워커의 실패한 수집 보고를 낸다. 종료 코드는 pytest가 정하게 두기 위해서다(개념 9장 원칙 7).
-* Parking 중인 워커가 죽으면 대기 테스트를 장애 항목으로 돌려주지 않고 워커의 오류를 보고한다(2026-12-01. 같은 날, 대기 테스트가 실패로 보고돼도 가려내지 않는다는 결정을 번복했다). 실행한 적 없는 테스트가 실패로 남지 않는다(개념 5.4, 5.5). 위의 오류 보고가 있어 실행은 그대로 실패로 끝난다. 그 보고가 없던 때에는 대기 테스트를 돌려주지 않으면 실행이 실패 없이 끝났다.
+* Excluded from the first release on 2026-11-30. This reversed an earlier concept (reassign groups that have not started to other workers, report the remaining tests of started groups as errors and keep running the other groups of the same wave).
+* Instead: a worker crash ends the run (concept §5.5).
+* Known cost: even if the crash happens in a wave with continue on failure, later waves do not run. pytest-timeout's thread method ends the process on a timeout, so on Windows, where the signal method is not available, a single timeout ends the run.
+* Review findings to consult if it is reintroduced: a group counts as started "if its run verdict has been sent and the completion event of the worker's previous test has arrived". Groups being reassigned are not sent to parked workers either (deadlock). There is also a middle ground: instead of reassigning, close only the unfinished tests as failures and errors, then continue. The detailed rules are in item 1 of the previous version (2026-11-20) and in the worker crash section of the previous version of the concept document.
+* A worker with no pending items that goes down with an error also makes the run fail (2026-12-01). pytest-xdist reports no failure when there is no crash item, and with a restart limit of 0 it ends the run. Left as it is, the run would end with exit code 0 without running the later waves. Instead of changing the exit code directly, a failed collection report is issued for that worker, so that pytest still determines the exit code (concept §9, principle 7).
+* If a parked worker dies, the waiting test is not returned as the crash item; an error is reported for the worker instead (2026-12-01; the same day, this reversed the decision not to single out the waiting test even though it would be reported as failed). A test that never ran is not left as a failure (concept §5.4, §5.5). Because of the error report above, the run still fails. Before that report existed, not returning the waiting test would have ended the run without any failure.
 
-## 11. 개념 문서에 없는 세부 (개념 4.1, 4.2, 4.3)
+## 11. Details not in the concept document (concept §4.1, §4.2, §4.3)
 
-* 규칙은 아키텍처 문서 2절(분류)과 README에 있다. 개념 문서에 정의가 없어 따로 정한 것은 여덟이다(2026-11-30, 끝의 넷은 2026-12-01). 지정이 겹칠 때, 함수 단위의 매개변수화된 테스트, 클래스 단위의 클래스 밖 함수, 병렬 실행에서 구성 오류를 알리는 자리, 마커의 형식, 설정 키에 쓴 Wave 이름, 두 번 선언한 Wave 이름, 클래스 단위의 클래스 안에 든 클래스다.
-* 끝의 둘은 1단계 구현에서 나왔다(2026-12-01). 처음에는 정하지 않은 것으로 두고 코드가 하던 대로 적었고, 같은 날 정했다.
-  * `waves`에 같은 Wave 이름을 두 번 선언하면 구성 오류다. 개념 4.1의 "선언한 순서가 실행 순서다"대로면 한 이름의 자리는 하나여야 한다. 두 자리 가운데 하나를 고르는 것은 조용한 추측이다.
-  * 클래스 안에 든 클래스의 테스트는 `by="class"`에서 바로 들어 있는 클래스로 묶는다. 코드가 하던 대로 둔다. pytest-xdist의 `--dist loadscope`가 묶는 단위와 같다(pytest-xdist 3.8.0의 소스와 실행으로 확인했다). 바깥 클래스를 한 Group으로 두려는 테스트 작성자는 바깥 클래스에 이름으로 Group을 지정한다.
-* 병렬 실행에서 워커가 구성 오류를 직접 내면 어떻게 되는지 실행해 봤다(2026-12-01, 2단계 구현). pytest-xdist 3.8.0의 컨트롤러는 워커가 끝난 것으로만 알고, 워커가 모두 끝나면 내부 오류로 끝난다(종료 코드 3). 개발 판(5467a24)의 컨트롤러는 워커의 오류를 한 번 알리고 종료 코드 4로 끝난다. 3.8.0을 지원하는 동안은 통로로 보내는 길이 있어야 한다.
-* 2단계 구현에서 나왔고 정하지 않은 것이 하나 있다(2026-12-01). 수집 오류와 구성 오류가 함께 있는 실행을 `-x`나 `--maxfail`로 멈출 때다. 순차 실행은 구성 오류를 알리고 종료 코드 4로 끝난다. 병렬 실행은 수집 오류에서 pytest가 중단하고(종료 코드 2) 구성 오류는 알리지 않는다. pytest-xdist가 중단을 시작한 뒤에는 수집 완료 hook을 부르지 않기 때문이다(9번). 두 실행 모두 테스트를 실행하지 않고 실패로 끝나며, `-x`가 없으면 둘 다 구성 오류로 끝난다(pytest-xdist 3.8.0과 개발 판에서 실행해 봤다). 코드가 하는 대로 적었다. 맞추려면 순차 실행이 중단을 앞세우거나, 컨트롤러가 수집 완료 hook이 아닌 자리에서 통로를 읽어야 한다.
-* 택하지 않은 길
-  * 병렬 실행에서 컨트롤러가 워커의 분류를 선언과 대조한다(2026-12-01에 고쳤다). 워커는 순서를 적용하려고 어차피 분류하므로 같은 규칙을 두 군데에 쓰게 된다.
-  * 형식이 틀린 `wave_group`을 없는 것으로 보고 모듈 단위로 묶는다. 이름으로 한 Group에 묶으려던 테스트가 조용히 병렬로 실행될 수 있다.
-  * 설정 키에 쓴 Wave 이름을 검사하지 않는다. `waves_continue_on_failure`의 이름이 틀리면 실패가 난 실행에서 뒤 Wave가 차단되고서야 드러난다.
-  * 두 번 선언한 Wave 이름을 오류 없이 처음 나온 자리에서 한 번만 센다(1단계 구현이 처음에 한 대로다. 2026-12-01에 고쳤다). 뒤의 자리를 뜻한 선언이면 Wave가 뜻과 다른 순서로 실행된다.
-  * 클래스 안에 든 클래스의 테스트를 가장 바깥 클래스로 묶는다(2026-12-01). `--dist loadscope`와 단위가 달라진다. 바깥 클래스를 한 Group으로 두는 방법은 이름 지정으로 이미 있다.
+* The rules are in architecture §2 (Classification) and the README. Eight details had to be decided separately because the concept document does not define them (2026-11-30; the last four on 2026-12-01): overlapping assignments, parametrized tests when grouping by function, functions outside a class when grouping by class, where a parallel run reports configuration errors, the form of the markers, wave names used in settings, wave names declared twice and nested classes when grouping by class.
+* The last two came out of the stage 1 implementation (2026-12-01). At first they were left undecided and documented as the code behaved; they were decided the same day.
+  * Declaring the same wave name twice in `waves` is a configuration error. Since "the declared order is the run order" (concept §4.1), a name can have only one position. Picking one of the two positions would be a silent guess.
+  * With `by="class"`, the tests of a nested class are grouped by the class that directly contains them. This is what the code did, and it stays. It is the same unit that pytest-xdist's `--dist loadscope` groups by (confirmed in the pytest-xdist 3.8.0 source and by running it). A test author who wants the outer class to be one group gives the outer class a group by name.
+* What happens when a worker raises a configuration error itself in a parallel run was tried out (2026-12-01, stage 2 implementation). The controller of pytest-xdist 3.8.0 sees only that the worker has finished, and once all workers have finished, the run ends with an internal error (exit code 3). The controller of the development version (5467a24) reports the worker's error once and ends with exit code 4. As long as 3.8.0 is supported, the path through the channel is needed.
+* One question that came up in the stage 2 implementation is still undecided (2026-12-01): a run that has both collection errors and configuration errors and is stopped with `-x` or `--maxfail`. A sequential run reports the configuration error and ends with exit code 4. In a parallel run, pytest stops at the collection error (exit code 2) and the configuration error is not reported, because pytest-xdist does not call the collection-finished hook once it has begun to stop the run (item 9). Both runs end as failed without running any test, and without `-x` both end with the configuration error (tried with pytest-xdist 3.8.0 and the development version). This is documented as the code behaves. Making the two consistent would require either the sequential run to give the stop priority or the controller to read the channel somewhere other than the collection-finished hook.
+* Rejected alternatives
+  * In a parallel run, having the controller check the workers' classification against the declaration (fixed on 2026-12-01). The workers classify anyway in order to apply the ordering, so the same rules would be written in two places.
+  * Treating a malformed `wave_group` as absent and grouping by module. Tests meant to be grouped under one name could silently run in parallel.
+  * Not checking the wave names used in settings. A wrong wave name in `waves_continue_on_failure` would only show up when a failure blocks a later wave.
+  * Counting a wave name declared twice only once, at its first position, without an error (what the stage 1 implementation did at first; fixed on 2026-12-01). If the declaration meant the later position, the waves would run in an unintended order.
+  * Grouping the tests of a nested class by the outermost class (2026-12-01). The unit would differ from that of `--dist loadscope`. A way to make the outer class one group already exists: naming the group.
 
-## 12. 패키지와 플러그인의 이름
+## 12. Package and plugin names
 
-* 2026-12-01에 정했다. 배포 이름은 `pytest-waves`, import 이름은 `pytest_waves`(`src/pytest_waves/`), pytest에 등록하는 이름은 `waves`다. 테스트는 `tests/`에 둔다.
-* 기준은 더 많이 쓰는 쪽이다. pytest 공식 플러그인 틀(pytest-dev/cookiecutter-pytest-plugin)이 이 모양이다. 널리 쓰이는 플러그인 15개의 저장소를 2026-12-01에 봤다. import 이름은 15개 모두 `pytest_`로 시작한다. 등록 이름은 10개가 접두사 없는 짧은 이름이다. 테스트 디렉터리는 10개가 `tests`이고 2개가 `testing`이며 3개는 최상위 파일이다.
-  * 본 것: pytest-asyncio, pytest-bdd, pytest-benchmark, pytest-cov, pytest-django, pytest-env, pytest-forked, pytest-html, pytest-mock, pytest-order, pytest-randomly, pytest-repeat, pytest-rerunfailures, pytest-sugar, pytest-timeout.
-* 등록 이름이 `waves`이므로 pytest의 `-p no:waves`로 플러그인을 내릴 수 있고, `-p no:pytest_waves`는 통하지 않는다(pytest 9.1.1에서 확인했다). 쓰는 프로젝트에서 끄는 방법은 `--no-waves`다(5번).
-* 택하지 않은 길
-  * import 이름도 pytest-xdist처럼 접두사 없이 `waves`로 한다. 최상위에 `waves`라는 모듈이나 패키지가 있는 프로젝트에서 플러그인이 꺼지거나 import 오류가 난다(pytest 9.1.1에서 확인했다). 꺼지는 경우 `--strict-markers`가 없으면 경고 하나만 내고 통과한다. PyPI의 `waves`와 `waves-workflows`도 `waves`로 import된다.
-  * 등록 이름을 `pytest_waves`로 한다. `-p no:waves`와 `-p no:pytest_waves`가 모두 통하지만 소수 쪽이다(15개 중 5개).
-  * 테스트를 pytest-xdist처럼 `testing/`에 둔다.
+* Decided on 2026-12-01: the distribution name is `pytest-waves`, the import name is `pytest_waves` (`src/pytest_waves/`), and the name registered with pytest is `waves`. Tests live in `tests/`.
+* The criterion was the more common practice. The official pytest plugin template (pytest-dev/cookiecutter-pytest-plugin) has this shape. The repositories of 15 widely used plugins were examined on 2026-12-01. All 15 import names start with `pytest_`. Ten register a short name without a prefix. Ten keep their tests in `tests`, two in `testing` and three in top-level files.
+  * Examined: pytest-asyncio, pytest-bdd, pytest-benchmark, pytest-cov, pytest-django, pytest-env, pytest-forked, pytest-html, pytest-mock, pytest-order, pytest-randomly, pytest-repeat, pytest-rerunfailures, pytest-sugar, pytest-timeout.
+* Because the registered name is `waves`, pytest's `-p no:waves` disables the plugin, while `-p no:pytest_waves` does not work (verified with pytest 9.1.1). In a project that uses the plugin, the way to turn it off is `--no-waves` (item 5).
+* Rejected alternatives
+  * An import name without a prefix, `waves`, as pytest-xdist does. In a project with a top-level module or package named `waves`, the plugin would be disabled or fail with an import error (verified with pytest 9.1.1). When it is disabled, a run without `--strict-markers` issues only one warning and passes. `waves` and `waves-workflows` on PyPI also import as `waves`.
+  * Registering the plugin as `pytest_waves`. Both `-p no:waves` and `-p no:pytest_waves` would work, but this is the less common choice (5 of 15).
+  * Keeping the tests in `testing/`, as pytest-xdist does.

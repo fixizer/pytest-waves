@@ -1,7 +1,7 @@
-"""Wave and group of each test (architecture section 2, 분류).
+"""Wave and group of each test (architecture section 2, "Classification").
 
 The tests read them from the plan, which lists every wave with its groups and
-every group with its tests (section 6, 실행 계획: 출력).
+every group with its tests (section 6, "Plan: output").
 """
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def test_group_is_the_module_by_default(pytester, run):
         """,
     )
 
-    # The tests of a module that are in another wave are another group.
+    # The tests of a module that are in a different wave form a different group.
     assert run("--waves-plan").plan == {
         "first": [
             ("test_a.py", ["test_a.py::test_a1", "test_a.py::TestA::test_a2", "test_a.py::test_a4"]),
@@ -140,7 +140,7 @@ def test_group_by_name_spans_modules(pytester, run):
         """,
     )
 
-    # The same name in another wave is another group.
+    # The same name in a different wave is a different group.
     assert run("--waves-plan").plan == {
         "first": [
             ("database", ["test_a.py::test_a1", "test_b.py::test_b1"]),
@@ -266,8 +266,8 @@ def test_group_by_class_is_the_class_that_holds_the_test(pytester, run):
         """,
     )
 
-    # A class inside a class is a group of its own, as it is a unit of its own for
-    # --dist loadscope of pytest-xdist.  A name on the outer class keeps the class together.
+    # A nested class is a group of its own, just as it is a unit of its own for
+    # pytest-xdist's --dist loadscope.  A group name on the outer class keeps the class together.
     assert run("--waves-plan").plan == {
         "main": [
             ("test_a.py::TestOuter", ["test_a.py::TestOuter::test_1", "test_a.py::TestOuter::test_3"]),
@@ -308,7 +308,7 @@ def test_group_by_function(pytester, run):
         """,
     )
 
-    # The parametrized cases of one function are one group.
+    # The parametrized cases of one function form one group.
     assert run("--waves-plan").plan == {
         "main": [
             (

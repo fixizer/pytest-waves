@@ -1,4 +1,4 @@
-"""Wave state (architecture section 2, Wave 상태).
+"""Wave state (architecture section 2, "Wave state").
 
 The functional tests cover the verdicts through whole runs.  Here is the one
 rule a sequential run cannot show, because there a wave gets no report after

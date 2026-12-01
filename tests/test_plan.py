@@ -1,12 +1,12 @@
-"""The plan (architecture section 6, 실행 계획).
+"""The plan (architecture section 6, "Plan").
 
 --waves-plan prints the waves with their groups and tests and runs no test,
-whatever state pytest-waves is in.  Turned off, or in a run that it leaves
-alone, pytest-waves has no plan and says so in one line.  With a collection
-error pytest stops as it does without the option.
+whatever state pytest-waves is in.  When it is turned off, or in a run that it
+leaves alone, pytest-waves has no plan and says so in one line.  With a
+collection error, pytest stops as it does without the option.
 
-With pytest-xdist all of this is the same: asked for the plan, pytest-waves
-turns the distribution off and the run goes the sequential way.
+With pytest-xdist all of this is the same: when the plan is requested,
+pytest-waves turns distribution off and the run takes the sequential path.
 """
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def project(pytester):
 def test_plan_shows_waves_groups_and_tests(run, project):
     result = run("--waves-plan")
 
-    # Every declared wave is there, in run order, also the one without tests.
+    # Every declared wave is there, in run order, including the one without tests.
     result.stdout.fnmatch_lines(
         [
             "collected 4 items",
@@ -115,7 +115,7 @@ def test_plan_is_printed_without_the_terminal_plugin(run, project):
 def test_plan_with_no_waves_runs_no_test_and_says_that_it_is_off(run, project):
     result = run("--waves-plan", "--no-waves")
 
-    # No test is run.  Turned off, pytest-waves has no wave to show.
+    # No test runs.  When turned off, pytest-waves has no wave to show.
     assert result.ret == pytest.ExitCode.OK
     assert result.order == []
     assert result.plan == {}
@@ -128,7 +128,7 @@ def test_plan_in_a_run_that_is_left_alone_runs_no_test_and_says_so(pytester, run
 
     result = run("--waves-plan")
 
-    # A project that lost its settings sees here that pytest-waves does not take part.
+    # A project that has lost its settings can see here that pytest-waves is not taking part.
     assert result.ret == pytest.ExitCode.OK
     assert result.order == []
     assert result.plan == {}

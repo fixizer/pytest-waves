@@ -1,20 +1,37 @@
 #!/usr/bin/env python3
-"""pytest-waves 문서의 참조와 인용을 점검한다.
+"""Check the references and quotations in the pytest-waves documents.
 
-사용법
-    python check_docs.py [개념 문서] [미결 목록] [그 밖의 문서 ...]
+Usage
+    python check_docs.py [CONCEPT] [OPEN_ITEMS] [OTHER ...]
 
-인자를 생략하면 이 스크립트와 같은 디렉터리의 pytest-waves-concept.md와
-pytest-waves-architecture-open-items.md를 본다. 그 밖의 문서를 생략하면 개념 문서와 같은
-디렉터리의 다른 pytest-waves-*.md를 모두 본다. 문제가 있으면 종료 코드 1로 끝난다.
+Without arguments, the script reads pytest-waves-concept.md and
+pytest-waves-architecture-open-items.md from its own directory.  Without
+OTHER, it also reads every other pytest-waves-*.md in the directory of the
+concept document.  It exits with status 1 if it finds a problem.
 
-보는 것
-    1. 개념 문서 안의 절 참조(예: "(5.2)", "7.1에 따라", "5장")가 실제 절을 가리키는가
-    2. 미결 목록의 "개념 X.Y", "N장 원칙 M", "N번" 참조가 실제 절, 원칙, 항목을 가리키는가
-    3. 미결 목록이 개념 문서에서 따온 인용(개념 X.Y의 "...")이 개념 문서에 그대로 있는가
-    4. 그 밖의 문서의 "개념 X.Y", "미결 N번", "미결 목록 N번" 참조와 인용이 맞는가
+What it checks
+    1. Section references inside the concept document point to existing
+       sections.  Outside headings and code spans, every "X.Y", with or
+       without "§" (for example "(§5.2)" or "§7.1"), and every "§N" (for
+       example "(§5)") is checked.
+    2. In the open items list, the references "concept §X.Y", "concept §N",
+       "concept §N, principle M" and "item N" point to an existing section,
+       principle or item.  A principle number is checked against the
+       numbered principles in the last section of the concept document.
+    3. Quotations that the open items list takes from the concept document
+       appear word for word in the concept document.  A quotation is
+       recognized only when it is followed by a space and "(concept §", as in
+       "..." (concept §4.1); quotations in other forms are not checked.
+    4. In the other documents, the concept references of point 2, the
+       references "open item N" and the quotations of point 3 are correct.
+       A bare "item N" is checked only in the open items list.
 
-내용이 서로 맞는지는 이 스크립트로 볼 수 없다. 사람이 읽어 확인한다.
+References can share one prefix only when they are separated by ", " or
+" and " (no serial comma) and each concept reference repeats "§", as in
+"concept §4.1, §4.2 and §4.3" or "open items 5 and 11".  After any other
+separator, the remaining references are not checked.  Whether the documents
+agree in content cannot be checked by this script; people check that by
+reading them.
 """
 from __future__ import annotations
 
@@ -23,16 +40,18 @@ import sys
 from pathlib import Path
 
 SECTION = r"\d{1,2}\.\d{1,2}"
-CHAPTER = r"\d{1,2}장(?: 원칙 \d{1,2})?"
-REF = rf"(?:{SECTION}|{CHAPTER})"
+CHAPTER = r"\d{1,2}(?!\.?\d)(?:, principle \d{1,2})?"
+REF = rf"§(?:{SECTION}|{CHAPTER})"
+AND = r"(?:, | and )"
+NUMBERS = rf"\d{{1,2}}(?!\d)(?:{AND}\d{{1,2}}(?!\d))*"
 
-SECTION_REF = re.compile(rf"(?<![\d.])({SECTION})(?![\d.])")
-CHAPTER_REF = re.compile(r"(?<![\d.])(\d{1,2})장")
-PRINCIPLE_REF = re.compile(r"원칙 (\d{1,2})")
-ITEM_REF = re.compile(r"(?<![\d.])(\d{1,2})번")
-OPEN_ITEM_REF = re.compile(r"미결(?: 목록)? (\d{1,2}(?:, \d{1,2})*)번")
-CONCEPT_REF = re.compile(rf"개념(?: 문서)? ({REF}(?:, {REF})*)")
-QUOTE_AFTER_REF = re.compile(rf'개념(?: 문서)? {REF}(?:, {REF})*(?:의 |에 |\()"([^"\n]+)"')
+SECTION_REF = re.compile(rf"(?<![\d.])({SECTION})(?!\.?\d)")
+CHAPTER_REF = re.compile(r"§(\d{1,2})(?!\.?\d)")
+PRINCIPLE_REF = re.compile(r"principle (\d{1,2})")
+ITEM_REF = re.compile(rf"(?<![\w-])[Ii]tems? ({NUMBERS})")
+OPEN_ITEM_REF = re.compile(rf"(?<![\w-])[Oo]pen items? ({NUMBERS})")
+CONCEPT_REF = re.compile(rf"(?<![\w-])[Cc]oncept (?:document )?({REF}(?:{AND}{REF})*)")
+QUOTE_BEFORE_REF = re.compile(rf'"([^"\n]+)" \([Cc]oncept (?:document )?{REF}')
 CODE_SPAN = re.compile(r"`[^`]*`")
 
 
@@ -41,7 +60,7 @@ def normalize(text: str) -> str:
 
 
 def parse_concept(text: str) -> tuple[set[str], set[str], int]:
-    """(장 번호 집합, 절 번호 집합, 마지막 장의 원칙 개수)를 돌려준다."""
+    """Return (section numbers, subsection numbers, number of principles in the last section)."""
     chapters: set[str] = set()
     sections: set[str] = set()
     principles = 0
@@ -63,20 +82,21 @@ def parse_concept(text: str) -> tuple[set[str], set[str], int]:
 
 
 def check_ref(ref: str, chapters: set[str], sections: set[str], principles: int) -> str | None:
-    """참조 하나가 틀렸으면 이유를, 맞으면 None을 돌려준다."""
+    """Return why a reference is wrong, or None if it is correct."""
+    ref = ref.lstrip("§")
     if re.fullmatch(SECTION, ref):
-        return None if ref in sections else f"개념 문서에 {ref}절이 없다"
+        return None if ref in sections else f"the concept document has no section {ref}"
     chapter = re.match(r"\d{1,2}", ref).group(0)
     if chapter not in chapters:
-        return f"개념 문서에 {chapter}장이 없다"
+        return f"the concept document has no section {chapter}"
     m = PRINCIPLE_REF.search(ref)
     if m and not 1 <= int(m.group(1)) <= principles:
-        return f"개념 문서에 원칙 {m.group(1)}이 없다(원칙은 {principles}개)"
+        return f"the concept document has no principle {m.group(1)} (it has {principles})"
     return None
 
 
 def main(argv: list[str]) -> int:
-    # 콘솔 인코딩에 없는 글자가 섞여도 출력하다 멈추지 않게 한다(Windows).
+    # Keep printing even if the output has characters that the console encoding lacks (Windows).
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
     here = Path(__file__).resolve().parent
@@ -98,7 +118,7 @@ def main(argv: list[str]) -> int:
     problems: list[str] = []
     refs = quotes = 0
 
-    # 1. 개념 문서 안의 절과 장 참조
+    # 1. Section references inside the concept document
     for no, line in enumerate(concept.splitlines(), 1):
         if line.startswith("#"):
             continue
@@ -106,50 +126,54 @@ def main(argv: list[str]) -> int:
         for m in SECTION_REF.finditer(bare):
             refs += 1
             if m.group(1) not in sections:
-                problems.append(f"{concept_path.name}:{no}: {m.group(1)}절이 없다")
+                problems.append(f"{concept_path.name}:{no}: there is no section {m.group(1)}")
         for m in CHAPTER_REF.finditer(bare):
             refs += 1
             if m.group(1) not in chapters:
-                problems.append(f"{concept_path.name}:{no}: {m.group(1)}장이 없다")
+                problems.append(f"{concept_path.name}:{no}: there is no section {m.group(1)}")
 
     def check_concept_refs(name: str, no: int, line: str, bare: str) -> None:
-        """한 줄에서 개념 문서를 가리키는 참조와 인용을 본다."""
+        """Check the references to the concept document and the quotations from it in one line."""
         nonlocal refs, quotes
         for m in CONCEPT_REF.finditer(bare):
-            for ref in m.group(1).split(", "):
+            for ref in re.findall(REF, m.group(1)):
                 refs += 1
                 why = check_ref(ref, chapters, sections, principles)
                 if why:
                     problems.append(f"{name}:{no}: {why}")
-        for m in QUOTE_AFTER_REF.finditer(line):
+        for m in QUOTE_BEFORE_REF.finditer(line):
             quotes += 1
             if normalize(m.group(1)) not in concept_flat:
-                problems.append(f'{name}:{no}: 인용이 개념 문서에 없다: "{m.group(1)}"')
+                problems.append(f'{name}:{no}: quotation not found in the concept document: "{m.group(1)}"')
 
-    # 2, 3. 미결 목록의 개념 참조, 항목 참조, 인용
+    # 2, 3. References to the concept document and to items, and quotations, in the open items list
     for no, line in enumerate(open_items.splitlines(), 1):
         bare = CODE_SPAN.sub("", line)
         check_concept_refs(open_path.name, no, line, bare)
         for m in ITEM_REF.finditer(bare):
-            refs += 1
-            if m.group(1) not in items:
-                problems.append(f"{open_path.name}:{no}: 미결 목록에 {m.group(1)}번이 없다")
+            for item in re.findall(r"\d{1,2}", m.group(1)):
+                refs += 1
+                if item not in items:
+                    problems.append(f"{open_path.name}:{no}: the open items list has no item {item}")
 
-    # 4. 그 밖의 문서의 개념 참조, 미결 목록 참조, 인용
+    # 4. References to the concept document and to the open items list, and quotations, in the other documents
     for path in other_paths:
         for no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             bare = CODE_SPAN.sub("", line)
             check_concept_refs(path.name, no, line, bare)
             for m in OPEN_ITEM_REF.finditer(bare):
-                for item in m.group(1).split(", "):
+                for item in re.findall(r"\d{1,2}", m.group(1)):
                     refs += 1
                     if item not in items:
-                        problems.append(f"{path.name}:{no}: 미결 목록에 {item}번이 없다")
+                        problems.append(f"{path.name}:{no}: the open items list has no item {item}")
 
-    print("본 문서:", ", ".join(path.name for path in [concept_path, open_path, *other_paths]))
+    print("documents:", ", ".join(path.name for path in [concept_path, open_path, *other_paths]))
     for problem in problems:
-        print("문제:", problem)
-    print(f"참조 {refs}개, 인용 {quotes}개를 봤다.", f"문제 {len(problems)}건" if problems else "문제 없음")
+        print("problem:", problem)
+    print(
+        f"checked {refs} references and {quotes} quotations:",
+        f"{len(problems)} problems" if problems else "no problems",
+    )
     return 1 if problems else 0
 
 

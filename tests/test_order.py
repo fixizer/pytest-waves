@@ -1,4 +1,4 @@
-"""Order of the tests (architecture section 6, 순서).
+"""Order of the tests (architecture section 6, "Order").
 
 Waves run in the declared order.  The tests of a group run in pytest's order,
 and a sequential run takes the groups of a wave one at a time.
@@ -9,7 +9,7 @@ import pytest
 
 
 def test_waves_run_in_the_declared_order(pytester, run):
-    # The declared order differs from the order in the files and from the alphabet.
+    # The declared order differs from the order in the files and from alphabetical order.
     pytester.makepyprojecttoml(
         """
         [tool.pytest]
@@ -118,7 +118,7 @@ def test_tests_of_a_group_run_in_pytest_order_one_group_at_a_time(pytester, run)
     result = run()
 
     assert result.ret == pytest.ExitCode.OK
-    # Inside the group the tests keep pytest's order.
+    # Within the group, the tests keep pytest's order.
     assert [nodeid for nodeid in result.order if nodeid in database] == database
     # A sequential run finishes a group before it starts the next one of the wave.
     assert result.order == [*database, "test_a.py::test_a2", "test_b.py::test_b2"]
@@ -181,7 +181,7 @@ def test_wave_order_holds_after_failed_first(pytester, run, monkeypatch, install
     result = run("--ff")
 
     # pytest moves test_a3 to the very front.  It still waits for the wave install,
-    # and inside its group it stays first.
+    # and within its group it stays first.
     assert result.ret == pytest.ExitCode.OK
     assert result.order == [
         "test_a.py::test_a1",
@@ -198,8 +198,8 @@ def test_wave_order_holds_after_new_first(pytester, run, install_and_web):
 
     result = run("--nf")
 
-    # pytest moves the tests of the new module to the front.  Each of them is the
-    # first of its wave, and no more than that.
+    # pytest moves the tests of the new module to the front.  Each of them becomes the
+    # first of its wave, and nothing more.
     assert result.ret == pytest.ExitCode.OK
     assert result.order == [
         "test_b.py::test_b2",

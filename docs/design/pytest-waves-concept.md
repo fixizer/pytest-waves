@@ -1,323 +1,323 @@
-# pytest-waves
+# pytest-waves concept
 
-## 1. 개요
+## 1. Overview
 
-### 1.1 목적
+### 1.1 Purpose
 
-pytest-waves는 pytest 테스트를 Wave와 Group이라는 논리적 실행 단위로 구성하고, Wave 사이의 순서를 보장하면서 Group 단위 병렬 실행을 지원하는 pytest 플러그인이다.
+pytest-waves is a pytest plugin that organizes tests into logical execution units called waves and groups. It guarantees the order between waves while supporting parallel execution at the group level.
 
-일반적인 병렬 테스트 실행은 개별 테스트를 워커에 분배하는 방식이다. 그러나 테스트 환경에 따라서는 여러 테스트를 하나의 실행 단위로 묶고, 특정 단계의 테스트가 모두 끝난 뒤 다음 단계로 넘어가는 제어가 필요하다.
+Parallel test execution usually distributes individual tests to workers. Some test environments, however, need more control: they need to bundle several tests into one execution unit and to move on to the next stage only after every test of the current stage has finished.
 
-pytest-waves는 이러한 요구를 해결한다.
+pytest-waves meets this need.
 
-핵심 목적은 다음과 같다.
+Its core goals are:
 
-* 테스트를 순차적인 실행 단계인 Wave로 구분한다.
-* 각 Wave 안에서 테스트를 Group으로 묶는다.
-* 같은 Group의 테스트는 순서대로 하나씩 실행한다.
-* 같은 Wave의 서로 다른 Group은 병렬로 실행할 수 있다.
-* 앞 Wave의 모든 Group이 끝나야 다음 Wave를 시작한다.
-* 일반 pytest와 pytest-xdist에서 같은 실행 규칙을 지킨다.
+* Tests are divided into waves, which are sequential stages of execution.
+* Within each wave, tests are bundled into groups.
+* The tests of a group run one at a time, in order.
+* Different groups of the same wave may run in parallel.
+* The next wave starts only after every group of the previous wave has finished.
+* The same execution rules hold with plain pytest and with pytest-xdist.
 
-### 1.2 기본 사용 개념
+### 1.2 Intended use
 
-pytest-waves는 다음과 같은 상황을 대상으로 한다.
+pytest-waves is designed for situations such as these:
 
-* 테스트를 여러 단계로 나누어 실행하려는 경우
-* 각 단계 안에서 독립적인 테스트 묶음을 병렬로 실행하려는 경우
-* 특정 테스트 묶음이 끝난 뒤에 다음 단계로 진행하려는 경우
-* 테스트 간 실행 순서와 병렬 처리 범위를 명확하게 관리하려는 경우
+* Running tests in several stages
+* Running independent sets of tests in parallel within each stage
+* Moving on to the next stage only after particular sets of tests have finished
+* Managing the execution order of tests and the scope of parallel execution explicitly
 
-pytest-waves는 테스트의 업무적 의미나 테스트 간 의존 관계를 판단하지 않는다. 테스트를 어떤 Wave와 Group으로 구성할지는 테스트 작성자가 결정한다.
+pytest-waves does not interpret the business meaning of tests and does not decide dependencies between tests. Test authors decide which wave and group each test belongs to.
 
-### 1.3 표기
+### 1.3 Conventions
 
-* "한다", "하지 않는다"는 pytest-waves가 지키는 규칙이다.
-* "할 수 있다"는 허용을 뜻하며, 그렇게 된다는 보장이 아니다.
+* Plain statements of what pytest-waves does or does not do are rules that pytest-waves follows.
+* "May" means that something is permitted. It does not guarantee that it happens.
 
-## 2. 핵심 개념
+## 2. Core concepts
 
-pytest-waves의 실행 모델은 Wave, Group, Barrier를 중심으로 구성된다.
+The execution model of pytest-waves is built around three concepts: the wave, the group and the barrier.
 
 ### 2.1 Wave
 
-Wave는 테스트 실행의 순서를 구분하는 단계다.
+A wave is a stage in the ordered sequence of a test run.
 
-Wave의 이름과 순서는 한 곳에서 선언하며, 선언한 순서가 실행 순서다(4.1). 앞 Wave가 끝나기 전에는 다음 Wave를 시작하지 않는다.
+The names and the order of the waves are declared in one place, and the declared order is the run order (§4.1). A wave does not start before the previous wave has finished.
 
-Wave는 테스트 전체의 실행 흐름을 단계적으로 구성하는 가장 상위의 논리적 단위다.
+The wave is the top-level logical unit: waves structure the whole test run into stages.
 
 ### 2.2 Group
 
-Group은 하나의 Wave 안에서 테스트를 묶는 실행 단위다.
+A group is an execution unit that bundles tests within a single wave.
 
-Group의 핵심 규칙은 다음과 같다.
+The core rules for groups are:
 
-* 하나의 Group은 하나의 Wave에만 속한다.
-* 같은 Group의 테스트는 순서대로 하나씩 실행한다. pytest-xdist 환경에서는 한 Group을 한 워커가 이어서 실행한다.
-* 같은 Wave의 서로 다른 Group은 병렬로 실행할 수 있다.
-* Group의 모든 테스트가 최종 결과를 얻으면 Group이 종결된다. 실행한 테스트는 teardown까지 끝난 뒤에 최종 결과를 얻는다.
+* A group belongs to exactly one wave.
+* The tests of a group run one at a time, in order. Under pytest-xdist, one worker runs all the tests of the group consecutively.
+* Different groups of the same wave may run in parallel.
+* A group is complete when every one of its tests has its final outcome. A test that runs gets its final outcome only after its teardown has finished.
 
-Group은 단순한 테스트 분류가 아니라 실행 순서와 병렬 처리 범위를 결정하는 단위다. Group은 실행 순서만 정하고 테스트 사이의 의존 관계는 나타내지 않으므로, 같은 Group의 앞 테스트가 실패해도 뒤 테스트를 실행한다(5.2).
+A group is not just a way of categorizing tests; it is the unit that determines the execution order and the scope of parallel execution. A group defines only the execution order, not dependencies between its tests, so the later tests of a group still run when an earlier test of the same group fails (§5.2).
 
 ### 2.3 Barrier
 
-Barrier는 한 Wave의 끝을 나타내는 동기화 지점이다.
+A barrier is the synchronization point that marks the end of a wave.
 
-현재 Wave에 속한 모든 Group이 종결되면 Barrier가 충족된다. Barrier가 충족되면 그 Wave의 결과(5.1)와 실패 처리 정책에 따라 다음 Wave를 시작하거나 차단한다(5장).
+The barrier is reached when every group of the current wave is complete. Once it is reached, the next wave is started or blocked, depending on the outcome of the wave (§5.1) and the failure policy (§5).
 
-Barrier는 Wave가 끝났다는 사실만 나타낸다. 다음 Wave를 시작하려면 Barrier 충족과 실패 처리 정책 통과가 모두 필요하다.
+The barrier only marks that a wave has finished. Starting the next wave requires both that the barrier is reached and that the failure policy lets the run proceed.
 
-pytest-xdist 환경에서는 Parking으로 Barrier를 지킨다(6.3).
+Under pytest-xdist, the barrier is enforced by parking (§6.3).
 
-Barrier의 목적은 개별 테스트가 아니라 현재 단계 전체의 종결을 보장하는 것이다.
+The purpose of the barrier is to guarantee the completion of the current stage as a whole, not of individual tests.
 
-## 3. 기본 실행 모델
+## 3. Basic execution model
 
-pytest-waves의 실행 구조는 다음과 같다.
+pytest-waves runs tests as follows:
 
-* Wave는 선언한 순서대로 실행한다.
-* Wave 안에서는 여러 Group을 병렬로 실행할 수 있다.
-* Group 안에서는 테스트를 순서대로 하나씩 실행한다.
-* 현재 Wave의 모든 Group이 종결되면 Barrier가 충족되고, Wave의 결과와 실패 처리 정책에 따라 다음 Wave를 시작하거나 차단한다.
+* Waves run in the declared order.
+* Within a wave, several groups may run in parallel.
+* Within a group, tests run one at a time, in order.
+* When every group of the current wave is complete, the barrier is reached, and the next wave is started or blocked according to the outcome of the wave and the failure policy.
 
-전체 실행 흐름은 다음과 같다.
+The overall flow looks like this:
 
 **Wave 1**
 
-* Group A: 테스트 A1 → 테스트 A2 → 테스트 A3
-* Group B: 테스트 B1 → 테스트 B2
-* Group C: 테스트 C1 → 테스트 C2
+* Group A: test A1 → test A2 → test A3
+* Group B: test B1 → test B2
+* Group C: test C1 → test C2
 
-Group A, B, C는 서로 병렬로 실행할 수 있지만, 각 Group 안의 테스트는 순서대로 하나씩 실행한다.
+Groups A, B and C may run in parallel with each other, but the tests within each group run one at a time, in order.
 
 **Barrier**
 
-Wave 1의 모든 Group이 종결될 때까지 Wave 2는 시작하지 않는다. Barrier가 충족되면 Wave 1의 결과와 실패 처리 정책에 따라 Wave 2를 시작하거나 차단한다(5장).
+Wave 2 does not start until every group of wave 1 is complete. Once the barrier is reached, wave 2 is started or blocked, depending on the outcome of wave 1 and the failure policy (§5).
 
 **Wave 2**
 
-* Group D: 테스트 D1 → 테스트 D2
-* Group E: 테스트 E1 → 테스트 E2
+* Group D: test D1 → test D2
+* Group E: test E1 → test E2
 
-Wave 2도 같은 규칙으로 실행한다.
+Wave 2 runs by the same rules.
 
-이 구조를 통해 테스트 간 순서 제어와 병렬 실행을 함께 제공한다.
+This structure combines control over the order of tests with parallel execution.
 
-## 4. 구성 규칙
+## 4. Configuration rules
 
-설정에 pytest-waves의 구성이 없고 선택된 테스트에도 Wave나 Group 지정이 없는 실행에는 pytest-waves가 개입하지 않는다. 끈 것과 같다(8.3). pytest-waves를 쓰지 않는 프로젝트의 실행이 여기에 든다. 설정의 구성은 Wave 선언(4.1), 기본 Wave 선언(4.2), 실패 후 계속 진행 지정(5.3)을 말한다. 구성이나 지정이 하나라도 있으면 이 장의 규칙을 모두 적용한다.
+pytest-waves leaves a run alone if the configuration contains none of its settings and none of the selected tests is assigned a wave or a group. This is the same as turning pytest-waves off (§8.3). Runs in projects that do not use pytest-waves fall into this case. The settings are the declaration of waves (§4.1), the declaration of a default wave (§4.2) and the designation of waves that continue on failure (§5.3). If even one setting or assignment is present, all the rules of §4 apply, unless pytest-waves is turned off (§8.3).
 
-### 4.1 Wave 선언
+### 4.1 Declaring waves
 
-Wave의 이름과 순서는 한 곳에서 선언한다. 선언한 순서가 실행 순서다.
+The names and the order of the waves are declared in one place, and the declared order is the run order.
 
-선언하지 않은 Wave 이름을 테스트에 지정하면 수집 단계에서 오류로 처리한다.
+Assigning a test to a wave name that has not been declared is a configuration error, reported during collection.
 
-### 4.2 Wave 지정
+### 4.2 Assigning waves
 
-테스트 작성자는 테스트마다 속할 Wave를 지정한다.
+Test authors assign each test to a wave.
 
-Wave를 지정하지 않은 테스트는 기본 Wave를 선언한 경우 그 Wave에 속한다. 기본 Wave를 선언하지 않았으면 수집 단계에서 오류로 처리한다.
+A test without an assigned wave belongs to the default wave, if one is declared. If no default wave is declared, leaving a test without an assigned wave is a configuration error, reported during collection.
 
-Wave를 지정하지 않은 테스트에 암묵적인 위치를 주지 않는다. 맨 앞에 두면 선행 단계 없이 실행되고, 맨 뒤에 두면 앞 Wave의 실패에 함께 차단되므로, 어느 쪽이든 테스트 작성자의 의도와 어긋날 위험이 있다.
+Tests without an assigned wave are never given an implicit position. If they were placed first, they would run without any preceding stage; if they were placed last, a failure in an earlier wave would block them as well. Either way risks going against the test author's intent.
 
-### 4.3 Group 구성
+### 4.3 Forming groups
 
-Group은 테스트를 실행 단위로 묶기 위한 개념이다. 테스트 작성자는 다음 기준으로 Group을 구성할 수 있다.
+Groups bundle tests into execution units. Test authors may form groups:
 
-* 모듈 단위(기본값)
-* 클래스 단위
-* 함수 단위
-* 이름으로 지정한 Group
+* By module (the default)
+* By class
+* By function
+* By name, as an explicitly named group
 
-Group을 지정하지 않은 테스트는 모듈 단위로 묶는다. 같은 Wave에 속한 한 모듈의 테스트는 한 Group이 되어, pytest-xdist 환경에서도 한 워커에서 pytest가 정한 순서대로 이어서 실행된다. 따라서 모듈 안의 실행 순서가 유지되고, module 범위 fixture도 일반 pytest 실행에서처럼 그 테스트들이 함께 쓴다. 이것이 모듈 단위를 기본값으로 두는 이유다. 다만 모든 fixture의 공유나 pytest-xdist 워커 사이의 공유까지 보장하지는 않는다(7.2). 더 잘게 나누는 것은 테스트 작성자의 명시적인 선택이다.
+Tests without an assigned group are grouped by module. The tests of one module that belong to the same wave form one group, so even under pytest-xdist they run consecutively on one worker, in the order pytest determined. The execution order within the module is therefore preserved, and those tests share module-scoped fixtures just as they would in a plain pytest run. This is why grouping by module is the default. It does not, however, guarantee that every fixture is shared, or that anything is shared between pytest-xdist workers (§7.2). Splitting groups more finely is an explicit choice of the test author.
 
-Group은 Wave와 Group 키의 쌍으로 식별한다. Group 키는 모듈, 클래스, 함수 또는 지정한 이름이다. 같은 키라도 Wave가 다르면 서로 다른 Group이다.
+A group is identified by the pair of its wave and its group key. The group key is the module, the class, the function or the given name. The same key in different waves identifies different groups.
 
-Group 구성은 실행 순서와 병렬 처리 범위를 정할 뿐이며, 테스트 간 데이터 공유나 자원 관리를 자동으로 제공하는 기능이 아니다. 같은 Group에 속했다는 이유만으로 fixture 인스턴스나 테스트 데이터가 공유된다고 보장하지 않는다.
+Forming groups only determines the execution order and the scope of parallel execution. It does not automatically provide data sharing between tests or resource management. Belonging to the same group does not by itself guarantee that fixture instances or test data are shared.
 
-## 5. 실패 처리
+## 5. Failure handling
 
-### 5.1 Wave 결과
+### 5.1 Wave outcomes
 
-Wave의 결과는 다음 셋 중 하나다. 차단은 앞 Wave의 결과로 정해지고, 실패와 통과는 그 Wave의 Barrier가 충족될 때 한 번 정한다. 한 번 정한 결과는 바꾸지 않는다.
+A wave has one of the following three outcomes. Blocked follows from the outcomes of earlier waves; failed and passed are decided once, when the wave's barrier is reached. Once decided, an outcome does not change.
 
-* 차단: 앞 Wave 때문에 실행하지 않은 Wave다(5.2).
-* 실패: 실행한 Wave 가운데 실패로 세는 테스트가 하나 이상 있는 Wave다.
-* 통과: 실행한 Wave 가운데 실패로 세는 테스트가 없는 Wave다. 선택된 테스트가 없는 Wave도 차단되지 않았다면 통과다.
+* Blocked: the wave did not run because of an earlier wave (§5.2).
+* Failed: the wave ran, and at least one of its tests counts as a failure.
+* Passed: the wave ran, and none of its tests counts as a failure. A wave with no selected tests also passes, unless it is blocked.
 
-실패로 세는 테스트는 최종 결과가 실패(failed)나 오류(error)인 테스트다. setup과 teardown에서 난 오류도 포함한다. 건너뜀(skipped)과 예상된 실패(xfailed)는 실패로 세지 않는다.
+The tests that count as failures are those whose final outcome is failed or error, including errors in setup and teardown. Skipped tests and expected failures (xfailed) do not count as failures.
 
-### 5.2 기본 정책
+### 5.2 Default policy
 
-앞 Wave의 결과가 통과이면 다음 Wave를 시작한다. 앞 Wave의 결과가 실패이면, 그 Wave에 실패 후 계속 진행을 지정한 경우에만 다음 Wave를 시작하고(5.3) 그렇지 않으면 다음 Wave를 차단한다. 앞 Wave가 차단이면 다음 Wave도 차단한다. 따라서 차단은 그 뒤의 모든 Wave로 이어진다.
+If the previous wave passed, the next wave starts. If the previous wave failed, the next wave starts only if continue on failure is enabled for the failed wave (§5.3); otherwise the next wave is blocked. If the previous wave was blocked, the next wave is blocked too. A block therefore extends to every later wave.
 
-이 정책은 이전 단계가 정상적으로 끝나지 않은 상태에서 다음 단계가 실행되는 것을 막는다.
+This policy prevents a later stage from running when an earlier stage did not complete normally.
 
-실패가 생겨도 현재 Wave는 끝까지 실행한다. 같은 Group의 뒤 테스트와 같은 Wave의 다른 Group도 계속 실행한다. 실패한 즉시 Wave를 멈추면 어떤 Group이 실행됐는지가 실행 시점에 따라 달라져, 순차 실행과 병렬 실행의 결과가 달라지기 때문이다(6.4).
+A failure does not stop the current wave; it runs to the end. The remaining tests of the same group and the other groups of the same wave keep running. If a wave stopped as soon as a test failed, which groups had run would depend on timing, and sequential and parallel runs would give different results (§6.4).
 
-첫 실패에서 전체 실행을 멈추려면 pytest의 `-x`나 `--maxfail`을 쓴다. 이때 실행되지 않은 테스트의 결과는 5.4를 따른다.
+To stop the whole run at the first failure, use pytest's `-x` or `--maxfail`. Tests that then do not run are handled as described in §5.4.
 
-실패한 테스트의 결과는 pytest의 일반적인 실패 결과로 유지한다.
+A failed test is reported as an ordinary pytest failure.
 
-### 5.3 실패 후 계속 진행
+### 5.3 Continue on failure
 
-테스트 작성자는 Wave마다 실패 후 계속 진행(`continue_on_failure`)을 지정할 수 있다. 이를 지정한 Wave는 결과가 실패여도 다음 Wave를 시작한다.
+Test authors may enable continue on failure (`continue_on_failure`) for individual waves. When a wave with continue on failure fails, the next wave still starts.
 
-실패 후 계속 진행은 다음 Wave의 진행 여부만 정하며, 실패를 성공으로 간주하지 않는다.
+Continue on failure only decides whether the next wave proceeds; it does not turn the failure into a success:
 
-* 실패한 테스트는 실패 결과로 남는다.
-* pytest의 종료 코드에도 실패가 반영된다.
-* 차단된 Wave에는 효과가 없다. 차단된 Wave는 실행되지 않았으므로 그 뒤의 Wave도 차단된다.
+* Failed tests stay failed.
+* pytest's exit code reflects the failure.
+* It has no effect on a blocked wave. A blocked wave did not run, so the waves after it are blocked too.
 
-실패를 예상된 결과로 다루려면 pytest의 xfail을 쓴다.
+To treat a failure as an expected outcome, use pytest's xfail.
 
-### 5.4 실행되지 않은 테스트
+### 5.4 Tests that do not run
 
-실행되지 않은 테스트도 결과를 남긴다. 결과는 원래 테스트의 nodeid를 유지하고, 실행되지 않은 사유를 함께 보고한다.
+Tests that do not run are still reported. The report keeps the test's original node id and states why the test did not run.
 
-* 실패 처리 정책으로 차단된 테스트는 건너뜀으로 보고한다. 원인이 된 실패가 이미 종료 코드를 실패로 만들고, 오류로 보고하면 원인 하나가 많은 오류에 묻히기 때문이다.
-* pytest 자체의 중단(`-x`, `--maxfail`, 사용자 인터럽트)이나 워커 장애(5.5)로 실행되지 않은 테스트는 pytest와 같이 결과를 남기지 않는다.
+* A test blocked by the failure policy is reported as skipped. The failure that caused the block has already made the exit code a failure, and reporting blocked tests as errors would bury that single cause under many errors.
+* Tests that do not run because pytest itself stopped the run (`-x`, `--maxfail`, a user interrupt) or because a worker crashed (§5.5) are not reported, just as in plain pytest.
 
-마지막 경우를 빼면 선택된 모든 테스트는 정확히 하나의 최종 결과를 가진다. 이를 통해 테스트 결과와 보고서에서 실행된 테스트와 실행되지 않은 테스트를 구분할 수 있다.
+Apart from this last case, every selected test has exactly one final outcome. This makes it possible to tell, in test results and reports, the tests that ran from the tests that did not.
 
-### 5.5 워커 장애
+### 5.5 Worker crashes
 
-pytest-xdist 환경에서 워커 장애가 나면 실행 중이던 테스트를 실패로 보고하고 실행을 끝낸다. 실행되지 않은 테스트는 결과를 남기지 않는다(5.4). 장애 뒤에 실행을 이어 가는 일은 1차에서 다루지 않는다.
+If a worker crashes under pytest-xdist, the test that was running is reported as failed and the run ends. Tests that did not run are not reported (§5.4). Continuing the run after a crash is not covered in the first release.
 
-## 6. 실행 방식
+## 6. Execution modes
 
-pytest-waves는 일반 pytest의 순차 실행과 pytest-xdist의 병렬 실행을 지원한다.
+pytest-waves supports sequential runs with plain pytest and parallel runs with pytest-xdist.
 
-### 6.1 순차 실행
+### 6.1 Sequential runs
 
-일반 pytest 환경에서는 Wave를 선언한 순서대로 실행하고, 각 Wave 안의 Group을 하나씩 실행한다.
+With plain pytest, waves run in the declared order, and the groups of each wave run one at a time.
 
-병렬 처리는 하지 않지만 Wave, Group, Barrier의 실행 규칙과 실패 처리 정책은 같다.
+Nothing runs in parallel, but the execution rules for waves, groups and barriers are the same, and so is the failure policy.
 
-이는 IDE 디버깅이나 병렬 실행이 필요하지 않은 환경에서도 같은 테스트 구성을 쓰기 위함이다.
+This allows the same test layout to be used for debugging in an IDE and in environments that do not need parallel execution.
 
-### 6.2 병렬 실행
+### 6.2 Parallel runs
 
-pytest-xdist 환경에서는 pytest-waves가 테스트 분배를 맡아, 서로 다른 Group을 여러 워커에 나눠 실행한다.
+Under pytest-xdist, pytest-waves takes over the distribution of tests and spreads different groups across several workers.
 
-각 워커는 배정받은 Group의 테스트를 순서대로 하나씩 실행한다.
+Each worker runs, one at a time and in order, the tests of the groups assigned to it.
 
-pytest-waves가 분배를 맡는 동안 pytest-xdist의 분배 방식(`--dist`)과 `xdist_group` 마커는 효력이 없다. pytest-waves의 Group은 Wave 안의 실행 단위이고, `xdist_group`은 pytest-xdist의 `loadgroup` 분배에서 같은 워커로 보낼 테스트를 묶는 표시라 서로 다른 개념이다.
+While pytest-waves handles distribution, pytest-xdist's distribution modes (`--dist`) and the `xdist_group` marker have no effect. A pytest-waves group is an execution unit within a wave, whereas `xdist_group` labels tests that pytest-xdist's `loadgroup` mode sends to the same worker. They are different concepts.
 
-pytest-xdist의 워커는 테스트를 각자 수집한다. pytest-waves는 모든 워커가 수집한 테스트 목록이 같은지 확인하고, 다르면 테스트를 실행하지 않고 오류로 처리한다.
+pytest-xdist workers each collect the tests themselves. pytest-waves checks that all workers collected the same list of tests; if they did not, it runs no tests and reports an error.
 
-Wave 전환은 Barrier와 실패 처리 정책으로 제어하며, Barrier는 Parking으로 지킨다(6.3).
+Wave transitions are controlled by the barrier and the failure policy, and the barrier is enforced by parking (§6.3).
 
 ### 6.3 Parking
 
-pytest-xdist에서 워커를 계속 쓰려면, 다음에 실행할 테스트를 보내야 워커가 현재 테스트를 실행한다. pytest가 테스트를 끝낼 때 다음 테스트를 보고 정리할 fixture를 정하기 때문이다. 그런데 Wave의 마지막 테스트 다음은 아직 시작할 수 없는 뒤 Wave의 테스트다. pytest-waves는 이를 Parking으로 해결한다.
+Under pytest-xdist, a worker that has more tests to run does not run its current test until it has received the next one. This is because pytest decides which fixtures to tear down at the end of a test by looking at the next test. After the last test of a wave, however, the next test belongs to a later wave, which cannot start yet. pytest-waves solves this with parking:
 
-* 워커가 현재 Wave에서 맡을 Group이 더 없으면, 아직 시작할 수 없는 뒤 Wave Group의 첫 테스트를 그 워커에 미리 배정한다. 이 테스트가 그 워커에서 현재 Wave의 마지막 테스트 다음에 실행할 테스트가 된다.
-* 워커는 그 마지막 테스트를 teardown까지 마친 뒤, 미리 배정받은 테스트를 실행하지 않고 대기한다.
-* 대기 중인 테스트는 그 Group이 속한 Wave가 시작될 때 실행한다. 그 Wave가 차단되면 실행하지 않고 건너뜀으로 보고한다(5.2, 5.4).
-* Wave가 시작되지 않은 채 실행이 끝나면 대기 중인 테스트는 실행하지 않는다(5.4, 5.5).
-* 별도의 가짜 테스트나 Barrier용 테스트를 추가하지 않고 실제 테스트 항목을 쓴다.
-* 대기하는 시간은 어떤 테스트의 실행 시간이나 timeout에도 들어가지 않는다.
+* When a worker has no more groups to take in the current wave, the first test of a group in a later wave that cannot start yet is assigned to it in advance. On that worker, this test becomes the next test to run after the last test of the current wave.
+* The worker finishes that last test, including its teardown, and then waits instead of running the test assigned in advance.
+* The waiting test runs when the wave of its group starts. If that wave is blocked, the test does not run and is reported as skipped (§5.2, §5.4).
+* If the run ends before that wave starts, the waiting test does not run (§5.4, §5.5).
+* Parking uses real test items; no dummy tests or barrier tests are added.
+* Time spent waiting does not count toward the duration or the timeout of any test.
 
-Barrier는 Wave의 끝을 나타내는 동기화 지점이고, Parking은 pytest-xdist에서 그 지점을 지키는 방식이다. 순차 실행에는 Parking이 필요 없다.
+The barrier is the synchronization point that marks the end of a wave; parking is how that point is enforced under pytest-xdist. Sequential runs do not need parking.
 
-### 6.4 실행 규칙의 일관성
+### 6.4 Consistent execution rules
 
-순차 실행과 병렬 실행은 처리 방식이 다르지만 같은 순서 제약을 만족한다.
+Sequential and parallel runs work differently but satisfy the same ordering constraints:
 
-* Wave는 선언한 순서대로 시작하고, 앞 Wave의 Barrier가 충족되기 전에는 뒤 Wave의 테스트를 시작하지 않는다.
-* Group 안의 테스트는 pytest가 정한 테스트 순서대로 하나씩 실행한다.
-* 같은 Wave 안에서 Group 사이의 시작 순서와 종료 순서는 보장하지 않는다.
+* Waves start in the declared order, and no test of a later wave starts before the barrier of the earlier wave is reached.
+* The tests of a group run one at a time, in the order pytest determined.
+* Within a wave, neither the order in which groups start nor the order in which they finish is guaranteed.
 
-테스트 결과가 같으면 Wave 결과와 차단 범위도 실행 방식에 따라 달라지지 않는다. 즉, 실행 환경에 따라 Wave와 Group의 의미가 달라지지 않는다.
+Given the same test outcomes, the wave outcomes and the extent of blocking do not depend on the execution mode either. In other words, waves and groups mean the same thing in every execution environment.
 
-## 7. pytest와의 관계 및 책임 범위
+## 7. Relationship to pytest and scope of responsibility
 
-### 7.1 기존 pytest 호환성
+### 7.1 Compatibility with pytest
 
-pytest-waves는 pytest의 테스트 식별 정보와 표준 결과 보고 체계를 유지한다.
+pytest-waves keeps pytest's test identification and its standard result reporting:
 
-* 기존 테스트의 nodeid를 보존한다.
-* 테스트의 통과, 실패, 오류, 건너뜀 결과를 pytest 결과에 반영한다.
-* 일반적인 pytest 보고 및 결과 수집 체계를 유지한다.
-* 다른 pytest 플러그인이 쓰는 결과 보고 hook과 결과 형식을 바꾸지 않는다.
+* The node ids of existing tests are preserved.
+* Passed, failed, error and skipped outcomes are reflected in pytest's results.
+* pytest's usual reporting and result gathering are kept.
+* The reporting hooks and result formats that other pytest plugins use are not changed.
 
-다른 옵션이나 플러그인과의 호환은 따로 보장하지 않는다.
+Beyond this, compatibility with other options or plugins is not guaranteed.
 
-### 7.2 Fixture와 데이터 공유
+### 7.2 Fixtures and data sharing
 
-pytest-waves는 테스트의 실행 순서와 병렬 처리 단위를 제어한다.
+pytest-waves controls the execution order of tests and the units of parallel execution.
 
-fixture 인스턴스의 생명주기나 테스트 간 데이터 공유를 따로 보장하지 않는다. fixture는 pytest와 pytest-xdist의 규칙대로 만들어지고 정리되며, Wave 경계에서 따로 정리하지 않는다. 따라서 Wave 경계는 fixture 생명주기의 경계가 아니다. 앞 테스트와 다음에 실행할 테스트가 같은 클래스·모듈·패키지에 속하면 그 범위의 fixture는 Barrier를 지나도 정리되지 않는다. pytest-xdist에서는 Parking으로 미리 배정된 테스트도 다음에 실행할 테스트다(6.3).
+It makes no separate guarantees about the lifecycle of fixture instances or about data sharing between tests. Fixtures are created and torn down by the rules of pytest and pytest-xdist, and pytest-waves does not tear them down at wave boundaries. A wave boundary is therefore not a fixture lifecycle boundary. If a test and the next test to run belong to the same class, module or package, fixtures of that scope are not torn down, even across a barrier. Under pytest-xdist, a test assigned in advance by parking also counts as the next test to run (§6.3).
 
-특히 pytest-xdist 환경에서는 session 범위 fixture도 워커 프로세스마다 따로 존재한다.
+In particular, under pytest-xdist even session-scoped fixtures exist separately in each worker process.
 
-Group을 잘게 나누거나 같은 클래스·모듈·패키지의 테스트를 여러 Wave로 나누면, fixture 인스턴스와 정리 시점이 일반 pytest 실행과 같다고 보장하지 않는다. 따라서 테스트 작성자는 fixture의 공유나 특정 Wave 경계에서의 정리를 전제로 하지 않는다.
+If groups are split finely, or the tests of one class, module or package are split across several waves, fixture instances and teardown timing are not guaranteed to match a plain pytest run. Test authors therefore must not rely on fixtures being shared, or on fixtures being torn down at a particular wave boundary.
 
-테스트 간 데이터나 자원을 공유해야 하면 테스트 작성자가 외부 저장소, 파일, 데이터베이스 또는 별도 fixture로 관리한다. Barrier가 보장하는 것은 앞 Wave가 끝난 뒤에 뒤 Wave가 시작한다는 실행 순서뿐이며, 데이터를 저장하고 공유하는 일은 테스트 작성자의 몫이다.
+If tests need to share data or resources, test authors manage this themselves with external storage, files, a database or dedicated fixtures. The only thing the barrier guarantees is the execution order: a later wave starts after the earlier wave has finished. Storing and sharing data is up to the test author.
 
-### 7.3 자원 배타성
+### 7.3 Exclusive resources
 
-같은 외부 자원을 동시에 쓸 수 없는 테스트는 테스트 작성자가 같은 Group으로 묶거나 서로 다른 Wave로 나눠 동시 실행을 막는다. Wave로 나눠도 fixture가 쥔 자원은 그 fixture가 정리될 때까지 남는다(7.2).
+For tests that cannot use the same external resource at the same time, test authors prevent concurrent execution by putting the tests in the same group or in different waves. Even across waves, a resource held by a fixture stays held until that fixture is torn down (§7.2).
 
-이 배타성은 하나의 pytest 실행 안에서만 유효하다. 별도의 pytest 프로세스나 다른 머신에서 실행되는 테스트까지 자원 사용을 통제하지는 않는다.
+This exclusivity holds only within a single pytest run. pytest-waves does not control resource use by tests that run in a separate pytest process or on another machine.
 
-### 7.4 지원 범위
+### 7.4 Scope
 
-pytest-waves의 실행 제어 범위는 하나의 pytest 실행 세션이다.
+pytest-waves controls execution within a single pytest session.
 
-다음 기능은 pytest-waves의 책임에 포함하지 않는다.
+The following are not the responsibility of pytest-waves:
 
-* 여러 pytest 실행 세션 간의 동기화
-* 여러 머신에 걸친 분산 실행 제어
-* 테스트 간 데이터 및 상태 공유
-* 테스트 간 의존 관계의 판단과 그에 따른 건너뛰기
-* 테스트 재시도와 timeout 정책
-* 실패한 테스트의 자동 복구 및 재실행
-* 외부 자원의 생성과 정리
+* Synchronization between pytest sessions
+* Control of distributed execution across machines
+* Sharing data and state between tests
+* Deciding dependencies between tests and skipping tests accordingly
+* Retry and timeout policies for tests
+* Automatic recovery and rerunning of failed tests
+* Creating and cleaning up external resources
 
-이러한 기능은 pytest 자체 또는 별도의 플러그인과 테스트 환경의 책임으로 둔다.
+These remain the responsibility of pytest itself, of other plugins and of the test environment.
 
-## 8. 실행 계획 확인 및 제어
+## 8. Inspecting and controlling the run
 
-### 8.1 실행 계획
+### 8.1 The plan
 
-pytest-waves는 테스트를 실행하지 않고 Wave와 Group의 실행 계획을 출력하는 기능을 제공한다. 테스트 작성자는 이를 통해 의도한 테스트 구성과 실행 순서를 미리 검토할 수 있다. 실행 계획을 요청하면 끈 상태(8.3)나 pytest-waves가 개입하지 않는 실행(4장)에서도 테스트를 실행하지 않는다.
+pytest-waves provides a way to print the plan of waves and groups without running any test. This lets test authors review the intended test layout and execution order in advance. When the plan is requested, no test runs, even when pytest-waves is turned off (§8.3) or leaves the run alone (§4).
 
-실행 계획은 다음을 보여 준다.
+The plan shows:
 
-* Wave의 실행 순서와 Wave별 실패 후 계속 진행 지정 여부
-* Wave별 Group과 Group에 속한 테스트
+* The waves in run order, and for each wave whether continue on failure is enabled
+* The groups of each wave and the tests of each group
 
-### 8.2 부분 실행
+### 8.2 Partial runs
 
-pytest의 테스트 선택(`-k`, `-m`, nodeid 지정 등)으로 일부 테스트만 실행할 수 있다. 이때도 Wave 순서와 실패 처리 정책은 그대로 적용한다. 선택된 테스트가 없는 Wave는 차단되지 않았다면 통과로 본다(5.1).
+pytest's test selection (`-k`, `-m`, node ids and so on) may be used to run only some of the tests. The wave order and the failure policy still apply. A wave with no selected tests counts as passed unless it is blocked (§5.1).
 
-### 8.3 비활성화
+### 8.3 Turning pytest-waves off
 
-pytest-waves의 실행 제어를 끌 수 있다.
+Users may turn off the run control of pytest-waves.
 
-끄면 pytest-waves는 테스트의 순서와 분배에 개입하지 않고 일반적인 pytest 실행 방식에 맡긴다. 이때 Wave 순서, Barrier, 실패 처리 정책은 적용되지 않는다.
+When it is turned off, pytest-waves does not intervene in the order or the distribution of tests and leaves them to pytest's usual behavior. The rules of §4, wave order, barriers and the failure policy do not apply.
 
-Wave 구성과 무관하게 테스트를 실행하거나, 문제가 pytest-waves에서 비롯됐는지 가려낼 때 쓴다.
+This is for running tests regardless of their wave layout, or for finding out whether a problem comes from pytest-waves.
 
-## 9. 핵심 원칙
+## 9. Core principles
 
-pytest-waves는 다음 원칙을 중심으로 한다.
+pytest-waves is built on the following principles:
 
-1. 단순한 실행 모델: Wave, Group, Barrier를 중심으로 테스트 실행을 구성한다.
-2. 명확한 실행 순서: Wave는 선언한 순서대로 진행하고, Group 안의 테스트는 순서대로 하나씩 실행한다.
-3. 제한된 병렬성: 같은 Wave 안의 서로 다른 Group만 병렬 실행 대상으로 삼는다.
-4. 명시적인 단계 전환: 현재 Wave의 모든 Group이 종결되고 실패 처리 정책을 통과해야 다음 Wave를 시작한다.
-5. 안전한 워커 대기: Parking으로 실제 테스트를 미리 배정하고, 그 테스트가 속한 Wave가 시작될 때까지 대기시킨다.
-6. 일관된 실행 규칙: 순차 실행과 pytest-xdist 병렬 실행에서 같은 실행 규칙을 지킨다.
-7. 실패 결과 보존: 다음 Wave를 진행하더라도 테스트 결과와 종료 코드를 바꾸지 않는다.
-8. 빠짐없는 결과: 실행이 중단된 경우를 빼면 선택된 모든 테스트는 정확히 하나의 최종 결과를 가진다.
-9. 기존 pytest 존중: 테스트 식별 정보와 결과 보고 체계를 유지한다.
-10. 명확한 책임 경계: 테스트 데이터 공유, 외부 자원 관리, 재시도, timeout은 pytest-waves 밖에 둔다.
+1. A simple execution model: test execution is organized around waves, groups and barriers.
+2. A clear execution order: waves proceed in the declared order, and the tests of a group run one at a time, in order.
+3. Limited parallelism: only different groups of the same wave are candidates for parallel execution.
+4. Explicit stage transitions: the next wave starts only when every group of the current wave is complete and the failure policy lets the run proceed.
+5. Safe worker waiting: parking assigns a real test in advance and makes it wait until the wave it belongs to starts.
+6. Consistent execution rules: sequential runs and parallel runs with pytest-xdist follow the same execution rules.
+7. Preserved failures: even when the next wave proceeds, test outcomes and the exit code are not changed.
+8. Complete outcomes: except when the run is cut short, every selected test has exactly one final outcome.
+9. Respect for pytest: test identification and result reporting stay as they are.
+10. Clear boundaries of responsibility: data sharing between tests, management of external resources, retries and timeouts are outside pytest-waves.
 
-pytest-waves의 핵심 가치는 복잡한 테스트 실행 정책을 제공하는 데 있지 않다.
+The value of pytest-waves does not lie in offering elaborate execution policies.
 
-테스트를 Wave와 Group으로 구성하고, Group 안의 순차 실행과 Group 사이의 병렬 실행, 그리고 Wave 사이의 동기화를 간결하고 일관된 모델로 제공하는 것이 목적이다.
+Its aim is to provide a simple, consistent model: tests organized into waves and groups, sequential execution within a group, parallel execution across groups and synchronization between waves.

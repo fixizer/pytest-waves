@@ -1,22 +1,22 @@
-"""Helpers of the functional tests.
+"""Helpers for the functional tests.
 
 A test builds a small project with ``pytester`` and runs pytest on it through
-the ``run`` fixture.  Every test that has to hold in a sequential and in a
-parallel run alike (section 6 of docs/design/pytest-waves-architecture.md)
-goes through ``run``, so the way of running is chosen in one place.
+the ``run`` fixture.  Every test that must hold in sequential and parallel
+runs alike (section 6 of docs/design/pytest-waves-architecture.md) goes
+through ``run``, so the way of running is chosen in one place.
 
 ``run`` runs pytest sequentially.  A module whose tests hold in a parallel run
 as well asks for both ways:
 
     pytestmark = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
 
-Section 7 of the architecture says from which stage on a group of tests runs
-in both ways.  The tests that run in parallel only are in test_parallel.py and
-test_channel.py and give ``-n`` themselves.
+Section 7 of the architecture says from which stage on a set of tests runs
+both ways.  The tests that run only in parallel are in test_parallel.py and
+test_channel.py, and they pass ``-n`` themselves.
 
 The parallel runs need pytest-xdist (CLAUDE.md says how to set it up).  Its
-controller runs here, in the process of the test, and starts the workers as
-processes of their own.
+controller runs here, in the test process, and starts the workers as
+separate processes.
 """
 from __future__ import annotations
 
@@ -27,14 +27,14 @@ import pytest
 
 pytest_plugins = "pytester"
 
-#: Workers of a parallel run.  Two are enough for every worker to have another one beside it.
+#: The number of workers in a parallel run.  Two are enough for every worker to have another one beside it.
 WORKERS = 2
 
 
 def pytest_configure(config: pytest.Config) -> None:
     if importlib.util.find_spec("xdist") is None:
         raise pytest.UsageError(
-            "the tests of pytest-waves need pytest-xdist: pip install -e . pytest-xdist (CLAUDE.md, 구현할 때)"
+            "the tests of pytest-waves need pytest-xdist: pip install -e . pytest-xdist (CLAUDE.md, When implementing)"
         )
 
 
@@ -77,21 +77,21 @@ class Run:
         """Node ids of the tests that were run or skipped, in the order of their first reports.
 
         In a parallel run this is the order in which the reports reached the
-        controller.  Between tests of different workers it says little.
+        controller.  For tests of different workers, it means little.
         """
         return list(dict.fromkeys(report.nodeid for report, _ in self._reports))
 
     @property
     def worker_orders(self) -> list[list[str]]:
-        """What each process ran or skipped, in its order.
+        """What each process ran or skipped, in the order it did so.
 
-        A sequential run has one process.  In a parallel run every worker that
-        got a test has its list.  The lists are sorted: which worker takes
-        which tests is not fixed.
+        A sequential run has one process.  In a parallel run, every worker that
+        got a test has its own list.  The list of lists is sorted, because which
+        worker takes which tests is not fixed.
         """
         orders: dict[str | None, dict[str, None]] = {}
         for report, _ in self._reports:
-            # pytest-xdist puts the id of the worker on the reports that come from it.
+            # pytest-xdist marks each report with the id of the worker it comes from.
             orders.setdefault(getattr(report, "worker_id", None), {})[report.nodeid] = None
         return sorted(list(order) for order in orders.values())
 
@@ -107,7 +107,7 @@ class Run:
 
     @property
     def skip_reasons(self) -> dict[str, str]:
-        """Reason of each skipped test."""
+        """The skip reason of each skipped test."""
         return {
             report.nodeid: report.longrepr[2].removeprefix("Skipped: ")
             for report, status in self._reports
@@ -116,7 +116,7 @@ class Run:
 
     @property
     def errors(self) -> list[str]:
-        """The errors pytest ended with instead of running, as it prints them."""
+        """The errors that pytest ended with instead of running the tests, as it prints them."""
         return [line for line in self.stderr.lines if line.startswith("ERROR: ")]
 
     @property
@@ -147,11 +147,11 @@ class Runner:
 
     def __init__(self, pytester: pytest.Pytester, *, parallel: bool) -> None:
         self._pytester = pytester
-        #: Whether the runs are parallel ones, for the few things a test expects to differ.
+        #: Whether the runs are parallel, for the few things that a test expects to differ.
         self.parallel = parallel
 
     def __call__(self, *args: str, plugins: Sequence[object] = ()) -> Run:
-        """Run pytest with these arguments.  ``plugins`` are more plugins of the inner run."""
+        """Run pytest with these arguments.  ``plugins`` are additional plugins of the inner run."""
         if self.parallel:
             args = ("-n", str(WORKERS), *args)
         recorder = _Recorder()
@@ -161,5 +161,5 @@ class Runner:
 
 @pytest.fixture
 def run(request: pytest.FixtureRequest, pytester: pytest.Pytester) -> Runner:
-    """Run pytest on the project in the pytester directory: ``run(*args)`` gives a ``Run``."""
+    """Run pytest on the project in the pytester directory: ``run(*args)`` returns a ``Run``."""
     return Runner(pytester, parallel=getattr(request, "param", "sequential") == "parallel")
