@@ -7,7 +7,7 @@ The parallel run with pytest-xdist comes with the later stages.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 
 import pytest
 
@@ -123,7 +123,7 @@ def pytest_runtestloop(session: pytest.Session) -> bool | None:
 
     This does not depend on what else pytest-waves does in the run: with
     --waves-plan no test is run, also when pytest-waves is turned off or leaves
-    the run alone.  There is no wave to print then.
+    the run alone.  There is no plan then, and one line says why.
     """
     config = session.config
     if not config.getoption("waves_plan"):
@@ -131,13 +131,19 @@ def pytest_runtestloop(session: pytest.Session) -> bool | None:
     if session.testsfailed and not config.getoption("continue_on_collection_errors"):
         return None  # pytest stops the run because of the collection errors
     run = config.stash.get(_run_key, None)
-    if run is not None and run.classification is not None:
-        reporter = config.pluginmanager.get_plugin("terminalreporter")
-        write = reporter.write_line if reporter is not None else print
-        if reporter is not None and config.get_verbosity() >= 0:
-            write("")  # set the plan off from the header, as --collect-only does with its tree
-        for line in _plan(run.classification, session.items):
-            write(line)
+    lines: Iterable[str]
+    if run is None:
+        lines = ["no plan: pytest-waves is turned off (--no-waves)"]
+    elif run.classification is None:
+        lines = ["no plan: this run uses none of the pytest-waves settings and markers"]
+    else:
+        lines = _plan(run.classification, session.items)
+    reporter = config.pluginmanager.get_plugin("terminalreporter")
+    write = reporter.write_line if reporter is not None else print
+    if reporter is not None and config.get_verbosity() >= 0:
+        write("")  # set the plan off from the header, as --collect-only does with its tree
+    for line in lines:
+        write(line)
     return True
 
 

@@ -38,13 +38,16 @@ def classify(config: pytest.Config, items: Sequence[pytest.Item]) -> Classificat
     and no selected test has a marker.  Raises ``pytest.UsageError`` for a
     configuration error.
     """
-    # A wave is its name: a name declared twice is one wave, at its first place.
-    waves = tuple(dict.fromkeys(config.getini("waves")))
+    waves = tuple(config.getini("waves"))
     default = config.getini("waves_default")
     continue_on_failure = config.getini("waves_continue_on_failure")
     if not (waves or default or continue_on_failure or any(_has_marker(item) for item in items)):
         return None
 
+    # The declared order is the run order, so a name stands in one place only.
+    for name in waves:
+        if waves.count(name) > 1:
+            raise pytest.UsageError(f"waves: wave {name!r} is declared more than once")
     settings = {"waves_default": [default] if default else [], "waves_continue_on_failure": continue_on_failure}
     for setting, names in settings.items():
         for name in names:

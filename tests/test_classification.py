@@ -229,6 +229,54 @@ def test_group_by_class(pytester, run):
     }
 
 
+def test_group_by_class_is_the_class_that_holds_the_test(pytester, run):
+    pytester.makeini(
+        """
+        [pytest]
+        waves = main
+        waves_default = main
+        """
+    )
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave_group(by="class")
+            class TestOuter:
+                def test_1(self):
+                    pass
+
+                class TestInner:
+                    def test_2(self):
+                        pass
+
+                def test_3(self):
+                    pass
+
+
+            @pytest.mark.wave_group("named")
+            class TestNamed:
+                def test_4(self):
+                    pass
+
+                class TestInner:
+                    def test_5(self):
+                        pass
+        """,
+    )
+
+    # A class inside a class is a group of its own, as it is a unit of its own for
+    # --dist loadscope of pytest-xdist.  A name on the outer class keeps the class together.
+    assert run("--waves-plan").plan == {
+        "main": [
+            ("test_a.py::TestOuter", ["test_a.py::TestOuter::test_1", "test_a.py::TestOuter::test_3"]),
+            ("test_a.py::TestOuter::TestInner", ["test_a.py::TestOuter::TestInner::test_2"]),
+            ("named", ["test_a.py::TestNamed::test_4", "test_a.py::TestNamed::TestInner::test_5"]),
+        ],
+    }
+
+
 def test_group_by_function(pytester, run):
     pytester.makeini(
         """

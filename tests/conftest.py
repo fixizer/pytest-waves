@@ -84,6 +84,11 @@ class Run:
                 break
         return plan
 
+    @property
+    def no_plan(self) -> list[str]:
+        """The lines that say why no plan is printed."""
+        return [line for line in self.stdout.lines if line.startswith("no plan: ")]
+
 
 @pytest.fixture
 def run(pytester: pytest.Pytester) -> Callable[..., Run]:

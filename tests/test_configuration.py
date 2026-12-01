@@ -1,6 +1,6 @@
 """Configuration (architecture section 6, 구성).
 
-The three configuration errors end the run during collection.  A run that uses
+The four configuration errors end the run during collection.  A run that uses
 no setting and no marker is left alone, and so is every run with --no-waves.
 """
 from __future__ import annotations
@@ -27,6 +27,11 @@ def marked(*markers: str) -> str:
     lines = ["import pytest", "", "", *(f"@pytest.mark.{marker}" for marker in markers), "def test_one():", "    pass"]
     return "\n".join(lines)
 
+
+DECLARED_TWICE = {
+    "apart": ("[pytest]\nwaves = install web install\nwaves_default = web\n", PLAIN, ["waves:", "'install'"]),
+    "in a row": ("[pytest]\nwaves = install web web\nwaves_default = web\n", PLAIN, ["waves:", "'web'"]),
+}
 
 UNDECLARED_WAVE = {
     "marker": (DECLARED, marked('wave("instal")'), [TEST, "'instal'"]),
@@ -73,7 +78,12 @@ WRONG_FORM = {
     "ini, source, message",
     [
         pytest.param(*case, id=f"{kind}: {name}")
-        for kind, cases in [("undeclared wave", UNDECLARED_WAVE), ("no wave", NO_WAVE), ("wrong form", WRONG_FORM)]
+        for kind, cases in [
+            ("wave declared twice", DECLARED_TWICE),
+            ("undeclared wave", UNDECLARED_WAVE),
+            ("no wave", NO_WAVE),
+            ("wrong form", WRONG_FORM),
+        ]
         for name, case in cases.items()
     ],
 )
@@ -88,41 +98,6 @@ def test_configuration_error_ends_the_run_during_collection(pytester, run, ini, 
     # The error is told once.  It names the test or the setting and what is wrong with it.
     assert len(result.errors) == 1
     assert all(part in result.errors[0] for part in message), result.errors[0]
-
-
-def test_wave_name_declared_twice_counts_once(pytester, run):
-    # The documents do not say what a repeated name means, and it is not one of the
-    # configuration errors.  The run goes on, and the wave keeps its first place.
-    pytester.makeini(
-        """
-        [pytest]
-        waves = first second first
-        """
-    )
-    pytester.makepyfile(
-        test_it="""
-            import pytest
-
-
-            @pytest.mark.wave("second")
-            def test_second():
-                pass
-
-
-            @pytest.mark.wave("first")
-            def test_first():
-                assert False
-        """
-    )
-
-    result = run()
-
-    assert result.order == ["test_it.py::test_first", "test_it.py::test_second"]
-    assert result.outcomes == {"test_it.py::test_first": "failed", "test_it.py::test_second": "skipped"}
-    assert run("--waves-plan").plan == {
-        "first": [("test_it.py", ["test_it.py::test_first"])],
-        "second": [("test_it.py", ["test_it.py::test_second"])],
-    }
 
 
 PLAIN_A = """
@@ -195,7 +170,7 @@ def test_no_waves_turns_ordering_blocking_and_errors_off(pytester, run):
     pytester.makeini(
         """
         [pytest]
-        waves = first second
+        waves = first second first
         waves_continue_on_failure = undeclared
         """
     )

@@ -21,7 +21,8 @@ conftest로만 볼 수 있고, 6~8번은 병렬 실행 단계의 기능 테스�
     3. 그 규칙의 알려진 대가: 설정을 잃은 프로젝트는 마커를 단 테스트가 선택될 때만 오류가 난다
     4. 실패 처리(개념 5장): 차단된 테스트는 fixture를 준비하기 전에 건너뛰고, 사유에 차단을
        일으킨 Wave를 적는다
-    5. 실행 계획(개념 8.1): 어느 상태에서도 테스트를 실행하지 않는다
+    5. 실행 계획(개념 8.1): 어느 상태에서도 테스트를 실행하지 않는다. 끈 상태나 개입하지 않는
+       실행이면 계획 대신 그 사실을 알린다(미결 목록 5번)
     6. pytest-xdist의 hook을 구현해도 pytest-xdist 없이 올라온다
     7. 실행 단계에서 낸 UsageError도 수집 단계의 것과 같이 끝난다. 병렬 실행에서 컨트롤러가
        구성 오류와 테스트 목록 불일치를 알리는 자리가 실행 단계이기 때문이다
@@ -92,6 +93,8 @@ def classify(config, items):
     marked = any(i.get_closest_marker("wave") or i.get_closest_marker("wave_group") for i in items)
     if not (waves or default or keep_going or marked):
         return None
+    if len(set(waves)) != len(waves):
+        raise pytest.UsageError("wave is declared twice: " + " ".join(waves))
     for name in [default, *keep_going]:
         if name and name not in waves:
             raise pytest.UsageError("wave is not declared: " + name)
@@ -165,6 +168,10 @@ def pytest_runtestloop(session):
         return None
     if session.testsfailed and not session.config.option.continue_on_collection_errors:
         return None  # 수집 오류는 pytest가 중단한다
+    if session.config.getoption("no_waves"):
+        print("PLAN-NONE off")
+    elif not WAVES:  # 개입하는 실행이면 선언한 Wave가 있다
+        print("PLAN-NONE left alone")
     for wave in WAVES:
         print("PLAN-WAVE", wave, "continue" if wave in KEEP_GOING else "")
     for item in session.items:
@@ -366,6 +373,8 @@ def main() -> int:
         check("waves만 선언하고 기본 Wave가 없으면 Wave 없는 테스트는 오류다", code == 4 and not got)
         code, got = run(project("[pytest]\nwaves = install web\nwaves_continue_on_failure = wbe\n", test_a=TEST_A.replace("def test_a2", "@pytest.mark.wave('web')\ndef test_a2")))
         check("waves_continue_on_failure에 선언하지 않은 이름을 쓰면 오류다", code == 4 and not got)
+        code, got = run(project("[pytest]\nwaves = install web install\nwaves_default = web\n", test_a=TEST_A))
+        check("waves에 같은 이름을 두 번 선언하면 오류다", code == 4 and not got)
         code, got = run(project(DECLARED, test_a=BAD_GROUP))
         check("wave_group의 형식이 틀리면 오류다", code == 4 and not got)
         code, got = run(project(NOTHING, test_a=TEST_A), "--no-waves")
@@ -421,10 +430,14 @@ def main() -> int:
         (cwd / "test_broken.py").write_text("import nothing_here\n", encoding="utf-8")
         code, res, out = full(cwd, "--waves-plan")
         check("--waves-plan도 수집 오류가 있으면 pytest처럼 중단한다", code == 2 and not res and "PLAN-" not in out)
-        code, got = run(project(NOTHING, test_a=PLAIN_A), "--waves-plan")
-        check("--waves-plan은 구성이 없는 실행에서도 테스트를 실행하지 않는다", code == 0 and not got)
-        code, got = run(project(DECLARED, test_a=TEST_A, test_b=TEST_B), "--no-waves", "--waves-plan")
-        check("--waves-plan은 --no-waves와 함께 줘도 테스트를 실행하지 않는다", code == 0 and not got)
+        code, res, out = full(project(NOTHING, test_a=PLAIN_A), "--waves-plan")
+        plan = [line for line in out.splitlines() if line.startswith("PLAN-")]
+        check("--waves-plan은 구성이 없는 실행에서도 테스트를 실행하지 않고, 계획 대신 개입하지 않는 실행이라고 알린다",
+              code == 0 and not res and plan == ["PLAN-NONE left alone"], plan)
+        code, res, out = full(project(DECLARED, test_a=TEST_A, test_b=TEST_B), "--no-waves", "--waves-plan")
+        plan = [line for line in out.splitlines() if line.startswith("PLAN-")]
+        check("--waves-plan은 --no-waves와 함께 줘도 테스트를 실행하지 않고, 계획 대신 끈 상태라고 알린다",
+              code == 0 and not res and plan == ["PLAN-NONE off"], plan)
 
         # 6. pytest-xdist의 hook
         if importlib.util.find_spec("xdist") is None:

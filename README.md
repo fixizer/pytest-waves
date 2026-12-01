@@ -52,7 +52,7 @@ pytest --waves-plan  # print waves, groups and tests without running them
 - Results and the exit code stay pytest's own. Continuing after a failed wave does not turn the failure into a success.
 - Without `wave_group`, tests are grouped by module. With `by="class"`, functions outside a class are grouped by module. With `by="function"`, the parametrized cases of one function form one group.
 - With `-k`, `-m` or node ids the rules still apply. A wave without selected tests counts as passed unless it is blocked.
-- Configuration errors stop the run during collection: an undeclared wave name (in a marker, `waves_default` or `waves_continue_on_failure`), a test without a wave while `waves_default` is unset, or marker arguments in a form not shown above.
+- Configuration errors stop the run during collection: a wave name declared twice, an undeclared wave name (in a marker, `waves_default` or `waves_continue_on_failure`), a test without a wave while `waves_default` is unset, or marker arguments in a form not shown above.
 
 ## Turning it off
 

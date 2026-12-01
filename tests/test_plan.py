@@ -1,8 +1,9 @@
 """The plan (architecture section 6, 실행 계획).
 
 --waves-plan prints the waves with their groups and tests and runs no test,
-whatever state pytest-waves is in.  With a collection error pytest stops as it
-does without the option.
+whatever state pytest-waves is in.  Turned off, or in a run that it leaves
+alone, pytest-waves has no plan and says so in one line.  With a collection
+error pytest stops as it does without the option.
 """
 from __future__ import annotations
 
@@ -85,6 +86,7 @@ def test_plan_runs_no_test(run, project):
 
     assert result.ret == pytest.ExitCode.OK
     assert result.order == []
+    assert result.no_plan == []
 
 
 def test_plan_is_not_shown_after_a_collection_error(pytester, run, project):
@@ -105,21 +107,24 @@ def test_plan_is_printed_without_the_terminal_plugin(run, project):
     assert list(result.plan) == ["install", "web", "cleanup"]
 
 
-def test_plan_runs_no_test_with_no_waves(run, project):
+def test_plan_with_no_waves_runs_no_test_and_says_that_it_is_off(run, project):
     result = run("--waves-plan", "--no-waves")
 
     # No test is run.  Turned off, pytest-waves has no wave to show.
     assert result.ret == pytest.ExitCode.OK
     assert result.order == []
     assert result.plan == {}
+    assert result.no_plan == ["no plan: pytest-waves is turned off (--no-waves)"]
 
 
-def test_plan_runs_no_test_in_a_run_that_is_left_alone(pytester, run):
+def test_plan_in_a_run_that_is_left_alone_runs_no_test_and_says_so(pytester, run):
     pytester.makeini("[pytest]")
     pytester.makepyfile("def test_one(): assert False")
 
     result = run("--waves-plan")
 
+    # A project that lost its settings sees here that pytest-waves does not take part.
     assert result.ret == pytest.ExitCode.OK
     assert result.order == []
     assert result.plan == {}
+    assert result.no_plan == ["no plan: this run uses none of the pytest-waves settings and markers"]
