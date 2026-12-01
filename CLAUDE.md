@@ -1,10 +1,10 @@
 # Working on pytest-waves
 
-These are the procedures for working in this repository. Claude Code and human contributors follow the same procedures, and every rule below is mandatory.
+These are the procedures for working in this repository. Claude Code and human contributors follow the same procedures.
 
 ## Documents
 
-* `README.md`: the public interface. Describe the setting keys, markers and options here and nowhere else; other files only refer to them by the names the README uses.
+* `README.md`: the public interface. Describe the setting keys, markers and options here and nowhere else.
 * `docs/design/pytest-waves-concept.md`: the rules that pytest-waves must follow.
 * `docs/design/pytest-waves-architecture.md`: the components and hooks that enforce the rules, the list of functional tests and the implementation order.
 * `docs/design/pytest-waves-architecture-open-items.md`: the rationale for the decisions, the rejected alternatives and what was left out of the first release.
@@ -14,16 +14,18 @@ These are the procedures for working in this repository. Claude Code and human c
 ## When implementing
 
 * Put code in `src/pytest_waves/` and tests in `tests/`.
-* Set up the test environment in a virtual environment: create it with `python -m venv .venv`, activate it, install with `pip install -e . pytest-xdist`, then run the tests with `python -m pytest`. Without pytest-xdist, the tests do not start. Section 6 of the plan document explains how to run them against other versions.
-* Implement in the order given in section 7 of the architecture document. For each stage, first write the stage's tests from section 6 (the table in section 7 assigns them to stages). A stage is finished only when those tests pass.
-* Do not add behavior that has no basis in the concept document or in a settled decision. If such behavior is needed, settle it in the documents first.
+* Set up the test environment in a virtual environment: create it with `python -m venv .venv`, activate it, install with `pip install -e . pytest-xdist`, then run the tests with `python -m pytest`. Without pytest-xdist, the tests do not start. Section 6 of the plan document explains how to run them against other versions. If `python -m venv .venv` fails on your machine, record in section 6 of the plan document what you used instead.
+* Implement in the order given in section 7 of the architecture document. For each stage, first write the stage's tests from section 6 (see the table in section 7). A stage is finished only when those tests pass and the mutation check below has been run, with every undetected change handled.
+* Do not add behavior that has no basis in the concept document or in a settled decision. If the implementation needs such behavior, the user decides. Until then, implement the simplest behavior, record it in the open items list as undecided together with the alternatives, and list it under the decisions in the stage report. Adding a public name (a setting, a marker or an option) or contradicting a settled rule is not done this way: stop and ask, as for a wrong assumption below.
 * Statements marked "verified from source" in the architecture document have not been confirmed by running the code. Confirm them with functional tests in an environment where pytest-xdist is installed.
-* If running shows that a "verified from source" assumption is wrong, stop and report it. Fix the documents before the code.
-* Use the mutation check to determine whether the tests detect changes in the implementation. `python tests/mutation_check.py` runs the tests against copies of the implementation, each of which breaks one rule. Run it after the stage's tests pass, and add tests for every change that goes undetected. When you change the code, update the script's list to match. A full run takes about 30 minutes; pass words from the entry names to run only the matching entries.
+* If running shows that a "verified from source" assumption is wrong, stop and report what was assumed, what the run showed, the places to fix and a proposed fix, and wait for the user's decision. Then fix the documents, the tests and the code, in that order. A missed condition counts as wrong.
+* Use the mutation check to determine whether the tests detect changes in the implementation. `python tests/mutation_check.py` runs the tests against copies of the implementation, each of which breaks one rule. Run it after the stage's tests pass. Handle every change that goes undetected in one of three ways: if the behavior it breaks is in the documents, add a test; if it is not, remove the code; if the change does not change behavior, remove the entry. When you change the code, update the script's list to match. A full run takes about 30 minutes; pass words from the entry names to run only the matching entries.
 
 ## When changing the documents
 
-1. Before changing anything, find every place that states the same thing: the concept document, the architecture document, the open items list, the README and the scripts.
+Every step is required.
+
+1. Before changing anything, find every place that states the same thing. Search the whole repository; the concept document, the architecture document, the open items list, the README and the scripts are only examples.
 2. After the change, run the following. All of them must pass.
    * `python docs/design/check_docs.py`: the references and quotations between the documents.
    * `python docs/design/verify_interface.py`: the README's line count, public names and examples, and the names used in the design documents.

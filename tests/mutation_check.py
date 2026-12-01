@@ -18,8 +18,9 @@ are run after it.
 What a line of the output says
     ok        the control passed
     killed    tests failed, as they should; the first of them are listed
-    SURVIVED  all tests passed, so no test covers the rule.  A test is missing,
-              or the changed code does nothing and can be removed
+    SURVIVED  all tests passed, so no test covers the rule.  If the documents
+              describe the behavior, add a test; if they do not, remove the
+              code; if the change does not change behavior, remove the entry
     STALE     the text to change is not in the source exactly once.  The source
               has changed: bring the entry up to date
     BROKEN    pytest gave no test result.  The change breaks more than a rule,

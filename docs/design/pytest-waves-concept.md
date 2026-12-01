@@ -163,7 +163,7 @@ A failed test is reported as an ordinary pytest failure.
 
 ### 5.3 Continue on failure
 
-Test authors may enable continue on failure (`continue_on_failure`) for individual waves. When a wave with continue on failure fails, the next wave still starts.
+Test authors may enable continue on failure for individual waves. When a wave with continue on failure fails, the next wave still starts.
 
 Continue on failure only decides whether the next wave proceeds; it does not turn the failure into a success:
 
@@ -311,7 +311,7 @@ pytest-waves is built on the following principles:
 2. A clear execution order: waves proceed in the declared order, and the tests of a group run one at a time, in order.
 3. Limited parallelism: only different groups of the same wave are candidates for parallel execution.
 4. Explicit stage transitions: the next wave starts only when every group of the current wave is complete and the failure policy lets the run proceed.
-5. Safe worker waiting: parking assigns a real test in advance and makes it wait until the wave it belongs to starts.
+5. Safe worker waiting: parking assigns a real test in advance and makes it wait until the wave it belongs to starts or is blocked.
 6. Consistent execution rules: sequential runs and parallel runs with pytest-xdist follow the same execution rules.
 7. Preserved failures: even when the next wave proceeds, test outcomes and the exit code are not changed.
 8. Complete outcomes: except when the run is cut short, every selected test has exactly one final outcome.
