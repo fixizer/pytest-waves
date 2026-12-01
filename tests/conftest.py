@@ -3,23 +3,50 @@
 A test builds a small project with ``pytester`` and runs pytest on it through
 the ``run`` fixture.  Every test that has to hold in a sequential and in a
 parallel run alike (section 6 of docs/design/pytest-waves-architecture.md)
-goes through ``run``, so the way of running is chosen in one place.  So far it
-is the sequential run only.
+goes through ``run``, so the way of running is chosen in one place.
+
+``run`` runs pytest sequentially.  A module whose tests hold in a parallel run
+as well asks for both ways:
+
+    pytestmark = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
+
+Section 7 of the architecture says from which stage on a group of tests runs
+in both ways.  The tests that run in parallel only are in test_parallel.py and
+test_channel.py and give ``-n`` themselves.
+
+The parallel runs need pytest-xdist (CLAUDE.md says how to set it up).  Its
+controller runs here, in the process of the test, and starts the workers as
+processes of their own.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+import importlib.util
+from collections.abc import Sequence
 
 import pytest
 
 pytest_plugins = "pytester"
 
+#: Workers of a parallel run.  Two are enough for every worker to have another one beside it.
+WORKERS = 2
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if importlib.util.find_spec("xdist") is None:
+        raise pytest.UsageError(
+            "the tests of pytest-waves need pytest-xdist: pip install -e . pytest-xdist (CLAUDE.md, 구현할 때)"
+        )
+
 
 class _Recorder:
-    """Plugin of the inner run: keeps each test report with the status pytest gives it."""
+    """Plugin of the inner run: keeps each test report with the status pytest gives it.
+
+    In a parallel run it is a plugin of the controller.
+    """
 
     def __init__(self) -> None:
         self.reports: list[tuple[pytest.TestReport, str]] = []
+        self.workers: list[str] = []
 
     def pytest_configure(self, config: pytest.Config) -> None:
         self._config = config
@@ -28,20 +55,45 @@ class _Recorder:
         status = self._config.hook.pytest_report_teststatus(report=report, config=self._config)[0]
         self.reports.append((report, status))
 
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_configure_node(self, node) -> None:
+        """pytest-xdist is about to start this worker."""
+        self.workers.append(node.workerinput["workerid"])
+
 
 class Run:
     """What one pytest run did."""
 
-    def __init__(self, result: pytest.RunResult, reports: list[tuple[pytest.TestReport, str]]) -> None:
+    def __init__(self, result: pytest.RunResult, recorder: _Recorder) -> None:
         self.ret = result.ret
         self.stdout = result.stdout
         self.stderr = result.stderr
-        self._reports = reports
+        self._reports = recorder.reports
+        #: The workers that were started, for example ``["gw0", "gw1"]``.  Empty in a sequential run.
+        self.workers = recorder.workers
 
     @property
     def order(self) -> list[str]:
-        """Node ids of the tests that were run or skipped, in that order."""
+        """Node ids of the tests that were run or skipped, in the order of their first reports.
+
+        In a parallel run this is the order in which the reports reached the
+        controller.  Between tests of different workers it says little.
+        """
         return list(dict.fromkeys(report.nodeid for report, _ in self._reports))
+
+    @property
+    def worker_orders(self) -> list[list[str]]:
+        """What each process ran or skipped, in its order.
+
+        A sequential run has one process.  In a parallel run every worker that
+        got a test has its list.  The lists are sorted: which worker takes
+        which tests is not fixed.
+        """
+        orders: dict[str | None, dict[str, None]] = {}
+        for report, _ in self._reports:
+            # pytest-xdist puts the id of the worker on the reports that come from it.
+            orders.setdefault(getattr(report, "worker_id", None), {})[report.nodeid] = None
+        return sorted(list(order) for order in orders.values())
 
     @property
     def outcomes(self) -> dict[str, str]:
@@ -90,13 +142,24 @@ class Run:
         return [line for line in self.stdout.lines if line.startswith("no plan: ")]
 
 
-@pytest.fixture
-def run(pytester: pytest.Pytester) -> Callable[..., Run]:
-    """Run pytest on the project in the pytester directory."""
+class Runner:
+    """Runs pytest on the project in the pytester directory, in one of the two ways."""
 
-    def run(*args: str) -> Run:
+    def __init__(self, pytester: pytest.Pytester, *, parallel: bool) -> None:
+        self._pytester = pytester
+        #: Whether the runs are parallel ones, for the few things a test expects to differ.
+        self.parallel = parallel
+
+    def __call__(self, *args: str, plugins: Sequence[object] = ()) -> Run:
+        """Run pytest with these arguments.  ``plugins`` are more plugins of the inner run."""
+        if self.parallel:
+            args = ("-n", str(WORKERS), *args)
         recorder = _Recorder()
-        result = pytester.runpytest_inprocess(*args, plugins=[recorder])
-        return Run(result, recorder.reports)
+        result = self._pytester.runpytest_inprocess(*args, plugins=[recorder, *plugins])
+        return Run(result, recorder)
 
-    return run
+
+@pytest.fixture
+def run(request: pytest.FixtureRequest, pytester: pytest.Pytester) -> Runner:
+    """Run pytest on the project in the pytester directory: ``run(*args)`` gives a ``Run``."""
+    return Runner(pytester, parallel=getattr(request, "param", "sequential") == "parallel")

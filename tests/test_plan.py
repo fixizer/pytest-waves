@@ -4,10 +4,15 @@
 whatever state pytest-waves is in.  Turned off, or in a run that it leaves
 alone, pytest-waves has no plan and says so in one line.  With a collection
 error pytest stops as it does without the option.
+
+With pytest-xdist all of this is the same: asked for the plan, pytest-waves
+turns the distribution off and the run goes the sequential way.
 """
 from __future__ import annotations
 
 import pytest
+
+pytestmark = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
 
 
 @pytest.fixture

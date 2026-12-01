@@ -2,10 +2,16 @@
 
 The four configuration errors end the run during collection.  A run that uses
 no setting and no marker is left alone, and so is every run with --no-waves.
+
+In a parallel run the workers collect the tests.  Each of them finds the
+configuration error, and the controller ends the run with it before a test is
+run.
 """
 from __future__ import annotations
 
 import pytest
+
+pytestmark = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
 
 DECLARED = """
     [pytest]
@@ -124,8 +130,11 @@ def test_run_without_settings_and_markers_is_left_alone(pytester, run):
     pytester.makepyfile(test_a=PLAIN_A, test_b=FAILING_B)
     run()
 
-    # The order after --ff is the one pytest gives without the plugin.
-    assert run("--ff").order == run("--ff", "-p", "no:waves").order == [B1, A1, A2, B2]
+    # The order after --ff is the one pytest gives without the plugin.  In a parallel run
+    # pytest-xdist distributes the tests as it does without the plugin: with four tests
+    # and two workers, the first two of that order to one worker and the rest to the other.
+    orders = [[A2, B2], [B1, A1]] if run.parallel else [[B1, A1, A2, B2]]
+    assert run("--ff").worker_orders == run("--ff", "-p", "no:waves").worker_orders == orders
 
 
 def test_run_with_a_setting_is_not_left_alone(pytester, run):
@@ -139,8 +148,12 @@ def test_run_with_a_setting_is_not_left_alone(pytester, run):
     pytester.makepyfile(test_a=PLAIN_A, test_b=FAILING_B)
     run()
 
-    # The same tests as above.  Now each module is a group and stays together.
-    assert run("--ff").order == [B1, B2, A1, A2]
+    # The same tests as above.  Now each module is a group and its tests stay together.
+    # In a parallel run the workers put the tests in this order as well.  Until the
+    # scheduler of stage 3 pytest-xdist distributes them, two that follow each other to
+    # a worker, which here are the two tests of a module.
+    orders = [[A1, A2], [B1, B2]] if run.parallel else [[B1, B2, A1, A2]]
+    assert run("--ff").worker_orders == orders
 
 
 def test_markers_of_tests_that_are_not_selected_do_not_count(pytester, run):
@@ -211,5 +224,6 @@ def test_no_waves_turns_ordering_blocking_and_errors_off(pytester, run):
     result = run("--no-waves", "--strict-markers", "--strict-config")
 
     assert result.ret == pytest.ExitCode.TESTS_FAILED
-    assert result.order == tests
     assert result.outcomes == dict(zip(tests, ["passed", "failed", "passed", "passed", "passed"]))
+    # No test is moved: every process runs its tests in the order of the file.
+    assert all(order == sorted(order) for order in result.worker_orders)

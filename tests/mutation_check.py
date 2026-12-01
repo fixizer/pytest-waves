@@ -7,7 +7,9 @@ Usage
 Every entry of MUTATIONS is one small change to the implementation that breaks
 one rule of pytest-waves.  For each entry the script copies src/ to a temporary
 directory, makes the change in the copy and runs the tests against the copy.
-The tests have to fail then.  Nothing in the repository is changed.
+The tests have to fail then.  Nothing in the repository is changed.  The runs
+keep their temporary files in that directory as well, so what a change makes
+the plugin leave behind goes away with the copies.
 
 The first run is the control: the copy without a change, which has to pass.
 With words given, only the entries with one of the words in their name are run
@@ -35,7 +37,9 @@ Keeping the list
 
 The tests run against the copy because PYTHONPATH names it: Python looks there
 before it looks where "pip install -e ." put the package.  The script checks
-this before the first run.
+this before the first run.  The workers of the parallel runs take the package
+from the copy as well: pytest-xdist starts them with the search path of the
+process that runs the tests.
 
 The plugin is loaded into the run of the tests itself as well.  That run gets
 --no-waves, so that a change shows only in the runs the tests start themselves
@@ -154,6 +158,151 @@ MUTATIONS = [
         "plugin.py",
         "                tests.setdefault(group, []).append(item.nodeid)",
         "                tests.setdefault(group._replace(kind=''), []).append(item.nodeid)",
+    ),
+    # plugin.py: the parallel run
+    Mutation(
+        "distribution left on for the plan",
+        "plugin.py",
+        '        config.option.dist = "no"\n',
+        "        pass\n",
+    ),
+    Mutation(
+        "distribution left on for the plan when turned off",
+        "plugin.py",
+        '    if config.getoption("waves_plan") and config.getoption("dist", "no") != "no":',
+        '    if config.getoption("waves_plan") and not config.getoption("no_waves")'
+        ' and config.getoption("dist", "no") != "no":',
+    ),
+    Mutation(
+        "option of pytest-xdist looked at for the plan without asking whether it is there",
+        "plugin.py",
+        'config.getoption("dist", "no")',
+        'config.getoption("dist")',
+    ),
+    Mutation(
+        "worker ends with the configuration error itself",
+        "plugin.py",
+        "            if self.worker is None:\n                raise\n",
+        "            if True:\n                raise\n",
+    ),
+    Mutation(
+        "worker keeps the configuration error to itself",
+        "plugin.py",
+        "            self._channel.write_configuration_error(self.worker, str(error))\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "worker does not put its classification into the channel",
+        "plugin.py",
+        "                self._channel.write_classification(self.worker, self.classification)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "worker of a run that is left alone writes into the channel",
+        "plugin.py",
+        "        if self.classification is not None:\n            if self.worker is not None:\n",
+        "        if self.classification is None and self.worker is not None:\n"
+        "            self._channel.write_classification(self.worker, Classification((), frozenset(), {}))\n"
+        "        if self.classification is not None:\n            if self.worker is not None:\n",
+    ),
+    Mutation(
+        "controller does not look at what the workers found",
+        "plugin.py",
+        "        self._channel.read_classification(node.workerinput[_WORKER])\n",
+        "        pass\n",
+    ),
+    Mutation(
+        "file of a worker named by the id of the worker",
+        "plugin.py",
+        "        node.workerinput[_WORKER] = self._workers\n",
+        '        node.workerinput[_WORKER] = node.workerinput["workerid"]\n',
+    ),
+    Mutation(
+        "channel made in every run, not when the first worker is about to start",
+        "plugin.py",
+        "        self._channel: Channel | None = None\n        self._workers = 0\n",
+        "        self._channel: Channel | None = Channel.create()\n"
+        "        config.add_cleanup(self._channel.remove)\n"
+        "        self._workers = 0\n",
+    ),
+    Mutation(
+        "channel left behind after the run",
+        "plugin.py",
+        "            self._config.add_cleanup(self._channel.remove)\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "channel removed when the session ends, before pytest-xdist has ended the workers",
+        "plugin.py",
+        "            self._config.add_cleanup(self._channel.remove)\n",
+        "            remove = self._channel.remove\n"
+        "            hook = pytest.hookimpl(tryfirst=True)(lambda self: remove())\n"
+        '            self._config.pluginmanager.register(type("AtEnd", (), {"pytest_sessionfinish": hook})())\n',
+    ),
+    Mutation(
+        "channel removed when the session ends, which a session that failed to start never does",
+        "plugin.py",
+        "            self._config.add_cleanup(self._channel.remove)\n",
+        "            remove = self._channel.remove\n"
+        "            hook = pytest.hookimpl(trylast=True)(lambda self: remove())\n"
+        '            self._config.pluginmanager.register(type("AtEnd", (), {"pytest_sessionfinish": hook})())\n',
+    ),
+    Mutation(
+        "every worker gets a channel of its own",
+        "plugin.py",
+        "        if self._channel is None:\n            self._channel = Channel.create()",
+        "        if True:\n            self._channel = Channel.create()",
+    ),
+    Mutation(
+        "hook of pytest-xdist not optional (pytest_configure_node)",
+        "plugin.py",
+        "    @pytest.hookimpl(optionalhook=True)\n    def pytest_configure_node",
+        "    @pytest.hookimpl\n    def pytest_configure_node",
+    ),
+    Mutation(
+        "hook of pytest-xdist not optional (pytest_xdist_node_collection_finished)",
+        "plugin.py",
+        "    @pytest.hookimpl(optionalhook=True)\n    def pytest_xdist_node_collection_finished",
+        "    @pytest.hookimpl\n    def pytest_xdist_node_collection_finished",
+    ),
+    # channel.py
+    Mutation(
+        "configuration error of a worker read as nothing",
+        "channel.py",
+        '        if "error" in value:\n            raise pytest.UsageError(value["error"])\n',
+        '        if "error" in value:\n            return None\n',
+    ),
+    Mutation(
+        "file of the channel written in place, not renamed",
+        "channel.py",
+        '        unfinished = file.with_name(file.name + ".tmp")\n'
+        '        unfinished.write_text(json.dumps(value), encoding="utf-8")\n'
+        "        os.replace(unfinished, file)\n",
+        '        file.write_text(json.dumps(value), encoding="utf-8")\n',
+    ),
+    Mutation(
+        "all workers write the same file",
+        "channel.py",
+        'f"classification-{worker}.json"',
+        '"classification.json"',
+    ),
+    Mutation(
+        "waves_continue_on_failure lost in the channel",
+        "channel.py",
+        'frozenset(value["continue_on_failure"])',
+        "frozenset()",
+    ),
+    Mutation(
+        "kind of the group lost in the channel",
+        "channel.py",
+        "Group(*group)",
+        'Group(group[0], "module", group[2])',
+    ),
+    Mutation(
+        "channel not removed",
+        "channel.py",
+        "        shutil.rmtree(self.directory, ignore_errors=True)\n",
+        "        pass\n",
     ),
     # classify.py: the run that is left alone, the configuration errors
     Mutation(
@@ -342,9 +491,19 @@ def _copy(target: Path) -> Path:
 
 
 def _environment(source: Path) -> dict[str, str]:
-    """The environment in which Python takes the package from ``source``."""
+    """The environment in which Python takes the package from ``source``.
+
+    Temporary files go into a directory beside the copies.
+    """
     path = os.pathsep.join(filter(None, [str(source), os.environ.get("PYTHONPATH")]))
-    return {**os.environ, "PYTHONPATH": path, "PYTHONDONTWRITEBYTECODE": "1"}
+    temporary = source.parent / "tmp"
+    temporary.mkdir(exist_ok=True)
+    return {
+        **os.environ,
+        "PYTHONPATH": path,
+        "PYTHONDONTWRITEBYTECODE": "1",
+        **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temporary)),
+    }
 
 
 def _is_used(source: Path) -> bool:

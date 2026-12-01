@@ -1,0 +1,330 @@
+"""The channel between the controller and the workers (architecture section 2, 통로).
+
+The workers put their classification into it, or the configuration error they
+found.  The functional tests of the other modules show what the controller
+does with an error.  Here is what they cannot show: what is in the channel
+while the run goes on, when there is a channel at all, and that nothing is
+left of it afterwards.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from pytest_waves import channel as channel_module
+from pytest_waves.channel import Channel
+from pytest_waves.classify import Classification, Group
+
+CLASSIFICATION = Classification(
+    waves=("install", "web"),
+    continue_on_failure=frozenset({"web"}),
+    groups={
+        "test_a.py::test_a1": Group("install", "module", "test_a.py"),
+        "test_a.py::TestA::test_a2[a::b]": Group("web", "class", "test_a.py::TestA"),
+        'tests/test_ü.py::test_b1["quoted" \\ name]': Group("web", "name", "데이터베이스"),
+    },
+)
+
+
+@pytest.fixture
+def channel():
+    channel = Channel.create()
+    yield channel
+    channel.remove()
+
+
+def test_classification_arrives_as_it_was_written(channel):
+    channel.write_classification(0, CLASSIFICATION)
+
+    read = Channel(channel.directory).read_classification(0)
+
+    assert read == CLASSIFICATION
+    assert (type(read.waves), type(read.continue_on_failure)) == (tuple, frozenset)
+    assert all(type(group) is Group for group in read.groups.values())
+    # The tests stay in the order of the worker.
+    assert list(read.groups) == list(CLASSIFICATION.groups)
+
+
+def test_configuration_error_arrives_as_the_error_it_was(channel):
+    channel.write_configuration_error(0, """test_a.py::test_1: wave 'instal' is "not" declared""")
+
+    with pytest.raises(pytest.UsageError) as error:
+        Channel(channel.directory).read_classification(0)
+
+    assert error.value.args == ("""test_a.py::test_1: wave 'instal' is "not" declared""",)
+
+
+def test_worker_that_wrote_nothing_has_no_classification(channel):
+    channel.write_classification(0, CLASSIFICATION)
+
+    assert channel.read_classification(1) is None
+
+
+def test_each_worker_has_its_own_classification(channel):
+    other = CLASSIFICATION._replace(waves=("web", "install"))
+    channel.write_classification(0, CLASSIFICATION)
+    channel.write_classification(1, other)
+    channel.write_configuration_error(2, "an error")
+
+    assert channel.read_classification(0) == CLASSIFICATION
+    assert channel.read_classification(1) == other
+    with pytest.raises(pytest.UsageError):
+        channel.read_classification(2)
+
+
+def test_classification_is_there_under_its_name_only_when_it_is_complete(channel, monkeypatch):
+    def fail(source, target):
+        raise OSError("the file cannot get its name")
+
+    # The file is written under another name first and gets its name in one step.
+    monkeypatch.setattr(channel_module.os, "replace", fail)
+
+    with pytest.raises(OSError):
+        channel.write_classification(0, CLASSIFICATION)
+
+    assert channel.read_classification(0) is None
+
+
+def test_channel_is_a_directory_of_its_own_until_it_is_removed():
+    first, second = Channel.create(), Channel.create()
+
+    assert first.directory.is_dir() and second.directory.is_dir()
+    assert first.directory != second.directory
+    first.remove()
+    assert not first.directory.exists() and second.directory.is_dir()
+    second.remove()
+    assert not second.directory.exists()
+
+
+class Watcher:
+    """Plugin of the controller of the inner run: looks into the channel that pytest-waves gave the workers.
+
+    It looks when the collection of a worker is finished, and before pytest-waves
+    does, which ends the run there if the worker found a configuration error.
+    """
+
+    def __init__(self) -> None:
+        self.directories: set[Path] = set()
+        #: What the controller can read of each worker then: its classification, or None for nothing.
+        self.classifications: dict[str, Classification | None] = {}
+        #: Or the configuration error that the worker found.
+        self.errors: dict[str, str] = {}
+        #: The number of files in the channel then.
+        self.files: dict[str, int] = {}
+
+    @pytest.hookimpl(optionalhook=True, trylast=True)
+    def pytest_configure_node(self, node) -> None:
+        self.directories.add(Path(node.workerinput["waves_channel"]))
+
+    @pytest.hookimpl(optionalhook=True, tryfirst=True)
+    def pytest_xdist_node_collection_finished(self, node, ids) -> None:
+        (directory,) = self.directories
+        worker = node.workerinput["workerid"]
+        try:
+            self.classifications[worker] = Channel(directory).read_classification(node.workerinput["waves_worker"])
+        except pytest.UsageError as error:
+            self.errors[worker] = str(error)
+        self.files[worker] = len(os.listdir(directory))
+
+
+DECLARED = """
+    [pytest]
+    waves = install web
+    waves_default = web
+    waves_continue_on_failure = web
+"""
+TESTS = """
+    import pytest
+
+
+    @pytest.mark.wave_group("database")
+    def test_1():
+        pass
+
+
+    @pytest.mark.wave("install")
+    def test_2():
+        pass
+"""
+#: What the workers make of TESTS with the settings of DECLARED.
+CLASSIFIED = Classification(
+    waves=("install", "web"),
+    continue_on_failure=frozenset({"web"}),
+    groups={
+        "test_a.py::test_1": Group("web", "name", "database"),
+        "test_a.py::test_2": Group("install", "module", "test_a.py"),
+    },
+)
+#: The configuration error in TESTS when no default wave is set.
+NO_DEFAULT = "[pytest]\nwaves = install\n"
+NO_WAVE = "test_a.py::test_1: the test has no wave marker and waves_default is not set"
+
+
+def test_classification_of_a_worker_is_in_the_channel_when_its_collection_is_finished(pytester, run):
+    pytester.makeini(DECLARED)
+    pytester.makepyfile(test_a=TESTS)
+    watcher = Watcher()
+
+    result = run("-n", "2", plugins=[watcher])
+
+    assert result.ret == pytest.ExitCode.OK
+    assert watcher.classifications == {"gw0": CLASSIFIED, "gw1": CLASSIFIED}
+    assert watcher.errors == {}
+
+
+def test_configuration_error_of_a_worker_is_in_the_channel_when_its_collection_is_finished(pytester, run):
+    pytester.makeini(NO_DEFAULT)
+    pytester.makepyfile(test_a=TESTS)
+    watcher = Watcher()
+
+    result = run("-n", "2", plugins=[watcher])
+
+    # The worker did not end with the error.  It put the error into the channel and
+    # told the controller that its collection is finished, as it does without an error.
+    # The run ends with the first worker that does so.
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert list(watcher.errors.values()) == [NO_WAVE]
+    assert watcher.classifications == {}
+
+
+def test_run_that_is_left_alone_puts_nothing_into_the_channel(pytester, run):
+    pytester.makeini("[pytest]")
+    pytester.makepyfile(test_a="def test_1(): pass")
+    watcher = Watcher()
+
+    result = run("-n", "2", plugins=[watcher])
+
+    assert result.outcomes == {"test_a.py::test_1": "passed"}
+    assert watcher.classifications == {"gw0": None, "gw1": None}
+    assert watcher.files == {"gw0": 0, "gw1": 0}
+
+
+def test_id_of_a_worker_need_not_be_fit_for_the_name_of_a_file(pytester, run):
+    pytester.makeini(DECLARED)
+    pytester.makepyfile(test_a=TESTS)
+    watcher = Watcher()
+
+    # pytest-xdist takes the id of a worker from the user, if the user gives one.
+    result = run("--dist", "load", "--tx", "popen//id=a/b", "--tx", "popen//id=c", plugins=[watcher])
+
+    assert result.ret == pytest.ExitCode.OK
+    assert watcher.classifications == {"a/b": CLASSIFIED, "c": CLASSIFIED}
+
+
+@pytest.fixture
+def made(monkeypatch):
+    """The channels that are made while the test goes on."""
+    made = []
+    create = Channel.create.__func__
+
+    def create_and_note(cls):
+        made.append(create(cls))
+        return made[-1]
+
+    monkeypatch.setattr(Channel, "create", classmethod(create_and_note))
+    return made
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param([], id="sequential run"),
+        pytest.param(["-n", "2", "--waves-plan"], id="plan asked for with workers"),
+        pytest.param(["-n", "2", "--no-waves"], id="turned off"),
+    ],
+)
+def test_run_in_which_no_worker_writes_makes_no_channel(pytester, run, made, args):
+    pytester.makeini(DECLARED)
+    pytester.makepyfile(test_a=TESTS)
+
+    result = run(*args)
+
+    assert result.ret == pytest.ExitCode.OK
+    assert made == []
+
+
+def test_parallel_run_makes_one_channel_for_all_workers(pytester, run, made):
+    pytester.makeini(DECLARED)
+    pytester.makepyfile(test_a=TESTS)
+    watcher = Watcher()
+
+    result = run("-n", "3", plugins=[watcher])
+
+    assert result.ret == pytest.ExitCode.OK
+    assert watcher.directories == {channel.directory for channel in made} and len(made) == 1
+
+
+@pytest.mark.parametrize(
+    "ini, ret",
+    [
+        pytest.param(DECLARED, pytest.ExitCode.OK, id="tests run"),
+        pytest.param(NO_DEFAULT, pytest.ExitCode.USAGE_ERROR, id="configuration error"),
+        pytest.param("[pytest]", pytest.ExitCode.USAGE_ERROR, id="configuration error without a declaration"),
+    ],
+)
+def test_channel_is_gone_when_the_run_has_ended(pytester, run, ini, ret):
+    pytester.makeini(ini)
+    pytester.makepyfile(test_a=TESTS)
+    watcher = Watcher()
+
+    result = run("-n", "2", plugins=[watcher])
+
+    assert result.ret == ret
+    (directory,) = watcher.directories
+    assert not directory.exists()
+
+
+def test_channel_is_still_there_when_the_workers_end(pytester, run):
+    pytester.makeini(NO_DEFAULT)
+    pytester.makepyfile(test_a=TESTS)
+    # A worker notes, when its session ends, whether its channel is there.
+    pytester.makeconftest(
+        """
+        import os
+        import pathlib
+
+
+        def pytest_sessionfinish(session):
+            workerinput = getattr(session.config, "workerinput", None)
+            if workerinput is not None:
+                note = pathlib.Path(__file__).with_name("ended-" + workerinput["workerid"])
+                note.write_text(str(os.path.isdir(workerinput["waves_channel"])))
+        """
+    )
+
+    result = run("-n", "2")
+
+    # The configuration error ends the run while the workers wait for tests.  pytest-xdist
+    # ends them when the session ends, and only after that the channel is removed.
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    notes = {note.name: note.read_text() for note in pytester.path.glob("ended-*")}
+    assert notes == {"ended-gw0": "True", "ended-gw1": "True"}
+
+
+def test_channel_is_gone_when_a_worker_could_not_be_started(pytester):
+    pytester.makeini(DECLARED)
+    pytester.makepyfile(test_a=TESTS)
+    # The controller notes the directory of the channel that it gives a worker.
+    pytester.makeconftest(
+        """
+        import pathlib
+
+        import pytest
+
+
+        @pytest.hookimpl(trylast=True)
+        def pytest_configure_node(node):
+            pathlib.Path(__file__).with_name("channel").write_text(node.workerinput["waves_channel"])
+        """
+    )
+
+    # The second worker has no Python to run with.  pytest ends while it starts the
+    # session, and then it does not call the hooks that end a session.  The run is one
+    # in a process of its own: here the first worker would stay when the run is over.
+    result = pytester.runpytest_subprocess("--dist", "load", "--tx", "popen", "--tx", "popen//python=/no/such/python")
+
+    assert result.ret == pytest.ExitCode.INTERNAL_ERROR
+    directory = Path(pytester.path.joinpath("channel").read_text())
+    assert not directory.exists()
