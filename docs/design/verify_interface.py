@@ -12,6 +12,10 @@
 판마다 달라질 수 있어 되도록 종료 코드로 판정한다. pytest-waves가 생기면 이 확인은
 플러그인의 기능 테스트로 옮긴다(미결 목록 9번).
 
+pytest-waves가 설치된 환경에서도 시험용 플러그인을 본다(2026-12-01, 1단계 구현 뒤). 시험용
+플러그인의 디렉터리가 경로의 앞에 있어 진입점 이름 waves로 먼저 올라오고, 같은 이름의 설치된
+플러그인은 올라오지 않는다. 플러그인 없는 pytest를 볼 때는 -p no:waves로 내린다.
+
 보는 것
     1. pytest에 같은 이름의 옵션, 마커, 설정 키가 없다(pytest-xdist가 설치돼 있으면 함께 본다)
     2. 설정 키 셋이 pytest가 읽는 설정 파일 어디에서나 같은 값으로 읽힌다
@@ -146,7 +150,7 @@ def main(argv: list[str]) -> int:
         print("pytest-xdist:", "설치돼 있어 함께 본다" if xdist else "설치돼 있지 않아 pytest만 본다")
         plain = project(TEST_PLAIN)
         for option in ("--help", "--markers"):
-            code, out = run(absent, plain, option)
+            code, out = run(absent, plain, "-p", "no:waves", option)
             check(f"플러그인 없는 pytest {option}에 wave라는 이름이 없다", code == 0 and "wave" not in out.lower())
         code, out = run(installed, plain, "--help")
         names = ("--waves-plan", "--no-waves", "waves (args)", "waves_default (string)", "waves_continue_on_failure (args)")

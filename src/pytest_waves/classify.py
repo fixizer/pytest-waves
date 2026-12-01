@@ -1,0 +1,112 @@
+"""Classification: the wave and the group of every selected test.
+
+It also finds the configuration errors and tells the runs that pytest-waves
+leaves alone (section 2 of docs/design/pytest-waves-architecture.md).
+"""
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import NamedTuple
+
+import pytest
+
+
+class Group(NamedTuple):
+    """A group.  The same key in another wave is another group."""
+
+    wave: str
+    #: What the key is: "module", "class", "function" or "name".  A group named
+    #: like a module is not the group of that module.
+    kind: str
+    #: The node id of the module, class or function, or the name of the group.
+    key: str
+
+
+class Classification(NamedTuple):
+    #: The declared waves in run order.
+    waves: tuple[str, ...]
+    #: The waves whose failure does not block the next wave.
+    continue_on_failure: frozenset[str]
+    #: The group of every selected test, by node id.
+    groups: dict[str, Group]
+
+
+def classify(config: pytest.Config, items: Sequence[pytest.Item]) -> Classification | None:
+    """Give every selected test its wave and group.
+
+    Returns None for a run that pytest-waves leaves alone: no setting is used
+    and no selected test has a marker.  Raises ``pytest.UsageError`` for a
+    configuration error.
+    """
+    # A wave is its name: a name declared twice is one wave, at its first place.
+    waves = tuple(dict.fromkeys(config.getini("waves")))
+    default = config.getini("waves_default")
+    continue_on_failure = config.getini("waves_continue_on_failure")
+    if not (waves or default or continue_on_failure or any(_has_marker(item) for item in items)):
+        return None
+
+    settings = {"waves_default": [default] if default else [], "waves_continue_on_failure": continue_on_failure}
+    for setting, names in settings.items():
+        for name in names:
+            if name not in waves:
+                raise pytest.UsageError(f"{setting}: wave {name!r} is not declared in the waves setting")
+
+    groups = {}
+    for item in items:
+        wave = _wave(item, waves, default)
+        groups[item.nodeid] = Group(wave, *_group(item))
+    return Classification(waves, frozenset(continue_on_failure), groups)
+
+
+def _has_marker(item: pytest.Item) -> bool:
+    return item.get_closest_marker("wave") is not None or item.get_closest_marker("wave_group") is not None
+
+
+def _wave(item: pytest.Item, waves: Sequence[str], default: str) -> str:
+    """The name in the closest ``wave`` marker, or the default wave."""
+    marker = item.get_closest_marker("wave")
+    if marker is None:
+        if not default:
+            raise pytest.UsageError(f"{item.nodeid}: the test has no wave marker and waves_default is not set")
+        return default
+    if len(marker.args) != 1 or marker.kwargs or not isinstance(marker.args[0], str):
+        raise pytest.UsageError(f'{item.nodeid}: wave marker must have the form wave("name"), not {_written(marker)}')
+    if marker.args[0] not in waves:
+        raise pytest.UsageError(f"{item.nodeid}: wave {marker.args[0]!r} is not declared in the waves setting")
+    return marker.args[0]
+
+
+def _group(item: pytest.Item) -> tuple[str, str]:
+    """The kind and the key of the group that the closest ``wave_group`` marker gives, or of the module."""
+    marker = item.get_closest_marker("wave_group")
+    if marker is None:
+        by = "module"
+    elif len(marker.args) == 1 and not marker.kwargs and isinstance(marker.args[0], str):
+        return "name", marker.args[0]
+    elif not marker.args and list(marker.kwargs) == ["by"] and marker.kwargs["by"] in ("module", "class", "function"):
+        by = marker.kwargs["by"]
+    else:
+        raise pytest.UsageError(
+            f'{item.nodeid}: wave_group marker must have the form wave_group("name") or '
+            f'wave_group(by="module" | "class" | "function"), not {_written(marker)}'
+        )
+
+    # The keys come from the collection tree, not from cutting the node id of the
+    # test: a parametrized id may hold "::" or "[" itself.
+    if by == "function":
+        if isinstance(item, pytest.Function):
+            # All parametrized cases of the function.
+            return "function", f"{item.parent.nodeid}::{item.originalname}"
+        return "function", item.nodeid
+    if by == "class":
+        cls = item.getparent(pytest.Class)
+        if cls is not None:
+            return "class", cls.nodeid
+    return "module", item.nodeid.split("::", 1)[0]
+
+
+def _written(marker: pytest.Mark) -> str:
+    """The marker as it stands in the test file."""
+    arguments = [repr(value) for value in marker.args]
+    arguments += [f"{name}={value!r}" for name, value in marker.kwargs.items()]
+    return f"{marker.name}({', '.join(arguments)})"

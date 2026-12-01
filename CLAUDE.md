@@ -25,6 +25,7 @@
    * `python docs/design/check_docs.py`: 문서 사이의 참조와 인용
    * `python docs/design/verify_interface.py`: README의 줄 수, 공개 이름, 예. 설계 문서가 쓰는 이름
    * `python docs/design/verify_order_hook.py`: 순차 실행의 규칙
+   * `python -m pytest`: README를 고쳤을 때. README의 예를 플러그인으로 돌리는 테스트가 있다
 3. README는 80줄을 넘기지 않는다. 아키텍처 문서에는 줄 수 한도가 없고, 근거(개념 절이나 미결 목록 번호)가 있는 것만 적는다.
 4. 번복한 결정과 택하지 않은 길은 지우지 않고 미결 목록에 남긴다.
 

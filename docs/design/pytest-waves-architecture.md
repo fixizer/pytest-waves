@@ -75,6 +75,8 @@
 | `pytest_runtest_setup`(tryfirst), `pytest.skip` | 차단된 테스트 건너뜀 | 공개 | 실행 |
 | `pytest_runtest_logreport` | Wave 상태 | 공개 | 실행(순차), 소스(컨트롤러) |
 | `pytest_runtestloop`(tryfirst) | 실행 계획 | 공개 | 실행 |
+| `session.testsfailed`, `continue_on_collection_errors` 옵션 값 | 실행 계획 전에 수집 오류가 있었는지 보기 | 문서에 없음. pytest의 실행 단계가 보는 조건과 같다 | 실행 |
+| 터미널 보고 플러그인(`terminalreporter`)의 `write_line` | 실행 계획 출력 | 플러그인을 이름으로 찾는 것은 문서에 없음. pytest-xdist도 쓰는 방식 | 실행 |
 | `pytest.UsageError` | 구성 오류, 테스트 목록 불일치 | 공개 | 실행(수집 단계와 실행 단계), 소스(컨트롤러) |
 | `pytest_runtest_protocol`(tryfirst, 워커) | 판정이 없는 테스트를 실행하지 않음 | 공개 | 실행(순차), 소스(워커) |
 | `pytest_xdist_make_scheduler` | 스케줄러 넣기 | 공개 | 소스 |
@@ -132,6 +134,8 @@ pytest의 pytester로 쓴다. 괄호 안은 그 테스트가 거치는 가정이
 5. 중단과 워커 장애.
 
 단계마다 6절의 해당 테스트가 통과하면 끝난다. 2단계부터는 pytest-xdist가 있는 환경이 필요하다. 구현하면서 확인할 것(통로의 파일 이름과 정리, 4절 표에 더할 닿는 곳)은 pytest-waves-architecture-review.md 6절에 있다.
+
+1단계는 2026-12-01에 구현했다(pytest 9.2.0과 9.1.1). 6절의 같이 돌리는 테스트는 `tests/`에 있고, 지금은 순차 실행으로만 돌린다. 이 테스트들은 `tests/conftest.py`의 `run`으로 pytest를 돌리므로 병렬 실행은 그 한 곳에 더한다. 1단계의 코드는 pytest-xdist와 함께 쓰는 실행을 아직 다루지 않는다.
 
 ## 8. 개념 대조
 

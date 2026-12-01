@@ -1,0 +1,204 @@
+"""Failure handling (architecture section 6, 실패 처리).
+
+A wave fails with a failed or errored test.  A failed wave blocks the later
+waves unless it is listed in waves_continue_on_failure.  Blocked tests are
+skipped, and the reason names the wave that caused the block.
+"""
+from __future__ import annotations
+
+import pytest
+
+T1, T2, MORE = "test_a.py::test_1", "test_a.py::test_2", "test_a_more.py::test_more"
+T3, T4 = "test_b.py::test_3", "test_c.py::test_4"
+
+
+def three_waves(pytester, *, setup="pass", call="pass", teardown="pass", third="pass", ini=""):
+    """Waves a, b and c: wave a with two modules, waves b and c with one test each.
+
+    ``setup``, ``call`` and ``teardown`` are the statements test_1, the first
+    test of wave a, runs in these phases.  ``third`` is the body of test_3, the
+    test of wave b.  ``ini`` is added to the settings.
+    """
+    pytester.makeini("[pytest]\nwaves = a b c\n" + ini)
+    pytester.makepyfile(
+        test_a=f"""
+            import pytest
+
+            pytestmark = pytest.mark.wave("a")
+
+
+            @pytest.fixture
+            def resource():
+                {setup}
+                yield
+                {teardown}
+
+
+            def test_1(resource):
+                {call}
+
+
+            def test_2():
+                pass
+        """,
+        test_a_more="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("a")
+
+
+            def test_more():
+                pass
+        """,
+        test_b=f"""
+            import pathlib
+
+            import pytest
+
+            pytestmark = pytest.mark.wave("b")
+
+
+            @pytest.fixture
+            def touched():
+                pathlib.Path(__file__).with_name("fixture_ran").touch()
+
+
+            def test_3(touched):
+                {third}
+        """,
+        test_c="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("c")
+
+
+            def test_4():
+                pass
+        """,
+    )
+
+
+def test_failed_wave_blocks_the_later_waves(pytester, run):
+    three_waves(pytester, call="assert False")
+
+    result = run()
+
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    # The failed wave runs to its end.  The tests of the later waves are skipped.
+    assert result.outcomes == {T1: "failed", T2: "passed", MORE: "passed", T3: "skipped", T4: "skipped"}
+    # Wave c is blocked because wave b is.  Its reason names wave a all the same.
+    assert result.skip_reasons == {
+        T3: "wave 'b' is blocked: wave 'a' failed",
+        T4: "wave 'c' is blocked: wave 'a' failed",
+    }
+    # A blocked test is skipped before its fixtures are set up.
+    assert not (pytester.path / "fixture_ran").exists()
+
+
+def test_blocked_test_is_skipped_before_the_setup_hooks_of_its_directory(pytester, run):
+    three_waves(pytester, call="assert False")
+    # The conftest of a directory is loaded during collection, after the plugins.
+    pytester.makepyfile(
+        **{
+            "sub/conftest": """
+                def pytest_runtest_setup(item):
+                    raise RuntimeError("this hook prepares the test")
+            """,
+            "sub/test_d": """
+                import pytest
+
+
+                @pytest.mark.wave("c")
+                def test_5():
+                    pass
+            """,
+        }
+    )
+
+    result = run()
+
+    assert result.outcomes["sub/test_d.py::test_5"] == "skipped"
+
+
+@pytest.mark.parametrize("phase, outcome", [("setup", "error"), ("teardown", "passed, error")])
+def test_error_in_setup_or_teardown_fails_the_wave(pytester, run, phase, outcome):
+    three_waves(pytester, **{phase: "assert False"})
+
+    result = run()
+
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {T1: outcome, T2: "passed", MORE: "passed", T3: "skipped", T4: "skipped"}
+
+
+@pytest.mark.parametrize(
+    "call, outcome", [('pytest.skip("not here")', "skipped"), ('pytest.xfail("known")', "xfailed")]
+)
+def test_skip_and_xfail_do_not_fail_the_wave(pytester, run, call, outcome):
+    three_waves(pytester, call=call)
+
+    result = run()
+
+    assert result.ret == pytest.ExitCode.OK
+    assert result.outcomes == {T1: outcome, T2: "passed", MORE: "passed", T3: "passed", T4: "passed"}
+
+
+def test_failed_wave_listed_to_continue_does_not_block(pytester, run):
+    three_waves(pytester, call="assert False", ini="waves_continue_on_failure = a\n")
+
+    result = run()
+
+    # The later waves run.  The failure stays a failure.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {T1: "failed", T2: "passed", MORE: "passed", T3: "passed", T4: "passed"}
+
+
+def test_reason_names_the_failed_wave_that_caused_the_block(pytester, run):
+    three_waves(pytester, call="assert False", third="assert False", ini="waves_continue_on_failure = a\n")
+
+    result = run()
+
+    # Wave a failed first, but the run went on after it.  Wave b is what blocks wave c.
+    assert result.outcomes == {T1: "failed", T2: "passed", MORE: "passed", T3: "failed", T4: "skipped"}
+    assert result.skip_reasons == {T4: "wave 'c' is blocked: wave 'b' failed"}
+
+
+def test_blocked_wave_listed_to_continue_still_blocks(pytester, run):
+    three_waves(pytester, call="assert False", ini="waves_continue_on_failure = b\n")
+
+    result = run()
+
+    assert result.outcomes == {T1: "failed", T2: "passed", MORE: "passed", T3: "skipped", T4: "skipped"}
+    assert result.skip_reasons == {
+        T3: "wave 'b' is blocked: wave 'a' failed",
+        T4: "wave 'c' is blocked: wave 'a' failed",
+    }
+
+
+def test_wave_without_selected_tests_passes(pytester, run):
+    three_waves(pytester, call="assert False")
+    assert run().outcomes[T3] == "skipped"
+
+    # The failing test of wave a is not selected, so nothing blocks waves b and c.
+    result = run("test_b.py", "test_c.py")
+
+    assert result.ret == pytest.ExitCode.OK
+    assert result.outcomes == {T3: "passed", T4: "passed"}
+
+
+def test_blocked_wave_without_selected_tests_still_blocks(pytester, run):
+    three_waves(pytester, call="assert False")
+
+    result = run("test_a.py", "test_c.py")
+
+    assert result.outcomes == {T1: "failed", T2: "passed", T4: "skipped"}
+    assert result.skip_reasons == {T4: "wave 'c' is blocked: wave 'a' failed"}
+
+
+def test_tests_not_run_after_exitfirst_leave_no_result(pytester, run):
+    three_waves(pytester, call="assert False")
+
+    result = run("-x")
+
+    # pytest stops at the first failure.  The rest is not reported, not even as skipped.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {T1: "failed"}

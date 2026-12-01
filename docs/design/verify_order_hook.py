@@ -9,6 +9,12 @@
 순차 실행만 흉내 낸다. 아키텍처 문서에서 "실행 확인"이라고 적은 것의 근거다. pytest-waves가
 생기면 이 확인은 플러그인의 기능 테스트로 옮긴다(미결 목록 9번).
 
+1단계 구현(2026-12-01)부터 1~5번의 규칙은 tests/의 기능 테스트가 플러그인으로 확인한다. 여기의
+확인은 지우지 않았다. 1번의 "modifyitems에서 적용하면 --ff가 Wave 순서를 깬다"는 시험용
+conftest로만 볼 수 있고, 6~8번은 병렬 실행 단계의 기능 테스트가 생길 때까지 여기서 본다.
+시험용 conftest와 설치된 pytest-waves는 같은 옵션을 등록하므로 함께 올라올 수 없다. 그래서
+설치된 플러그인은 -p no:waves로 내리고 돌린다.
+
 보는 것
     1. Wave 순서를 수집의 맨 끝에서 적용하면 --ff, --nf 뒤에도 유지된다(미결 목록 5번)
     2. 구성을 쓰지 않은 실행에는 개입하지 않고, 하나라도 쓰면 규칙을 적용한다(개념 4장 첫머리)
@@ -309,7 +315,7 @@ def main() -> int:
         def full(cwd: Path, *args: str, **env: str) -> tuple[int, dict[str, str], str]:
             """pytest를 순차 실행하고 종료 코드, 테스트별 결과(실행 순서대로), 출력을 돌려준다."""
             done = subprocess.run(
-                [sys.executable, "-m", "pytest", "-v", *args],
+                [sys.executable, "-m", "pytest", "-p", "no:waves", "-v", *args],
                 cwd=cwd, env={**os.environ, "COLUMNS": "200", **env}, capture_output=True, text=True,
             )
             out = done.stdout + done.stderr
