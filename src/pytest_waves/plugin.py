@@ -127,14 +127,16 @@ class _Run:
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_protocol(self, item: pytest.Item, nextitem: pytest.Item | None) -> bool | None:
-        """In a worker, leave out a test that the shutdown command released before its wave had a verdict.
+        """In a worker, leave out a test released without a next item before its wave had a verdict.
 
         A worker runs a test only once it has received the item after it, or
-        the shutdown command, which leaves the test without a next item.  The
-        scheduler sends the item after a test only once the wave of the test
-        has its verdict.  So a test without a verdict and without a next item
-        was released by the shutdown command while it waited for its wave:
-        the run is being stopped, and the test is neither run nor reported.
+        the shutdown command, which leaves the test without a next item.  When
+        the controller ends the workers after an interrupt, the end of the
+        channel to the worker does the same.  The scheduler sends the item
+        after a test only once the wave of the test has its verdict.  So a
+        test without a verdict and without a next item was released while it
+        waited for its wave: the run is being stopped, and the test is neither
+        run nor reported.
         """
         if self.worker is not None and nextitem is None:
             wave = self._wave(item.nodeid)

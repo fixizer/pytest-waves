@@ -471,8 +471,8 @@ def test_test_that_has_a_next_item_but_no_verdict_is_an_error(pytester, run, ver
 
     # The worker runs a test only once it has received the item after it.  test_b1 and test_b2
     # had their next items, so each is reported as an error, and neither runs.  test_b3 was
-    # released by the shutdown command, as a waiting test is when the run is stopped: it is
-    # neither run nor reported.
+    # released by the shutdown command, as the waiting tests of the other workers are when -x
+    # stops the run: it is neither run nor reported.
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {"test_a.py::test_a": "passed", "test_b.py::test_b1": "error", "test_b.py::test_b2": "error"}
     assert [note.name for note in pytester.path.glob("ran-*")] == ["ran-test_a"]
