@@ -58,6 +58,7 @@ class _Recorder:
     def __init__(self) -> None:
         self.reports: list[tuple[pytest.TestReport, str]] = []
         self.workers: list[str] = []
+        self.collection_errors: list[str] = []
 
     def pytest_configure(self, config: pytest.Config) -> None:
         self._config = config
@@ -65,6 +66,10 @@ class _Recorder:
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         status = self._config.hook.pytest_report_teststatus(report=report, config=self._config)[0]
         self.reports.append((report, status))
+
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        if report.failed:
+            self.collection_errors.append(report.nodeid)
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_configure_node(self, node) -> None:
@@ -81,7 +86,11 @@ class Run:
         self.stderr = result.stderr
         self._reports = recorder.reports
         #: The workers that were started, for example ``["gw0", "gw1"]``.  Empty in a sequential run.
+        #: A worker that pytest-xdist starts in place of one that crashed is in the list as well.
         self.workers = recorder.workers
+        #: The node ids of the failed collection reports.  Besides the files that could not be
+        #: collected, they name the workers that pytest-waves reports an error for.
+        self.collection_errors = recorder.collection_errors
 
     @property
     def order(self) -> list[str]:
@@ -105,6 +114,10 @@ class Run:
             # pytest-xdist marks each report with the id of the worker it comes from.
             orders.setdefault(getattr(report, "worker_id", None), {})[report.nodeid] = None
         return sorted(list(order) for order in orders.values())
+
+    def worker_of(self, nodeid: str) -> str | None:
+        """The id of the worker that reported the test, or None in a sequential run."""
+        return next(getattr(report, "worker_id", None) for report, _ in self._reports if report.nodeid == nodeid)
 
     def ran_together(self, *nodeids: str) -> bool:
         """Whether one process ran these tests one right after the other, in this order."""

@@ -252,3 +252,18 @@ This section records, for each stage, what was verified during implementation fr
   * The rule after the shutdown has begun and worker crashes without a crash item (§3.3, gaps 1 and 2), and the two items left for stage 5 by stage 3.
   * In a parallel `-x` run, a test that another worker has already received still runs (`test_more`, 5 of 5 scratch runs), so the `-x` test that runs both ways needs expected outcomes for each mode. The first handout makes this deterministic: that worker receives `test_more` and its next item before any test runs. This matches concept §5.4.
   * When the `-x` test runs both ways, the both-ways mark goes back on the module of `tests/test_failure.py`, as `tests/conftest.py` describes.
+
+**Stage 5** (2026-12-03; pytest-xdist 3.8.0, pytest 9.2.0, Python 3.14.10)
+
+* The rule after the shutdown has begun (§3.3, gap 1): in a functional test, the remaining test of the current wave ends after `-x` has stopped the run, so the barrier is reached, and no verdict is written; the waiting test is neither run nor reported. §3.3 left it to the scheduler to tell that the shutdown has begun: it reads the shutdown flag of every worker (open item 1).
+* Worker crashes without a crash item (§3.3, gap 2): the error for the worker is a failed collection report issued in the hook that pytest-xdist calls when a worker goes down (§8). Functional tests cover a worker with no item left, a parked worker and a worker handling a blocked wave.
+* [source] judgments now verified by running
+  * pytest-xdist issues no failure report for a worker that goes down without a crash item, and with the restart limit of 0 it shuts the run down (§3.3, gap 2): without the error report, the mutation check shows such a run passing.
+  * The worker restart limit is changed at the right time (§5): no worker is started in place of one that crashed.
+  * A worker that fails under `-x` stops by itself and leaves the items it has received unrun, and pytest-xdist does not check that worker's pending items (§5).
+  * After sending the shutdown command, pytest-xdist keeps passing reports and completion events to the scheduler (§3.3, gap 1).
+* The items left for stage 5 by stage 3
+  * The check at a normal shutdown that no items are pending: the scheduler now returns crash items, and a worker that exits normally has none. An item sent after the shutdown command stays pending, and the worker's normal exit then ends the run with an internal error: the mutation check shows it in the test of a worker crash.
+  * The shutdown flag of the worker object: its entry is back in the mutation check.
+* The item left for stage 5 by stage 4: the `-x` test runs both ways, with expected outcomes for each mode, and the both-ways mark is back on the module of `tests/test_failure.py`.
+* Not exercised: the interrupts of architecture §3 (Stopping and crashes) stay "verified from source".

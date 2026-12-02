@@ -4,13 +4,15 @@ It registers the options, the settings and the markers, puts the tests in wave
 order, skips the tests of blocked waves and prints the plan.  This is the
 sequential run, stage 1 of section 7 in docs/design/pytest-waves-architecture.md.
 
-Of the parallel run with pytest-xdist, stages 2 to 4 are done: the workers
-put their classification into the channel, and if they found a configuration
-error, the controller ends the run with it.  Otherwise the scheduler hands the
+In the parallel run with pytest-xdist, stages 2 to 5, the workers put their
+classification into the channel, and if they found a configuration error,
+the controller ends the run with it.  Otherwise the scheduler hands the
 groups to the workers, wave after wave.  The controller decides from the
 reports of all workers whether a wave runs and puts the verdict into the
-channel, and the workers skip the tests of a blocked wave.  Stopping the run
-and workers that crash come with stage 5.
+channel, and the workers skip the tests of a blocked wave.  When pytest stops
+the run or a worker crashes, no later wave starts.  A worker crash ends the
+run, and if pytest-xdist has no test to report as failed for the worker, the
+controller reports an error for the worker.
 """
 from __future__ import annotations
 
@@ -76,6 +78,11 @@ def pytest_configure(config: pytest.Config) -> None:
         config.pluginmanager.register(run)
         if run.worker is None:
             config.pluginmanager.register(_Controller(config))
+            if config.getini("waves"):
+                # A worker crash ends the run, so pytest-xdist is not to start a worker in place of one
+                # that crashed.  It reads the limit when it creates its distributed session, in a
+                # later implementation of this hook.
+                config.option.maxworkerrestart = "0"
 
 
 class _Run:
@@ -188,7 +195,7 @@ _run_key = pytest.StashKey[_Run]()
 
 
 class _Controller:
-    """The controller of a parallel run, as far as stage 4 of section 7 goes.
+    """The controller of a parallel run.
 
     pytest-xdist calls its hooks in the process that distributes the tests
     and nowhere else.  Without pytest-xdist they are unknown to pytest, which
@@ -259,6 +266,26 @@ class _Controller:
         """
         if self._scheduler is not None:
             self._scheduler.add_report(report)
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_testnodedown(self, node: WorkerController, error: object | None) -> None:
+        """Report an error for a worker that went down with an error and has no crash item.
+
+        pytest-xdist reports the crash item of a worker that went down as
+        failed, and asks the scheduler for it after this hook.  A worker that
+        was not running a test of a wave that has started has none: it had
+        no item left, it waited with a test of a later wave, or it had the
+        tests of a blocked wave.  pytest-xdist then reports no failure, and
+        the run would end without the later waves as if it had passed.  So
+        the worker gets a failed collection report, as pytest-xdist gives a
+        worker that collected different tests.  A worker that exits normally
+        comes here with no error.
+        """
+        if error is None or self._scheduler is None or self._scheduler.crash_item(node) is not None:
+            return
+        worker = node.workerinput["workerid"]
+        message = f"worker {worker} went down with no test running on it: {error}"
+        self._config.hook.pytest_collectreport(report=pytest.CollectReport(worker, "failed", message, []))
 
 
 def _put_in_order(items: list[pytest.Item], classification: Classification) -> None:

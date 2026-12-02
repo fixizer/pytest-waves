@@ -30,7 +30,10 @@ implementation (2026-12-02), the functional tests also cover the rest of
 check 7, the mismatched test lists.  Since the stage 4 implementation (the
 same day), they also cover the first part of check 8 in a worker: a test
 without a verdict that the shutdown command released is left out of its
-runtest protocol and gets no report.
+runtest protocol and gets no report.  Since the stage 5 implementation
+(2026-12-03), they also cover the second part in the controller: the failed
+collection report issued for a worker that went down without a crash item
+makes the run fail.
 
 What it checks
     1. Applied at the very end of collection, the wave order holds after --ff

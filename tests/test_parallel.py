@@ -536,3 +536,341 @@ def test_run_that_is_left_alone_keeps_the_distribution_of_pytest_xdist(pytester,
     assert result.ret == pytest.ExitCode.OK
     assert result.worker_orders == [tests, tests]
     assert run("-n", "2", "--dist", "each", "-p", "no:waves").worker_orders == result.worker_orders
+
+
+def test_waiting_test_is_not_reported_when_exitfirst_stops_the_run(pytester, run):
+    parking(pytester, "a b", slow2="assert False")
+
+    result = run("-n", "2", "-x")
+
+    # The worker that ran test_quick waits with test_after when test_slow2 fails and -x stops the
+    # run.  The shutdown command releases test_after, and its wave has no verdict: it is neither
+    # run nor reported, as in a sequential run.  pytest-xdist ends a run that pytest stopped as
+    # interrupted.
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert result.outcomes == {SLOW1: "passed", SLOW2: "failed", QUICK: "passed"}
+
+
+#: A conftest file for a directory of later tests.  It is registered during collection, after
+#: pytest-waves, so pytest calls its runtest hook before that of pytest-waves even though both ask
+#: to be first.  The hook waits before pytest-waves looks for the verdict of the test's wave, long
+#: enough for the controller to have written one, if it was going to.  Without the wait, whether
+#: a verdict written at the same time is found would be a matter of chance.
+WAIT_BEFORE_THE_VERDICT_IS_READ = """
+    import time
+
+    import pytest
+
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_protocol(item, nextitem):
+        time.sleep(1)
+"""
+
+
+def test_waiting_test_is_not_reported_when_its_wave_ends_after_exitfirst_stops_the_run(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makepyfile(
+        **{
+            "test_1": """
+                import time
+
+                import pytest
+
+
+                @pytest.mark.wave("a")
+                def test_slow():
+                    time.sleep(1)
+            """,
+            "test_2": """
+                import pytest
+
+
+                @pytest.mark.wave("a")
+                def test_fail():
+                    assert False
+            """,
+            "later/conftest": WAIT_BEFORE_THE_VERDICT_IS_READ,
+            "later/test_later": """
+                import pathlib
+
+                import pytest
+
+
+                @pytest.mark.wave("b")
+                def test_later():
+                    pathlib.Path(__file__).with_name("ran").touch()
+            """,
+        }
+    )
+
+    result = run("-n", "2", "-x")
+
+    # The worker that runs test_slow has test_later as its next item.  test_fail fails on the
+    # other worker, and -x stops the run while test_slow is still running.  When test_slow ends,
+    # every test of wave a has ended, but pytest-xdist has shut the workers down, so wave b gets
+    # no verdict.  The shutdown command releases test_later without one: it is neither run nor
+    # reported, as in a sequential run.
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert result.outcomes == {"test_1.py::test_slow": "passed", "test_2.py::test_fail": "failed"}
+    assert not (pytester.path / "later" / "ran").exists()
+    times = result.times
+    assert times["test_1.py::test_slow"][1] > times["test_2.py::test_fail"][1]
+
+
+def test_worker_crash_fails_the_test_it_was_running_and_ends_the_run(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\nwaves_continue_on_failure = a\n")
+    pytester.makepyfile(
+        test_1="""
+            import os
+
+            import pytest
+
+            pytestmark = pytest.mark.wave("a")
+
+
+            def test_crash():
+                os._exit(1)
+
+
+            def test_after_crash():
+                pass
+        """,
+        test_2="""
+            import time
+
+            import pytest
+
+            pytestmark = pytest.mark.wave("a")
+
+
+            def test_slow():
+                time.sleep(1)
+
+
+            def test_slow_next():
+                pass
+        """,
+        test_3="""
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            def test_left():
+                pass
+
+
+            @pytest.mark.wave("b")
+            def test_later():
+                pass
+        """,
+    )
+
+    result = run("-n", "2")
+
+    # One worker has test_crash and test_after_crash, the other test_slow and test_slow_next.  The
+    # group of test_left and the wave of test_later are still to come when test_crash ends its
+    # worker.  pytest-xdist reports test_crash as failed and, since it may start no worker in place
+    # of the one that crashed, shuts the other worker down.  That worker runs what it has been sent,
+    # and nothing more: no worker takes the group of test_left.  Wave a never ends, so wave b does
+    # not start, although a failure in wave a would not block it.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {
+        "test_1.py::test_crash": "failed",
+        "test_2.py::test_slow": "passed",
+        "test_2.py::test_slow_next": "passed",
+    }
+    assert result.collection_errors == []
+    assert len(result.workers) == 2
+    result.stdout.fnmatch_lines(["*worker gw* crashed and worker restarting disabled*"])
+
+
+#: Ends the session of the worker that ran test_quick with an error, after its last test.
+END_THE_WORKER_OF_QUICK = """
+    import os
+
+    RAN = []
+
+
+    def pytest_runtest_logfinish(nodeid):
+        RAN.append(nodeid)
+
+
+    def pytest_sessionfinish(session):
+        # The controller calls this hook as well, and it hears of every test that ends.
+        if hasattr(session.config, "workerinput") and "test_2.py::test_quick" in RAN:
+            os._exit(1)
+"""
+
+#: Ends the worker that runs test_b1 with an error, after the last report of that test.
+END_THE_WORKER_OF_B1 = """
+    import os
+
+    WORKER = []
+
+
+    def pytest_configure(config):
+        if hasattr(config, "workerinput"):
+            WORKER.append(True)
+
+
+    def pytest_runtest_logfinish(nodeid):
+        # The controller calls this hook as well, for the tests of the workers.
+        if WORKER and nodeid == "test_2.py::test_b1":
+            os._exit(1)
+"""
+
+#: Runs in which a worker goes down with an error and has no crash item, that is, no test of a wave
+#: that has started: the project, the test that the worker reported last and the outcomes.
+WITHOUT_A_CRASH_ITEM = [
+    # The worker that runs test_quick is left without a group and gets the shutdown command with its
+    # test.  It ends with an error after that test, while the other worker still runs test_slow and
+    # has test_waiting as its next item.
+    pytest.param(
+        {
+            "conftest": END_THE_WORKER_OF_QUICK,
+            "test_1": """
+                import time
+
+                import pytest
+
+
+                @pytest.mark.wave("a")
+                def test_slow():
+                    time.sleep(1)
+            """,
+            "test_2": """
+                import pytest
+
+
+                @pytest.mark.wave("a")
+                def test_quick():
+                    pass
+            """,
+            "later/conftest": WAIT_BEFORE_THE_VERDICT_IS_READ,
+            "later/test_waiting": """
+                import pytest
+
+
+                @pytest.mark.wave("b")
+                def test_waiting():
+                    pass
+            """,
+        },
+        "test_2.py::test_quick",
+        {"test_1.py::test_slow": "passed", "test_2.py::test_quick": "passed"},
+        id="no item left",
+    ),
+    # The worker that runs test_quick has test_waiting as its next item and waits with it for wave
+    # b.  test_quick has its process end half a second later, while the other worker runs test_slow.
+    pytest.param(
+        {
+            "test_1": """
+                import os
+                import threading
+
+                import pytest
+
+
+                @pytest.mark.wave("a")
+                def test_quick():
+                    threading.Timer(0.5, os._exit, (1,)).start()
+            """,
+            "test_2": """
+                import time
+
+                import pytest
+
+
+                @pytest.mark.wave("a")
+                def test_slow():
+                    time.sleep(1.5)
+            """,
+            "test_3": """
+                import pytest
+
+
+                @pytest.mark.wave("b")
+                def test_waiting():
+                    pass
+            """,
+        },
+        "test_1.py::test_quick",
+        {"test_1.py::test_quick": "passed", "test_2.py::test_slow": "passed"},
+        id="parked",
+    ),
+    # test_fail blocks wave b.  The worker that has test_b1 and test_b2 skips test_b1 and ends with
+    # an error before test_b2.
+    pytest.param(
+        {
+            "conftest": END_THE_WORKER_OF_B1,
+            "test_1": """
+                import pytest
+
+
+                @pytest.mark.wave("a")
+                def test_fail():
+                    assert False
+            """,
+            "test_2": """
+                import pytest
+
+                pytestmark = pytest.mark.wave("b")
+
+
+                def test_b1():
+                    pass
+
+
+                def test_b2():
+                    pass
+            """,
+        },
+        "test_2.py::test_b1",
+        {"test_1.py::test_fail": "failed", "test_2.py::test_b1": "skipped"},
+        id="handling a blocked wave",
+    ),
+]
+
+
+@pytest.mark.parametrize("files, down, outcomes", WITHOUT_A_CRASH_ITEM)
+def test_worker_that_goes_down_without_a_crash_item_gets_an_error(pytester, run, files, down, outcomes):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makepyfile(**files)
+
+    result = run("-n", "2")
+
+    # pytest-xdist has no test to report as failed for the worker, so pytest-waves reports an error
+    # for the worker itself, and the run fails.  The run ends: no worker starts in its place, and
+    # wave b does not start.  The test that waited for it is not reported.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == outcomes
+    assert result.collection_errors == [result.worker_of(down)]
+    assert len(result.workers) == 2
+
+
+def test_run_that_is_left_alone_keeps_pytest_xdist_replacing_crashed_workers(pytester, run):
+    pytester.makeini("[pytest]")
+    pytester.makepyfile(
+        test_a="""
+            import os
+            import pathlib
+
+
+            def test_1():
+                crashed = pathlib.Path(__file__).with_name("crashed")
+                if not crashed.exists():
+                    crashed.touch()
+                    os._exit(1)
+
+
+            def test_2():
+                pass
+        """
+    )
+
+    result = run("-n", "2")
+
+    # pytest-xdist reports the test as failed and starts a worker in place of the one that crashed.
+    assert result.outcomes == {"test_a.py::test_1": "failed", "test_a.py::test_2": "passed"}
+    assert len(result.workers) == 3

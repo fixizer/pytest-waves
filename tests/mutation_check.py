@@ -356,6 +356,49 @@ MUTATIONS = [
         "            self._scheduler.add_report(report)\n",
         "            pass\n",
     ),
+    # plugin.py: stops and crashes
+    Mutation(
+        "worker restart limit not set",
+        "plugin.py",
+        '                config.option.maxworkerrestart = "0"\n',
+        "                pass\n",
+    ),
+    Mutation(
+        "worker restart limit set in a run without a declaration of waves",
+        "plugin.py",
+        '            if config.getini("waves"):\n',
+        "            if True:\n",
+    ),
+    Mutation(
+        "no error for a worker that went down without a crash item",
+        "plugin.py",
+        '        self._config.hook.pytest_collectreport(report=pytest.CollectReport(worker, "failed", message, []))\n',
+        "        pass\n",
+    ),
+    Mutation(
+        "error reported for a worker that exits normally",
+        "plugin.py",
+        "        if error is None or self._scheduler is None or ",
+        "        if self._scheduler is None or ",
+    ),
+    Mutation(
+        "error reported for a worker that has a crash item",
+        "plugin.py",
+        " or self._scheduler.crash_item(node) is not None:\n            return\n",
+        ":\n            return\n",
+    ),
+    Mutation(
+        "worker that went down in a run that pytest-waves does not distribute handled as in one it does",
+        "plugin.py",
+        "        if error is None or self._scheduler is None or ",
+        "        if error is None or ",
+    ),
+    Mutation(
+        "hook of pytest-xdist not optional (pytest_testnodedown)",
+        "plugin.py",
+        "    @pytest.hookimpl(optionalhook=True)\n    def pytest_testnodedown",
+        "    @pytest.hookimpl\n    def pytest_testnodedown",
+    ),
     # scheduler.py: the test lists
     Mutation(
         "test lists of the workers not compared",
@@ -420,10 +463,12 @@ MUTATIONS = [
         "len(sent) == 2",
         "len(sent) == 3",
     ),
-    # No entry yet for the check of node.shutting_down in _send_one.  The scheduler sends a worker
-    # the shutdown command only when no group is left for it, so taking the check out changes
-    # nothing but how often that command is sent.  It matters once pytest-xdist shuts the workers
-    # down while items are left, after -x or a crash: the entry comes with the tests of stage 5.
+    Mutation(
+        "items sent to a worker that has received the shutdown command",
+        "scheduler.py",
+        "        if node.shutting_down or len(sent) == 2:\n",
+        "        if len(sent) == 2:\n",
+    ),
     Mutation(
         "workers without a group kept until the run ends",
         "scheduler.py",
@@ -498,6 +543,44 @@ MUTATIONS = [
         "scheduler.py",
         "self._state.add_report(self.classification.groups[report.nodeid].wave, report)",
         "self._state.add_report(self.classification.waves[0], report)",
+    ),
+    # scheduler.py: stops and crashes
+    Mutation(
+        "verdicts written after pytest-xdist has shut the workers down",
+        "scheduler.py",
+        "            if self._stopping:\n"
+        "                return  # the run ends: a test released by the shutdown command is to find no verdict\n",
+        "",
+    ),
+    Mutation(
+        "run taken for one that ends as soon as one worker is shutting down",
+        "scheduler.py",
+        "        return all(node.shutting_down for node in self.nodes)\n",
+        "        return any(node.shutting_down for node in self.nodes)\n",
+    ),
+    Mutation(
+        "crash item not returned",
+        "scheduler.py",
+        "        return crash_item\n",
+        "        return None\n",
+    ),
+    Mutation(
+        "crash item returned for a parked test",
+        "scheduler.py",
+        "        if wave > self._current or self._state.blocked_by(",
+        "        if self._state.blocked_by(",
+    ),
+    Mutation(
+        "crash item returned for a test of a blocked wave",
+        "scheduler.py",
+        " or self._state.blocked_by(self.classification.waves[wave]) is not None:\n",
+        ":\n",
+    ),
+    Mutation(
+        "crash item is the last item the worker was sent, not the first",
+        "scheduler.py",
+        "        return self._collections[node][sent[0]]\n",
+        "        return self._collections[node][sent[-1]]\n",
     ),
     # channel.py
     Mutation(
