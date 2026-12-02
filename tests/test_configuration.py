@@ -149,9 +149,7 @@ def test_run_with_a_setting_is_not_left_alone(pytester, run):
     run()
 
     # The same tests as above.  Now each module is a group and its tests stay together.
-    # In a parallel run the workers put the tests in this order as well.  Until stage 3
-    # of section 7 adds the scheduler, pytest-xdist sends two consecutive tests to each
-    # worker, which here are the two tests of a module.
+    # In a parallel run each group goes to a worker of its own.
     orders = [[A1, A2], [B1, B2]] if run.parallel else [[B1, B2, A1, A2]]
     assert run("--ff").worker_orders == orders
 

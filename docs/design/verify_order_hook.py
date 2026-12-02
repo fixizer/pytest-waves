@@ -25,7 +25,9 @@ Since the stage 2 implementation (2026-12-01), the functional tests in tests/
 also cover check 6 and, of check 7, the configuration errors against the
 plugin.  tests/ runs in an environment with pytest-xdist and covers check 6
 with a run that disables pytest-xdist with -p no:xdist.  Check 6 here runs
-only in an environment without pytest-xdist.
+only in an environment without pytest-xdist.  Since the stage 3
+implementation (2026-12-02), the functional tests also cover the rest of
+check 7, the mismatched test lists.
 
 What it checks
     1. Applied at the very end of collection, the wave order holds after --ff

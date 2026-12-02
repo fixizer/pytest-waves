@@ -29,6 +29,11 @@ What a line of the output says
 The exit code is 0 if the control passed and every entry that was run was
 killed.
 
+A change can make a parallel run hang, for example when a worker waits for an
+item that the scheduler never sends.  tests/conftest.py interrupts such a run
+after 20 seconds (not on Windows), so the test that started it fails and the
+change is killed.  Such an entry takes longer than the others.
+
 Keeping the list
     The entries follow the source line by line, so they change with it.  New
     code gets one entry for each rule it keeps: take a check out, drop a
@@ -209,8 +214,8 @@ MUTATIONS = [
     Mutation(
         "controller does not look at what the workers found",
         "plugin.py",
-        "        self._channel.read_classification(node.workerinput[_WORKER])\n",
-        "        pass\n",
+        "        classification = self._channel.read_classification(node.workerinput[_WORKER])\n",
+        "        classification = None\n",
     ),
     Mutation(
         "file of a worker named by the id of the worker",
@@ -265,6 +270,143 @@ MUTATIONS = [
         "plugin.py",
         "    @pytest.hookimpl(optionalhook=True)\n    def pytest_xdist_node_collection_finished",
         "    @pytest.hookimpl\n    def pytest_xdist_node_collection_finished",
+    ),
+    # plugin.py: the scheduler
+    Mutation(
+        "scheduler not installed",
+        "plugin.py",
+        "        self._scheduler = WaveScheduling(self._workers)\n        return self._scheduler\n",
+        "        return None\n",
+    ),
+    Mutation(
+        "scheduler installed in a run without a declaration of waves",
+        "plugin.py",
+        '        if not config.getini("waves"):\n            return None\n        self._scheduler',
+        "        self._scheduler",
+    ),
+    Mutation(
+        "scheduler installed only for --dist load",
+        "plugin.py",
+        '        if not config.getini("waves"):\n',
+        '        if not config.getini("waves") or config.getoption("dist") != "load":\n',
+    ),
+    Mutation(
+        "scheduler expects one worker less than there are",
+        "plugin.py",
+        "WaveScheduling(self._workers)",
+        "WaveScheduling(self._workers - 1)",
+    ),
+    Mutation(
+        "scheduler does not get the classification",
+        "plugin.py",
+        "            self._scheduler.classification = classification\n",
+        "            pass\n",
+    ),
+    # scheduler.py: the test lists
+    Mutation(
+        "test lists of the workers not compared",
+        "scheduler.py",
+        "            if tests != first_tests:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "test lists of the workers compared without their order",
+        "scheduler.py",
+        "            if tests != first_tests:\n",
+        "            if sorted(tests) != sorted(first_tests):\n",
+    ),
+    Mutation(
+        "tests handed out before every worker has sent its test list",
+        "scheduler.py",
+        "        return len(self._collections) >= self._workers\n",
+        "        return len(self._collections) >= 1\n",
+    ),
+    # scheduler.py: what pytest-xdist reads
+    Mutation(
+        "tests_finished as the built-in schedulers have it: every worker has fewer than two items",
+        "scheduler.py",
+        "        return self._unfinished is not None and not any(self._unfinished)\n",
+        "        return self._unfinished is not None and not any(self._unassigned) and not any(self._rest.values())"
+        " and all(len(sent) < 2 for sent in self._sent.values())\n",
+    ),
+    Mutation(
+        "has_pending true before the tests are handed out",
+        "scheduler.py",
+        "        return self._unfinished is not None and any(self._unfinished)\n",
+        "        return True\n",
+    ),
+    # scheduler.py: groups and items
+    Mutation(
+        "groups taken by wave only, not by group",
+        "scheduler.py",
+        "            groups.setdefault(self.classification.groups[nodeid], []).append(index)\n",
+        '            groups.setdefault(self.classification.groups[nodeid]._replace(kind="", key=""), []).append(index)\n',
+    ),
+    Mutation(
+        "groups of a wave taken from the last",
+        "scheduler.py",
+        "                return groups.pop(0)\n",
+        "                return groups.pop()\n",
+    ),
+    Mutation(
+        "tests of a group sent from the last",
+        "scheduler.py",
+        "        sent.append(rest.pop(0))\n",
+        "        sent.append(rest.pop())\n",
+    ),
+    Mutation(
+        "each worker gets its next item before the next worker gets a test",
+        "scheduler.py",
+        "        for _ in range(2):\n            for node in self.nodes:\n                self._send_one(node)\n",
+        "        for node in self.nodes:\n            self._send_one(node)\n            self._send_one(node)\n",
+    ),
+    Mutation(
+        "a worker gets three items in advance, not two",
+        "scheduler.py",
+        "len(sent) == 2",
+        "len(sent) == 3",
+    ),
+    # No entry yet for the check of node.shutting_down in _send_one.  The scheduler sends a worker
+    # the shutdown command only when no group is left for it, so taking the check out changes
+    # nothing but how often that command is sent.  It matters once pytest-xdist shuts the workers
+    # down while items are left, after -x or a crash: the entry comes with the tests of stage 5.
+    Mutation(
+        "workers without a group kept until the run ends",
+        "scheduler.py",
+        "        if not rest:\n            node.shutdown()\n            return\n",
+        "        if not rest:\n            if sent:\n                node.shutdown()\n            return\n",
+    ),
+    # scheduler.py: the barrier and parking
+    Mutation(
+        "parked worker gets its next item before its wave starts",
+        "scheduler.py",
+        "        if sent and self._wave[sent[0]] > self._current:\n"
+        "            return  # parked: nothing is sent until the wave of its test starts\n",
+        "",
+    ),
+    Mutation(
+        "next wave starts while the last test of the current wave is still running",
+        "scheduler.py",
+        "not self._unfinished[self._current]",
+        "self._unfinished[self._current] <= 1",
+    ),
+    Mutation(
+        "wave without tests does not pass by itself",
+        "scheduler.py",
+        "        while self._current < len(self._unfinished)",
+        "        if self._current < len(self._unfinished)",
+    ),
+    Mutation(
+        "worker parks on the most distant wave, not the nearest",
+        "scheduler.py",
+        "        for groups in self._unassigned[self._current :]:\n",
+        "        for groups in self._unassigned[self._current : self._current + 1] + self._unassigned[: self._current : -1]:\n",
+    ),
+    Mutation(
+        "worker parks only on the next wave, not the nearest that has a group left",
+        "scheduler.py",
+        "        for groups in self._unassigned[self._current :]:\n",
+        "        for groups in self._unassigned[self._current : self._current + 2]:\n",
     ),
     # channel.py
     Mutation(

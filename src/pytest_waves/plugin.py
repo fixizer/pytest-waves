@@ -4,10 +4,11 @@ It registers the options, the settings and the markers, puts the tests in wave
 order, skips the tests of blocked waves and prints the plan.  This is the
 sequential run, stage 1 of section 7 in docs/design/pytest-waves-architecture.md.
 
-Of the parallel run with pytest-xdist, stage 2 is done: the workers put their
-classification into the channel, and if they found a configuration error, the
-controller ends the run with it.  The distribution of the tests and the
-verdicts for the waves come with later stages.
+Of the parallel run with pytest-xdist, stages 2 and 3 are done: the workers
+put their classification into the channel, and if they found a configuration
+error, the controller ends the run with it.  Otherwise the scheduler hands the
+groups to the workers, wave after wave.  The verdicts for the waves come with
+stage 4.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import pytest
 
 from pytest_waves.channel import Channel
 from pytest_waves.classify import Classification, Group, classify
+from pytest_waves.scheduler import WaveScheduling
 from pytest_waves.state import WaveState
 
 if TYPE_CHECKING:
@@ -146,7 +148,7 @@ _run_key = pytest.StashKey[_Run]()
 
 
 class _Controller:
-    """The controller of a parallel run, as far as stage 2 of section 7 goes.
+    """The controller of a parallel run, as far as stage 3 of section 7 goes.
 
     pytest-xdist calls these hooks in the process that distributes the tests
     and nowhere else, so in a sequential run nothing here is used.  Without
@@ -158,6 +160,7 @@ class _Controller:
         self._config = config
         self._channel: Channel | None = None
         self._workers = 0
+        self._scheduler: WaveScheduling | None = None
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_configure_node(self, node: WorkerController) -> None:
@@ -174,19 +177,39 @@ class _Controller:
         self._workers += 1
 
     @pytest.hookimpl(optionalhook=True)
+    def pytest_xdist_make_scheduler(self, config: pytest.Config) -> WaveScheduling | None:
+        """Take the distribution of the tests over from pytest-xdist if the waves are declared.
+
+        pytest-xdist asks for the scheduler after it has started the workers
+        and before it takes in any of their test lists, so this rests on the
+        configuration alone.  Without a declaration of waves, the run is left
+        alone or ends with a configuration error, and pytest-xdist
+        distributes the tests itself.
+        """
+        if not config.getini("waves"):
+            return None
+        self._scheduler = WaveScheduling(self._workers)
+        return self._scheduler
+
+    @pytest.hookimpl(optionalhook=True)
     def pytest_xdist_node_collection_finished(self, node: WorkerController, ids: Sequence[str]) -> None:
         """End the run with the configuration error that the worker found, if any.
 
         pytest-xdist calls this before it hands the tests of the worker to its
         scheduler, so no test has run.  A run without a declaration of waves
         comes here as well: pytest-waves does not distribute its tests, but a
-        marker on one of them is still an error.
+        marker on one of them is still an error.  Otherwise the scheduler gets
+        the worker's classification.  All workers that collected the same
+        tests have the same one, and the scheduler ends the run if the tests
+        differ.
 
         pytest-xdist does not call this once it has begun to stop the run, as
         it does for -x after a collection error.  The run then ends as stopped,
         and the configuration error is not reported (open item 11).
         """
-        self._channel.read_classification(node.workerinput[_WORKER])
+        classification = self._channel.read_classification(node.workerinput[_WORKER])
+        if self._scheduler is not None:
+            self._scheduler.classification = classification
 
 
 def _put_in_order(items: list[pytest.Item], classification: Classification) -> None:

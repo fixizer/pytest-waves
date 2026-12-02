@@ -17,11 +17,19 @@ test_channel.py, and they pass ``-n`` themselves.
 The parallel runs need pytest-xdist (CLAUDE.md says how to set it up).  Its
 controller runs here, in the test process, and starts the workers as
 separate processes.
+
+A run that has not ended after ``TIME_LIMIT`` seconds is interrupted, where
+the platform allows it (not on Windows).  A parallel run can hang: when a
+worker waits for an item that the scheduler never sends, the controller waits
+for that worker.  The interruption turns such a hang into a failed test, so
+that the other tests, and the mutation check, go on.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
-from collections.abc import Sequence
+import signal
+from collections.abc import Iterator, Sequence
 
 import pytest
 
@@ -29,6 +37,9 @@ pytest_plugins = "pytester"
 
 #: The number of workers in a parallel run.  Two are enough for every worker to have another one beside it.
 WORKERS = 2
+
+#: How long a run may take, in seconds.  The runs of these tests take a few seconds at most.
+TIME_LIMIT = 20
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -95,6 +106,35 @@ class Run:
             orders.setdefault(getattr(report, "worker_id", None), {})[report.nodeid] = None
         return sorted(list(order) for order in orders.values())
 
+    def ran_together(self, *nodeids: str) -> bool:
+        """Whether one process ran these tests one right after the other, in this order."""
+        for order in self.worker_orders:
+            if nodeids[0] in order:
+                start = order.index(nodeids[0])
+                return order[start : start + len(nodeids)] == list(nodeids)
+        return False
+
+    @property
+    def times(self) -> dict[str, tuple[float, float]]:
+        """When each test began and ended: the start of its setup and the end of its teardown.
+
+        The times are those of the clock of the machine, so the times of
+        different workers can be compared.
+        """
+        times: dict[str, tuple[float, float]] = {}
+        for report, _ in self._reports:
+            start = times[report.nodeid][0] if report.nodeid in times else report.start
+            times[report.nodeid] = (start, report.stop)
+        return times
+
+    @property
+    def durations(self) -> dict[str, float]:
+        """The duration of each test as pytest measures it: setup, call and teardown together."""
+        durations: dict[str, float] = {}
+        for report, _ in self._reports:
+            durations[report.nodeid] = durations.get(report.nodeid, 0) + report.duration
+        return durations
+
     @property
     def outcomes(self) -> dict[str, str]:
         """Outcome of each test in pytest's words, for example ``passed`` or ``passed, error``."""
@@ -155,8 +195,37 @@ class Runner:
         if self.parallel:
             args = ("-n", str(WORKERS), *args)
         recorder = _Recorder()
-        result = self._pytester.runpytest_inprocess(*args, plugins=[recorder, *plugins])
+        with _time_limit(TIME_LIMIT):
+            result = self._pytester.runpytest_inprocess(*args, plugins=[recorder, *plugins])
         return Run(result, recorder)
+
+
+class Hung(Exception):
+    """A run did not end within its time limit."""
+
+
+@contextlib.contextmanager
+def _time_limit(seconds: float) -> Iterator[None]:
+    """Interrupt what runs inside after ``seconds``, if the platform has the signal for it.
+
+    The run is in this process, so it is interrupted with an exception.  In a
+    parallel run, the controller ends the run with an internal error and shuts
+    the workers down.
+    """
+    if not hasattr(signal, "SIGALRM"):
+        yield
+        return
+
+    def interrupt(signum: int, frame: object) -> None:
+        raise Hung(f"the run did not end within {seconds} seconds")
+
+    previous = signal.signal(signal.SIGALRM, interrupt)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 @pytest.fixture

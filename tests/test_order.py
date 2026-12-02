@@ -1,11 +1,20 @@
 """Order of the tests (architecture section 6, "Order").
 
 Waves run in the declared order.  The tests of a group run in pytest's order,
-and a sequential run takes the groups of a wave one at a time.
+one right after the other, in one process.  A sequential run takes the groups
+of a wave one at a time.
+
+In a parallel run, the groups of a wave may run on different workers at the
+same time, so only the order of the waves and the order within each group
+are the same as in a sequential run.  The reports of a later wave reach the
+controller after those of the earlier wave, because the later wave starts
+only when the earlier one has finished.
 """
 from __future__ import annotations
 
 import pytest
+
+pytestmark = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
 
 
 def test_waves_run_in_the_declared_order(pytester, run):
@@ -74,7 +83,7 @@ def test_collect_only_lists_the_tests_in_run_order(pytester, run):
     assert listed == ["test_it.py::test_first", "test_it.py::test_second"]
 
 
-def test_tests_of_a_group_run_in_pytest_order_one_group_at_a_time(pytester, run):
+def test_tests_of_a_group_run_in_pytest_order_one_after_the_other(pytester, run):
     pytester.makeini(
         """
         [pytest]
@@ -118,10 +127,11 @@ def test_tests_of_a_group_run_in_pytest_order_one_group_at_a_time(pytester, run)
     result = run()
 
     assert result.ret == pytest.ExitCode.OK
-    # Within the group, the tests keep pytest's order.
-    assert [nodeid for nodeid in result.order if nodeid in database] == database
-    # A sequential run finishes a group before it starts the next one of the wave.
-    assert result.order == [*database, "test_a.py::test_a2", "test_b.py::test_b2"]
+    # Within the group, the tests keep pytest's order, and nothing runs between them in their process.
+    assert result.ran_together(*database)
+    if not run.parallel:
+        # A sequential run finishes a group before it starts the next one of the wave.
+        assert result.order == [*database, "test_a.py::test_a2", "test_b.py::test_b2"]
 
 
 @pytest.fixture
@@ -169,6 +179,8 @@ TEST_B = """
     def test_b2():
         pass
 """
+A1, A2, A3 = "test_a.py::test_a1", "test_a.py::test_a2", "test_a.py::test_a3"
+B1, B2 = "test_b.py::test_b1", "test_b.py::test_b2"
 
 
 def test_wave_order_holds_after_failed_first(pytester, run, monkeypatch, install_and_web):
@@ -176,20 +188,17 @@ def test_wave_order_holds_after_failed_first(pytester, run, monkeypatch, install
     monkeypatch.setenv("A3_FAILS", "1")
     failing = run()
     monkeypatch.delenv("A3_FAILS")
-    assert failing.outcomes["test_a.py::test_a3"] == "failed"
+    assert failing.outcomes[A3] == "failed"
 
     result = run("--ff")
 
     # pytest moves test_a3 to the very front.  It still waits for the wave install,
     # and within its group it stays first.
     assert result.ret == pytest.ExitCode.OK
-    assert result.order == [
-        "test_a.py::test_a1",
-        "test_b.py::test_b2",
-        "test_a.py::test_a3",
-        "test_a.py::test_a2",
-        "test_b.py::test_b1",
-    ]
+    assert set(result.order[:2]) == {A1, B2}
+    assert result.ran_together(A3, A2)
+    if not run.parallel:
+        assert result.order == [A1, B2, A3, A2, B1]
 
 
 def test_wave_order_holds_after_new_first(pytester, run, install_and_web):
@@ -201,10 +210,7 @@ def test_wave_order_holds_after_new_first(pytester, run, install_and_web):
     # pytest moves the tests of the new module to the front.  Each of them becomes the
     # first of its wave, and nothing more.
     assert result.ret == pytest.ExitCode.OK
-    assert result.order == [
-        "test_b.py::test_b2",
-        "test_a.py::test_a1",
-        "test_b.py::test_b1",
-        "test_a.py::test_a2",
-        "test_a.py::test_a3",
-    ]
+    assert set(result.order[:2]) == {A1, B2}
+    assert result.ran_together(A2, A3)
+    if not run.parallel:
+        assert result.order == [B2, A1, B1, A2, A3]

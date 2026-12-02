@@ -1,0 +1,196 @@
+"""Scheduler: hands the groups of a parallel run to the workers.
+
+pytest-xdist asks the plugin for it, and from then on calls it with what the
+workers report (section 2 of docs/design/pytest-waves-architecture.md).  It
+compares the test lists of the workers, sends each group to one worker, sees
+when every test of a wave has finished (the barrier) and parks workers on the
+first test of a later wave until that wave starts.
+
+A worker runs an item only once it has received the item after it, or the
+shutdown command: pytest needs the next test to know which fixtures to tear
+down.  So a worker always has the test it is to run plus a next item.  A
+parked worker has only its parked test, and waits for the item after it.
+
+Workers that crash are handled in stage 5 of section 7.
+"""
+from __future__ import annotations
+
+import difflib
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+import pytest
+
+from pytest_waves.classify import Classification, Group
+
+if TYPE_CHECKING:
+    from xdist.workermanage import WorkerController
+
+
+class WaveScheduling:
+    """The scheduler that pytest-xdist uses when pytest-waves distributes the tests.
+
+    pytest-xdist reads the four properties and makes the calls below; the
+    names are those of its scheduler interface.  Tests are known by their
+    index in the test list, which is the same in every worker.
+    """
+
+    def __init__(self, workers: int) -> None:
+        #: The number of workers that pytest-xdist starts.  Collection is complete when each has sent its tests.
+        self._workers = workers
+        #: The classification that the controller read from the channel.  It must be set before ``schedule``.
+        self.classification: Classification | None = None
+        #: The test list of each worker, in the order in which the lists arrived.
+        self._collections: dict[WorkerController, list[str]] = {}
+        #: For each worker: the items it was sent and has not finished, in the order it runs them.
+        self._sent: dict[WorkerController, list[int]] = {}
+        #: For each worker: the tests of its group that it has not been sent yet.
+        self._rest: dict[WorkerController, list[int]] = {}
+        # Set by the first call of schedule.  For each wave, in run order: the groups that no
+        # worker has taken, in collection order; and the number of tests that have not finished.
+        self._unassigned: list[list[list[int]]] = []
+        self._unfinished: list[int] | None = None
+        #: The wave of each test, as its position in run order.
+        self._wave: list[int] = []
+        #: The current wave: the first one that has not finished.  It has started.
+        self._current = 0
+
+    @property
+    def nodes(self) -> list[WorkerController]:
+        """The workers that have started and have not exited."""
+        return list(self._sent)
+
+    @property
+    def collection_is_completed(self) -> bool:
+        """Whether every worker has sent its test list."""
+        return len(self._collections) >= self._workers
+
+    @property
+    def tests_finished(self) -> bool:
+        """Whether every test has finished.
+
+        pytest-xdist sends the shutdown command to every worker as soon as
+        this is true.  Parked workers have one item, which they have not run,
+        so this must not become true while any test is still to finish.
+        """
+        return self._unfinished is not None and not any(self._unfinished)
+
+    @property
+    def has_pending(self) -> bool:
+        """Whether the tests have been handed out and some have not finished."""
+        return self._unfinished is not None and any(self._unfinished)
+
+    def add_node(self, node: WorkerController) -> None:
+        """A worker has started.  It collects its tests by itself."""
+        self._sent[node] = []
+        self._rest[node] = []
+
+    def add_node_collection(self, node: WorkerController, collection: Sequence[str], *_: object) -> None:
+        """Take the test list of a worker, and end the run if it differs from the first one.
+
+        The development version of pytest-xdist passes another argument,
+        which this scheduler does not need (open item 9).
+        """
+        tests = list(collection)
+        if self._collections:
+            first, first_tests = next(iter(self._collections.items()))
+            if tests != first_tests:
+                raise pytest.UsageError(_difference(_id(first), first_tests, _id(node), tests))
+        self._collections[node] = tests
+
+    def schedule(self) -> None:
+        """Start handing out the tests.  pytest-xdist calls this once every worker has sent its test list."""
+        self._plan()
+        self._pass_finished_waves()
+        self._send()
+
+    def mark_test_complete(self, node: WorkerController, item_index: int, duration: float = 0) -> None:
+        """A worker has finished a test: its reports have all arrived."""
+        self._sent[node].remove(item_index)
+        self._unfinished[self._wave[item_index]] -= 1
+        self._pass_finished_waves()
+        self._send()
+
+    def remove_node(self, node: WorkerController) -> str | None:
+        """A worker has exited.
+
+        A worker that exits normally has finished every item it was sent, so
+        there is no test it was running when it went down.
+        """
+        del self._sent[node]
+        del self._rest[node]
+        return None
+
+    def remove_pending_tests_from_node(self, node: WorkerController, indices: Sequence[int]) -> None:
+        """pytest-xdist calls this only after the steal command, which this scheduler does not send."""
+        raise NotImplementedError
+
+    def _plan(self) -> None:
+        """Arrange the tests by wave and group, as the classification of a single worker gives them."""
+        assert self.classification is not None
+        tests = next(iter(self._collections.values()))
+        position = {wave: index for index, wave in enumerate(self.classification.waves)}
+        groups: dict[Group, list[int]] = {}
+        for index, nodeid in enumerate(tests):
+            groups.setdefault(self.classification.groups[nodeid], []).append(index)
+        self._unassigned = [[] for _ in position]
+        self._unfinished = [0 for _ in position]
+        for group, indices in groups.items():
+            self._unassigned[position[group.wave]].append(indices)
+            self._unfinished[position[group.wave]] += len(indices)
+        self._wave = [position[self.classification.groups[nodeid].wave] for nodeid in tests]
+
+    def _pass_finished_waves(self) -> None:
+        """Start the next wave when every test of the current one has finished: the barrier.
+
+        A wave without tests finishes as soon as it starts.
+        """
+        while self._current < len(self._unfinished) and not self._unfinished[self._current]:
+            self._current += 1
+
+    def _send(self) -> None:
+        """Send every worker what it needs to go on.
+
+        First every worker gets a test to run, and only then the item after
+        it, so that the groups of a wave are spread over the workers.
+        """
+        for _ in range(2):
+            for node in self.nodes:
+                self._send_one(node)
+
+    def _send_one(self, node: WorkerController) -> None:
+        """Send the worker its next item, or the shutdown command if there is none left for it."""
+        sent = self._sent[node]
+        if node.shutting_down or len(sent) == 2:
+            return
+        if sent and self._wave[sent[0]] > self._current:
+            return  # parked: nothing is sent until the wave of its test starts
+        rest = self._rest[node]
+        if not rest:
+            rest.extend(self._take_group())
+        if not rest:
+            node.shutdown()
+            return
+        sent.append(rest.pop(0))
+        node.send_runtest_some(sent[-1:])
+
+    def _take_group(self) -> list[int]:
+        """A group that no worker has taken, from the current wave or else from the nearest later wave.
+
+        Taking a group from a later wave parks the worker.  A group from a more
+        distant wave could leave no worker for the nearer one.
+        """
+        for groups in self._unassigned[self._current :]:
+            if groups:
+                return groups.pop(0)
+        return []
+
+
+def _id(node: WorkerController) -> str:
+    return node.workerinput["workerid"]
+
+
+def _difference(first: str, tests: list[str], other: str, other_tests: list[str]) -> str:
+    """The message for two workers that collected different tests."""
+    lines = difflib.unified_diff(tests, other_tests, fromfile=first, tofile=other, lineterm="")
+    return "\n".join([f"workers {first} and {other} collected different tests:", *lines])

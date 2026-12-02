@@ -226,3 +226,14 @@ This section records, for each stage, what was verified during implementation fr
   * Recorded in the architecture document and in plan §2: when the distributed session is created, the worker input, where the collection-finished hook is called and a UsageError raised in the controller.
 * One judgment had missed a condition, and a missed condition counts as wrong (decided on 2026-12-02): the collection-finished hook is not called once pytest-xdist has begun to stop the run. The resulting difference from the sequential run is kept as a known difference (open items 9 and 11).
 * Fixed after the code and the documents were reviewed separately once the implementation was done (the same day): the use of worker ids in file names (open item 2), and five rules that had no tests (the plan without pytest-xdist, workers not raising errors, the time the channel is created and two rules on when it is removed).
+
+**Stage 3** (2026-12-02; pytest-xdist 3.8.0, pytest 9.2.0, Python 3.14.10)
+
+* Integration points added to the table in architecture §4 (§3.4): the shutdown flag of the worker object, which the scheduler checks before it sends a worker anything, and the number of workers. The number is that of the workers the controller has configured through `pytest_configure_node` by the time pytest-xdist creates the scheduler; that hook already numbered the workers for the channel. The hook that receives the list of workers (§7) is not needed.
+* [source] judgments now verified by running
+  * The meaning of tests_finished (§4). A scheduler that defines it as the built-in schedulers do releases a parked test before its wave starts: the mutation check runs the tests against such a scheduler, and the parking test fails.
+  * Waiting time does not count toward the duration of a test (§5). The parked test is sent its next item only when its wave starts, and its duration leaves out the wait. A test of the timeout is not possible without pytest-timeout; the wait happens before the runtest protocol, as the duration shows.
+  * The scheduler interface and the sending of items (§3.4): the calls and attributes listed in architecture §4. Two calls are exercised only in part: remove_node only for workers that exit normally, and remove_pending_tests_from_node not at all, because pytest-xdist makes that call only after the steal command, which the scheduler does not send.
+* Left for stage 5
+  * The check at a normal shutdown that no items are pending (§7). The scheduler of stage 3 does not yet return crash items (architecture §7).
+  * The shutdown flag of the worker object (§3.3). The scheduler sends a worker the shutdown command only when no group is left for it, so in stage 3 nothing is left to send afterwards, and the flag changes only whether the shutdown command is sent again. It matters once pytest-xdist sends the shutdown command while items are left, after a stop or a crash; the mutation check showed that no stage 3 test depends on it.
