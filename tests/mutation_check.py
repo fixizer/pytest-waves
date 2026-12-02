@@ -32,7 +32,9 @@ killed.
 A change can make a parallel run hang, for example when a worker waits for an
 item that the scheduler never sends.  tests/conftest.py interrupts such a run
 after 20 seconds (not on Windows), so the test that started it fails and the
-change is killed.  Such an entry takes longer than the others.
+change is killed.  Such an entry takes longer than the others.  On Windows
+nothing interrupts such a run, and the check would hang at that entry: run
+it on Linux or macOS.
 
 Keeping the list
     The entries follow the source line by line, so they change with it.  New
