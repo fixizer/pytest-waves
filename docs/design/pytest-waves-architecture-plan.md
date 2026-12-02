@@ -16,7 +16,7 @@ Revision history:
   * The tests of architecture §6 were assigned to the implementation stages (architecture §7), and stage 2 was implemented. How to set up the test environment was documented (§6).
 * 2026-12-02:
   * The questions left after the stage 2 implementation were decided: a blocked wave has not started (architecture §2, §3 and §6; concept §9, principle 5), parking takes the nearest later wave that still has an unassigned group (architecture §2 and §6), and the difference in a run stopped with collection errors is kept (open item 11). `CLAUDE.md` now says how to handle a wrong assumption, behavior without a basis and the results of the mutation check, and that the search for the places to change covers the whole repository.
-  * The target test environment was decided: Python 3.14 at its latest patch release with the latest pytest and pytest-xdist, created with uv. Runs against other versions are no longer required (§6).
+  * The target test environment was decided: Python 3.14 at its latest patch release with the latest pytest and pytest-xdist. Runs against other versions are no longer required (§6).
 
 ## 1. Deliverables and principles
 
@@ -104,19 +104,7 @@ Of the components, classification, wave state, and ordering and skipping are sha
 * Concept cross-check: check in both directions that every rule statement of the concept document (a statement of what pytest-waves does or does not do) has a responsible component, and that every component and hook has a concept section or a decision as its basis. Remove anything without a basis. The result is kept in architecture §8.
 * README cross-check: read the README to check that its usage, its behavior summary and its list of what pytest-waves does not do are consistent with the concept document, and that it uses the same names as the architecture document. `python verify_interface.py` checks the README's line count, public names and examples, and the names used in the design documents. It looks for the README at the repository root and counts a missing README as a failure (revised on 2026-12-01; previously, a missing README was skipped).
 * Confirmation by running: for sequential runs, run the verification scripts. For parallel runs, follow the decision in §3, item 4.
-* Test environment (2026-12-01, stage 2 implementation; the target was decided on 2026-12-02): use a virtual environment with Python 3.14 at its latest patch release and the latest pytest and pytest-xdist (on 2026-12-02: Python 3.14.10, pytest 9.2.0 and pytest-xdist 3.8.0). The supported versions for the release are decided in §8. pytest-xdist is an optional dependency of the plugin but is required by `tests/`, because the parallel-run tests actually start workers. Without it, `tests/conftest.py` refuses to start the tests and says why. Skipping those tests instead would make a run that never checked the parallel part look like a pass.
-  * The default Python of a machine can be another version (`python3` was 3.13.5 on the machine used on 2026-12-02), so uv installs Python 3.14 and creates the environment. At the repository root:
-
-    ```
-    uv self update
-    uv python install --upgrade 3.14
-    uv venv --python 3.14 --seed .venv
-    . .venv/bin/activate
-    pip install -e . pytest-xdist
-    python -m pytest
-    ```
-
-    `uv self update` brings uv up to date so that it knows the latest patch release (for a uv installed with its standalone installer). `--upgrade` installs that release, or moves an installed Python 3.14 to it. `--seed` puts pip into the environment. Checked on 2026-12-02 with uv 0.13.12: the environment had Python 3.14.10, pytest 9.2.0 and pytest-xdist 3.8.0, and the tests passed.
+* Test environment (2026-12-01, stage 2 implementation; the target was decided on 2026-12-02): Python 3.14 at its latest patch release with the latest pytest and pytest-xdist (on 2026-12-02: Python 3.14.10, pytest 9.2.0 and pytest-xdist 3.8.0). The supported versions for the release are decided in §8. At the repository root, install with `pip install -e . pytest-xdist` and run `python -m pytest`. pytest-xdist is an optional dependency of the plugin but is required by `tests/`, because the parallel-run tests actually start workers. Without it, `tests/conftest.py` refuses to start the tests and says why. Skipping those tests instead would make a run that never checked the parallel part look like a pass.
   * Runs against other versions (Python 3.13, pytest 9.1.1, older versions and the development version of pytest-xdist) are no longer required (2026-12-02). When a new pytest or pytest-xdist is released, move to it and run the tests (open item 9). Record the versions that were run in architecture §7.
   * Whether the plugin loads without pytest-xdist is checked in `tests/` with a run that disables pytest-xdist (`-p no:xdist`).
 * Checking the tests (2026-12-01, after the stage 1 implementation): a mutation check shows whether the functional tests in `tests/` detect changes in the implementation. Run `python tests/mutation_check.py` from the repository root. It breaks one rule of the implementation at a time in a copy of `src/`, runs the tests against that copy and reports the changes for which all tests passed. The list of changes and how to read the results are at the top of the script. The check cannot report changes that are not in its list. Because the parallel-run tests start workers, a full run takes about 30 minutes. To check only the part of the implementation you edited, select the matching changes by passing words from their names. Changes whose effect shows differently depending on the pytest-xdist version (a worker raising a configuration error itself) were also run against the development version.
