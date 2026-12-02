@@ -4,7 +4,11 @@ pytest-xdist asks the plugin for it, and from then on calls it with what the
 workers report (section 2 of docs/design/pytest-waves-architecture.md).  It
 compares the test lists of the workers, sends each group to one worker, sees
 when every test of a wave has finished (the barrier) and parks workers on the
-first test of a later wave until that wave starts.
+first test of a later wave until that wave has its verdict.  It writes the
+verdicts into the channel, where the workers read them: the verdict for the
+first wave before it sends any test, and the verdict for each later wave at
+the barrier before it.  The controller gives it the reports of the tests, and
+from them the wave state decides the verdicts.
 
 A worker runs an item only once it has received the item after it, or the
 shutdown command: pytest needs the next test to know which fixtures to tear
@@ -21,7 +25,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pytest_waves.channel import Channel
 from pytest_waves.classify import Classification, Group
+from pytest_waves.state import WaveState
 
 if TYPE_CHECKING:
     from xdist.workermanage import WorkerController
@@ -35,9 +41,11 @@ class WaveScheduling:
     index in the test list, which is the same in every worker.
     """
 
-    def __init__(self, workers: int) -> None:
+    def __init__(self, workers: int, channel: Channel) -> None:
         #: The number of workers that pytest-xdist starts.  Collection is complete when each has sent its tests.
         self._workers = workers
+        #: Where the workers find the verdicts.
+        self._channel = channel
         #: The classification that the controller read from the channel.  It must be set before ``schedule``.
         self.classification: Classification | None = None
         #: The test list of each worker, in the order in which the lists arrived.
@@ -52,8 +60,10 @@ class WaveScheduling:
         self._unfinished: list[int] | None = None
         #: The wave of each test, as its position in run order.
         self._wave: list[int] = []
-        #: The current wave: the first one that has not finished.  It has started.
+        #: The current wave: the first one that has not finished.  It has its verdict.
         self._current = 0
+        #: Takes the reports and decides the verdicts.  Set by the first call of schedule.
+        self._state: WaveState | None = None
 
     @property
     def nodes(self) -> list[WorkerController]:
@@ -101,8 +111,18 @@ class WaveScheduling:
     def schedule(self) -> None:
         """Start handing out the tests.  pytest-xdist calls this once every worker has sent its test list."""
         self._plan()
+        self._give_verdict()
         self._pass_finished_waves()
         self._send()
+
+    def add_report(self, report: pytest.TestReport) -> None:
+        """Take a report of a test, for the outcome of its wave.
+
+        A worker sends all the reports of a test before the event that the
+        test has finished.  So when the last test of a wave has finished, the
+        wave state has every report of the wave.
+        """
+        self._state.add_report(self.classification.groups[report.nodeid].wave, report)
 
     def mark_test_complete(self, node: WorkerController, item_index: int, duration: float = 0) -> None:
         """A worker has finished a test: its reports have all arrived."""
@@ -139,14 +159,27 @@ class WaveScheduling:
             self._unassigned[position[group.wave]].append(indices)
             self._unfinished[position[group.wave]] += len(indices)
         self._wave = [position[self.classification.groups[nodeid].wave] for nodeid in tests]
+        self._state = WaveState(self.classification.waves, self.classification.continue_on_failure)
 
     def _pass_finished_waves(self) -> None:
-        """Start the next wave when every test of the current one has finished: the barrier.
+        """Go on to the next wave when every test of the current one has finished: the barrier.
 
-        A wave without tests finishes as soon as it starts.
+        The next wave gets its verdict before any worker is sent one of its
+        tests, or the item after a test of it that waits.  A wave without
+        tests finishes as soon as it gets its verdict.
         """
         while self._current < len(self._unfinished) and not self._unfinished[self._current]:
             self._current += 1
+            if self._current < len(self._unfinished):
+                self._give_verdict()
+
+    def _give_verdict(self) -> None:
+        """Write the verdict for the current wave into the channel.
+
+        The waves before it have finished, so the wave state has all it needs.
+        """
+        wave = self.classification.waves[self._current]
+        self._channel.write_verdict(self._current, self._state.blocked_by(wave))
 
     def _send(self) -> None:
         """Send every worker what it needs to go on.
@@ -164,7 +197,7 @@ class WaveScheduling:
         if node.shutting_down or len(sent) == 2:
             return
         if sent and self._wave[sent[0]] > self._current:
-            return  # parked: nothing is sent until the wave of its test starts
+            return  # parked: nothing is sent until the wave of its test has its verdict
         rest = self._rest[node]
         if not rest:
             rest.extend(self._take_group())

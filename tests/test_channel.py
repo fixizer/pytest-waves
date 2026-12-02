@@ -1,10 +1,12 @@
 """The channel between the controller and the workers (architecture section 2, "Channel").
 
 The workers put their classification into it, or the configuration error they
-found.  The functional tests of the other modules show what the controller
-does with an error.  Here is what they cannot show: what is in the channel
-while the run is in progress, when there is a channel at all, and that nothing
-of it is left afterwards.
+found, and the controller puts the verdict for each wave into it.  The
+functional tests of the other modules show what the controller does with an
+error and what the workers do with a verdict.  Here is what they cannot show:
+what is in the channel while the run is in progress, when there is a channel
+at all, and that nothing of it is left afterwards.  And that a wave whose name
+cannot be the name of a file gets its verdict all the same.
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from pytest_waves import channel as channel_module
-from pytest_waves.channel import Channel
+from pytest_waves.channel import Channel, Verdict
 from pytest_waves.classify import Classification, Group
 
 CLASSIFICATION = Classification(
@@ -85,6 +87,23 @@ def test_classification_is_there_under_its_name_only_when_it_is_complete(channel
         channel.write_classification(0, CLASSIFICATION)
 
     assert channel.read_classification(0) is None
+
+
+def test_verdict_arrives_as_it_was_written(channel):
+    channel.write_verdict(0, None)
+    channel.write_verdict(2, "install/db")
+
+    other = Channel(channel.directory)
+
+    # A verdict to run the wave, and one to block it, which names the wave that caused the block.
+    assert other.read_verdict(0) == Verdict(blocked_by=None)
+    assert other.read_verdict(2) == Verdict(blocked_by="install/db")
+
+
+def test_wave_without_a_verdict_has_none(channel):
+    channel.write_verdict(0, None)
+
+    assert channel.read_verdict(1) is None
 
 
 def test_channel_is_a_directory_of_its_own_until_it_is_removed():
@@ -212,6 +231,33 @@ def test_id_of_a_worker_need_not_be_fit_for_the_name_of_a_file(pytester, run):
 
     assert result.ret == pytest.ExitCode.OK
     assert watcher.classifications == {"a/b": CLASSIFIED, "c": CLASSIFIED}
+
+
+def test_name_of_a_wave_need_not_be_fit_for_the_name_of_a_file(pytester, run):
+    # A wave's name comes from the user, as a worker's id may.
+    pytester.makeini("[pytest]\nwaves = install/db ../web\n")
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("install/db")
+            def test_1():
+                assert False
+
+
+            @pytest.mark.wave("../web")
+            def test_2():
+                pass
+        """
+    )
+
+    result = run("-n", "2")
+
+    # The worker that has test_2 finds the verdict for the wave of test_2, and it is a block.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_1": "failed", "test_a.py::test_2": "skipped"}
+    assert result.skip_reasons == {"test_a.py::test_2": "wave '../web' is blocked: wave 'install/db' failed"}
 
 
 @pytest.fixture

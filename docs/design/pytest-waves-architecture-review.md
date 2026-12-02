@@ -238,3 +238,13 @@ This section records, for each stage, what was verified during implementation fr
 * Left for stage 5
   * The check at a normal shutdown that no items are pending (§7). The scheduler of stage 3 does not yet return crash items (architecture §7).
   * The shutdown flag of the worker object (§3.3). The scheduler sends a worker the shutdown command only when no group is left for it, so in stage 3 nothing is left to send afterwards, and the flag changes only whether the shutdown command is sent again. It matters once pytest-xdist sends the shutdown command while items are left, after a stop or a crash; the mutation check showed that no stage 3 test depends on it.
+
+**Stage 4** (2026-12-02; pytest-xdist 3.8.0, pytest 9.2.0, Python 3.14.10)
+
+* File names in the channel (§3.1): the verdict files are named after the position of the wave in the declaration. A functional test runs waves whose names contain a path separator (open item 2).
+* Missing verdict (§3.1, decision 1 of §6): a test that has a next item but no verdict is reported as an error, and a test that the shutdown command released without a verdict is not reported. A correct run never misses a verdict, so the functional test makes the controller leave out the verdict for one wave. Where the error is reported was decided during the implementation (open item 4).
+* [source] judgments now verified by running
+  * At the barrier, no report is missing from the wave outcome (§5). In the parking test, the last test of the wave fails, and the wave of the parked test is blocked.
+  * In normal operation, the only tests without a verdict are those released by the shutdown command, and the worker then receives no next item (§3.1). In the test of a missing verdict, the tests released by an item had a next item, and the one released by the shutdown command had none.
+  * Gap 1 of §3.3 exists. In scratch runs with `-x` in which the remaining test of the current wave finished after the stop, the barrier was reached and the verdict for the next wave was written, and the waiting test was reported as skipped in 3 of 12 runs. The rule that closes the gap comes with stage 5.
+* Left for stage 5: the rule after the shutdown has begun and worker crashes without a crash item (§3.3, gaps 1 and 2), and the two items left for stage 5 by stage 3.

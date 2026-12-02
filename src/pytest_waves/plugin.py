@@ -4,11 +4,13 @@ It registers the options, the settings and the markers, puts the tests in wave
 order, skips the tests of blocked waves and prints the plan.  This is the
 sequential run, stage 1 of section 7 in docs/design/pytest-waves-architecture.md.
 
-Of the parallel run with pytest-xdist, stages 2 and 3 are done: the workers
+Of the parallel run with pytest-xdist, stages 2 to 4 are done: the workers
 put their classification into the channel, and if they found a configuration
 error, the controller ends the run with it.  Otherwise the scheduler hands the
-groups to the workers, wave after wave.  The verdicts for the waves come with
-stage 4.
+groups to the workers, wave after wave.  The controller decides from the
+reports of all workers whether a wave runs and puts the verdict into the
+channel, and the workers skip the tests of a blocked wave.  Stopping the run
+and workers that crash come with stage 5.
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pytest_waves.channel import Channel
+from pytest_waves.channel import Channel, Verdict
 from pytest_waves.classify import Classification, Group, classify
 from pytest_waves.scheduler import WaveScheduling
 from pytest_waves.state import WaveState
@@ -86,6 +88,8 @@ class _Run:
         #: None before collection has finished, in a run that pytest-waves leaves alone, and in
         #: a worker that found a configuration error.
         self.classification: Classification | None = None
+        #: The wave state of a sequential run.  A worker of a parallel run has none: it runs only
+        #: some of the tests, so it reads the verdicts that the controller writes into the channel.
         self._state: WaveState | None = None
         # pytest-xdist gives a worker its input before it configures the plugins.
         workerinput = getattr(config, "workerinput", None)
@@ -117,24 +121,54 @@ class _Run:
         if self.classification is not None:
             if self.worker is not None:
                 self._channel.write_classification(self.worker, self.classification)
+            else:
+                self._state = WaveState(self.classification.waves, self.classification.continue_on_failure)
             _put_in_order(session.items, self.classification)
-            self._state = WaveState(self.classification.waves, self.classification.continue_on_failure)
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_protocol(self, item: pytest.Item, nextitem: pytest.Item | None) -> bool | None:
+        """In a worker, leave out a test that the shutdown command released before its wave had a verdict.
+
+        A worker runs a test only once it has received the item after it, or
+        the shutdown command, which leaves the test without a next item.  The
+        scheduler sends the item after a test only once the wave of the test
+        has its verdict.  So a test without a verdict and without a next item
+        was released by the shutdown command while it waited for its wave:
+        the run is being stopped, and the test is neither run nor reported.
+        """
+        if self.worker is not None and nextitem is None:
+            wave = self._wave(item.nodeid)
+            if wave is not None and self._verdict(wave) is None:
+                return True
+        return None
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_setup(self, item: pytest.Item) -> None:
         """Skip a test of a blocked wave before any of its fixtures are set up.
 
-        The tests are in wave order, so the waves before this one have finished.
+        In a sequential run the tests are in wave order, so the waves before
+        this one have finished, and the wave state gives the verdict.  A
+        worker reads it from the channel.  If the verdict is not there, the
+        test has a next item (see pytest_runtest_protocol): something is
+        broken, and the test is reported as an error instead of being run.
         """
         wave = self._wave(item.nodeid)
-        if wave is not None:
+        if wave is None:
+            return
+        if self._state is not None:
             cause = self._state.blocked_by(wave)
-            if cause is not None:
-                pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")
+        else:
+            verdict = self._verdict(wave)
+            if verdict is None:
+                message = f"wave {wave!r} has no verdict, so the test was not run (pytest-waves malfunction)"
+                pytest.fail(message, pytrace=False)
+            cause = verdict.blocked_by
+        if cause is not None:
+            pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         wave = self._wave(report.nodeid)
-        if wave is not None:
+        if wave is not None and self._state is not None:
             self._state.add_report(wave, report)
 
     def _wave(self, nodeid: str) -> str | None:
@@ -143,17 +177,22 @@ class _Run:
         group = self.classification.groups.get(nodeid)
         return group.wave if group is not None else None
 
+    def _verdict(self, wave: str) -> Verdict | None:
+        """In a worker: the verdict for the wave, or None if the controller has not written it."""
+        return self._channel.read_verdict(self.classification.waves.index(wave))
+
 
 _run_key = pytest.StashKey[_Run]()
 
 
 class _Controller:
-    """The controller of a parallel run, as far as stage 3 of section 7 goes.
+    """The controller of a parallel run, as far as stage 4 of section 7 goes.
 
-    pytest-xdist calls these hooks in the process that distributes the tests
-    and nowhere else, so in a sequential run nothing here is used.  Without
-    pytest-xdist the hooks are unknown to pytest, which is why they are
-    optional.
+    pytest-xdist calls its hooks in the process that distributes the tests
+    and nowhere else.  Without pytest-xdist they are unknown to pytest, which
+    is why they are optional.  pytest calls pytest_runtest_logreport in every
+    run, but without the scheduler it does nothing, so in a sequential run
+    nothing here is used.
     """
 
     def __init__(self, config: pytest.Config) -> None:
@@ -188,7 +227,7 @@ class _Controller:
         """
         if not config.getini("waves"):
             return None
-        self._scheduler = WaveScheduling(self._workers)
+        self._scheduler = WaveScheduling(self._workers, self._channel)
         return self._scheduler
 
     @pytest.hookimpl(optionalhook=True)
@@ -210,6 +249,14 @@ class _Controller:
         classification = self._channel.read_classification(node.workerinput[_WORKER])
         if self._scheduler is not None:
             self._scheduler.classification = classification
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        """Give the report of a worker's test to the scheduler, which decides the verdicts from the reports.
+
+        In a sequential run, and in a run without the scheduler, there is nothing to do.
+        """
+        if self._scheduler is not None:
+            self._scheduler.add_report(report)
 
 
 def _put_in_order(items: list[pytest.Item], classification: Classification) -> None:

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import pytest
 
+from pytest_waves.channel import Channel
+
 
 def test_plan_asked_for_with_workers_is_printed_and_no_worker_is_started(pytester, run):
     pytester.makeini(
@@ -208,18 +210,17 @@ def test_one_worker_runs_the_tests_in_the_order_of_a_sequential_run(pytester, ru
     assert result.order == [nodeid for group in GROUPS for nodeid in group] == run().order
 
 
-@pytest.mark.parametrize(
-    "waves",
-    [
-        pytest.param("a b", id="next wave"),
-        pytest.param("a b c", id="wave without tests in between"),
-    ],
-)
-def test_parked_test_runs_when_its_wave_starts_and_its_wait_does_not_count(pytester, run, waves):
+def parking(pytester: pytest.Pytester, waves: str, slow2: str = "pass") -> None:
+    """Wave a has two groups: test_slow1 and test_slow2, and test_quick.  test_after is in the last of ``waves``.
+
+    test_slow2 sleeps for a second and then runs ``slow2``.  test_quick and
+    test_after share a fixture of their module, which notes in a file when it
+    is set up and when it is torn down.
+    """
     pytester.makeini(f"[pytest]\nwaves = {waves}\n")
     last = waves.split()[-1]
     pytester.makepyfile(
-        test_1="""
+        test_1=f"""
             import time
 
             import pytest
@@ -233,6 +234,7 @@ def test_parked_test_runs_when_its_wave_starts_and_its_wait_does_not_count(pytes
 
             def test_slow2():
                 time.sleep(1)
+                {slow2}
         """,
         test_2=f"""
             import pathlib
@@ -260,7 +262,23 @@ def test_parked_test_runs_when_its_wave_starts_and_its_wait_does_not_count(pytes
                 pass
         """,
     )
-    slow2, quick, after = "test_1.py::test_slow2", "test_2.py::test_quick", "test_2.py::test_after"
+
+
+SLOW1, SLOW2 = "test_1.py::test_slow1", "test_1.py::test_slow2"
+QUICK, AFTER = "test_2.py::test_quick", "test_2.py::test_after"
+#: The wave of test_after: the next wave, or the one after a wave without tests.
+PARKED_ON = pytest.mark.parametrize(
+    "waves",
+    [
+        pytest.param("a b", id="next wave"),
+        pytest.param("a b c", id="wave without tests in between"),
+    ],
+)
+
+
+@PARKED_ON
+def test_parked_test_runs_when_its_wave_starts_and_its_wait_does_not_count(pytester, run, waves):
+    parking(pytester, waves)
 
     result = run("-n", "2")
 
@@ -268,16 +286,36 @@ def test_parked_test_runs_when_its_wave_starts_and_its_wait_does_not_count(pytes
     assert set(result.outcomes.values()) == {"passed"}
     # One worker runs both tests of test_1.py.  The other one runs test_quick and then has no
     # group of wave a left to take.  It takes test_after as its next item and waits with it.
-    assert result.ran_together(quick, after)
+    assert result.ran_together(QUICK, AFTER)
     # test_after counts as the test after test_quick: their module's fixture stays set up in between.
     assert (pytester.path / "module_resource").read_text().splitlines() == ["set up", "torn down"]
     # test_after starts only when the last test of wave a has ended.
     times = result.times
-    assert times[after][0] >= times[slow2][1]
+    assert times[AFTER][0] >= times[SLOW2][1]
     # It waited for about a second, and that time is not part of its duration.
-    waited = times[after][0] - times[quick][1]
+    waited = times[AFTER][0] - times[QUICK][1]
     assert waited > 0.5
-    assert result.durations[after] < waited
+    assert result.durations[AFTER] < waited
+
+
+@PARKED_ON
+def test_parked_test_is_skipped_when_its_wave_is_blocked(pytester, run, waves):
+    parking(pytester, waves, slow2="assert False")
+
+    result = run("-n", "2")
+
+    # The worker that ran test_quick waits with test_after, as above, while the other one runs
+    # test_slow2.  That test fails, so the wave of test_after is blocked, even past a wave without tests.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {SLOW1: "passed", SLOW2: "failed", QUICK: "passed", AFTER: "skipped"}
+    last = waves.split()[-1]
+    assert result.skip_reasons == {AFTER: f"wave {last!r} is blocked: wave 'a' failed"}
+    assert result.ran_together(QUICK, AFTER)
+    # The verdict comes when the failed test has ended, teardown included, and not before.
+    times = result.times
+    assert times[AFTER][0] >= times[SLOW2][1]
+    # Skipped, test_after still counts as the test after test_quick: their module's fixture stays set up in between.
+    assert (pytester.path / "module_resource").read_text().splitlines() == ["set up", "torn down"]
 
 
 def test_surplus_workers_finish_first(pytester, run):
@@ -368,6 +406,123 @@ def test_workers_that_collect_different_tests_end_the_run(pytester, run, change,
     shown = difference if first == "gw0" else difference.translate(str.maketrans("+-", "-+"))
     assert shown in result.stderr.lines
     assert "INTERNALERROR" not in result.stdout.str() + result.stderr.str()
+
+
+@pytest.fixture
+def verdict_for_b_lost(monkeypatch):
+    """A malfunction: the verdict for wave b, the second wave, never reaches the channel.
+
+    A correct run never misses a verdict.  Only the controller, which runs in
+    this process, is changed.  The workers are as they always are.
+    """
+    write_verdict = Channel.write_verdict
+
+    def write_all_but_that_of_b(channel, wave, blocked_by):
+        if wave != 1:
+            write_verdict(channel, wave, blocked_by)
+
+    monkeypatch.setattr(Channel, "write_verdict", write_all_but_that_of_b)
+
+
+def test_test_that_has_a_next_item_but_no_verdict_is_an_error(pytester, run, verdict_for_b_lost):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    # Each test that runs leaves a note.
+    pytester.makeconftest(
+        """
+        import pathlib
+
+        import pytest
+
+
+        @pytest.fixture(autouse=True)
+        def note(request):
+            pathlib.Path(__file__).with_name("ran-" + request.node.name).touch()
+        """
+    )
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            def test_a():
+                pass
+        """,
+        test_b="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("b")
+
+
+            def test_b1():
+                pass
+
+
+            def test_b2():
+                pass
+
+
+            def test_b3():
+                pass
+        """,
+    )
+
+    result = run("-n", "1")
+
+    # The worker runs a test only once it has received the item after it.  test_b1 and test_b2
+    # had their next items, so each is reported as an error, and neither runs.  test_b3 was
+    # released by the shutdown command, as a waiting test is when the run is stopped: it is
+    # neither run nor reported.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_a": "passed", "test_b.py::test_b1": "error", "test_b.py::test_b2": "error"}
+    assert [note.name for note in pytester.path.glob("ran-*")] == ["ran-test_a"]
+    result.stdout.fnmatch_lines(["ERROR test_b.py::test_b1 - *wave 'b' has no verdict*"])
+
+
+def test_test_released_without_a_verdict_is_left_out_before_other_runtest_hooks(pytester, run, verdict_for_b_lost):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makepyfile(
+        **{
+            "test_a": """
+                import pytest
+
+
+                @pytest.mark.wave("a")
+                def test_a():
+                    pass
+            """,
+            # A conftest file below the root directory is registered during collection, after
+            # pytest-waves, and pytest calls its runtest hook first, unless pytest-waves asks to be
+            # first.  This hook notes each test it sees.
+            "sub/conftest": """
+                import pathlib
+
+
+                def pytest_runtest_protocol(item, nextitem):
+                    pathlib.Path(__file__).with_name("seen-" + item.name).touch()
+            """,
+            "sub/test_b": """
+                import pytest
+
+                pytestmark = pytest.mark.wave("b")
+
+
+                def test_b1():
+                    pass
+
+
+                def test_b2():
+                    pass
+            """,
+        }
+    )
+
+    result = run("-n", "1")
+
+    # test_b2, the last test, was released by the shutdown command without a verdict.  Another
+    # runtest hook could run it in a way of its own, so it is left out before any other hook sees it.
+    assert result.outcomes == {"test_a.py::test_a": "passed", "sub/test_b.py::test_b1": "error"}
+    assert sorted(note.name for note in (pytester.path / "sub").glob("seen-*")) == ["seen-test_a", "seen-test_b1"]
 
 
 def test_run_that_is_left_alone_keeps_the_distribution_of_pytest_xdist(pytester, run):

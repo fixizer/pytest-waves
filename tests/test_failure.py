@@ -3,10 +3,19 @@
 A wave fails with a failed or errored test.  A failed wave blocks the later
 waves unless it is listed in waves_continue_on_failure.  Blocked tests are
 skipped, and the reason names the wave that caused the block.
+
+In a parallel run the controller decides, from the reports of all workers,
+whether a wave runs, and the workers skip the tests of a blocked wave.  The
+tests here hold in both ways of running, except the one with -x: section 7 of
+the architecture gives its parallel run to stage 5.
 """
 from __future__ import annotations
 
 import pytest
+
+#: Run a test both ways.  Each test that holds both ways gets it, not the module, so that the test with -x
+#: stays sequential.
+both_ways = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
 
 T1, T2, MORE = "test_a.py::test_1", "test_a.py::test_2", "test_a_more.py::test_more"
 T3, T4 = "test_b.py::test_3", "test_c.py::test_4"
@@ -78,6 +87,7 @@ def three_waves(pytester, *, setup="pass", call="pass", teardown="pass", third="
     )
 
 
+@both_ways
 def test_failed_wave_blocks_the_later_waves(pytester, run):
     three_waves(pytester, call="assert False")
 
@@ -95,6 +105,7 @@ def test_failed_wave_blocks_the_later_waves(pytester, run):
     assert not (pytester.path / "fixture_ran").exists()
 
 
+@both_ways
 def test_blocked_test_is_skipped_before_the_setup_hooks_of_its_directory(pytester, run):
     three_waves(pytester, call="assert False")
     # The conftest of a directory is loaded during collection, after the plugins.
@@ -120,6 +131,7 @@ def test_blocked_test_is_skipped_before_the_setup_hooks_of_its_directory(pyteste
     assert result.outcomes["sub/test_d.py::test_5"] == "skipped"
 
 
+@both_ways
 @pytest.mark.parametrize("phase, outcome", [("setup", "error"), ("teardown", "passed, error")])
 def test_error_in_setup_or_teardown_fails_the_wave(pytester, run, phase, outcome):
     three_waves(pytester, **{phase: "assert False"})
@@ -130,6 +142,7 @@ def test_error_in_setup_or_teardown_fails_the_wave(pytester, run, phase, outcome
     assert result.outcomes == {T1: outcome, T2: "passed", MORE: "passed", T3: "skipped", T4: "skipped"}
 
 
+@both_ways
 @pytest.mark.parametrize(
     "call, outcome", [('pytest.skip("not here")', "skipped"), ('pytest.xfail("known")', "xfailed")]
 )
@@ -142,6 +155,7 @@ def test_skip_and_xfail_do_not_fail_the_wave(pytester, run, call, outcome):
     assert result.outcomes == {T1: outcome, T2: "passed", MORE: "passed", T3: "passed", T4: "passed"}
 
 
+@both_ways
 def test_failed_wave_listed_to_continue_does_not_block(pytester, run):
     three_waves(pytester, call="assert False", ini="waves_continue_on_failure = a\n")
 
@@ -152,6 +166,7 @@ def test_failed_wave_listed_to_continue_does_not_block(pytester, run):
     assert result.outcomes == {T1: "failed", T2: "passed", MORE: "passed", T3: "passed", T4: "passed"}
 
 
+@both_ways
 def test_reason_names_the_failed_wave_that_caused_the_block(pytester, run):
     three_waves(pytester, call="assert False", third="assert False", ini="waves_continue_on_failure = a\n")
 
@@ -162,6 +177,7 @@ def test_reason_names_the_failed_wave_that_caused_the_block(pytester, run):
     assert result.skip_reasons == {T4: "wave 'c' is blocked: wave 'b' failed"}
 
 
+@both_ways
 def test_blocked_wave_listed_to_continue_still_blocks(pytester, run):
     three_waves(pytester, call="assert False", ini="waves_continue_on_failure = b\n")
 
@@ -174,6 +190,7 @@ def test_blocked_wave_listed_to_continue_still_blocks(pytester, run):
     }
 
 
+@both_ways
 def test_wave_without_selected_tests_passes(pytester, run):
     three_waves(pytester, call="assert False")
     assert run().outcomes[T3] == "skipped"
@@ -185,6 +202,7 @@ def test_wave_without_selected_tests_passes(pytester, run):
     assert result.outcomes == {T3: "passed", T4: "passed"}
 
 
+@both_ways
 def test_blocked_wave_without_selected_tests_still_blocks(pytester, run):
     three_waves(pytester, call="assert False")
 

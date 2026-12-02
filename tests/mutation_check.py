@@ -100,14 +100,60 @@ MUTATIONS = [
     Mutation(
         "blocked tests not skipped",
         "plugin.py",
-        "            if cause is not None:\n                pytest.skip(",
-        "            if False:\n                pytest.skip(",
+        "        if cause is not None:\n            pytest.skip(",
+        "        if False:\n            pytest.skip(",
     ),
     Mutation(
         "reports not counted",
         "plugin.py",
         "            self._state.add_report(wave, report)",
         "            pass",
+    ),
+    # plugin.py: the worker and the verdicts
+    Mutation(
+        "worker blocks by its own results, not by the verdicts",
+        "plugin.py",
+        "            else:\n                self._state = WaveState(",
+        "            if True:\n                self._state = WaveState(",
+    ),
+    Mutation(
+        "worker runs the tests of a blocked wave",
+        "plugin.py",
+        "            cause = verdict.blocked_by\n",
+        "            cause = None\n",
+    ),
+    Mutation(
+        "worker reads the verdict for the wave before",
+        "plugin.py",
+        "self._channel.read_verdict(self.classification.waves.index(wave))",
+        "self._channel.read_verdict(self.classification.waves.index(wave) - 1)",
+    ),
+    Mutation(
+        "test that has a next item but no verdict runs",
+        "plugin.py",
+        "            if verdict is None:\n"
+        '                message = f"wave {wave!r} has no verdict, so the test was not run (pytest-waves malfunction)"\n'
+        "                pytest.fail(message, pytrace=False)\n"
+        "            cause = verdict.blocked_by\n",
+        "            cause = verdict.blocked_by if verdict is not None else None\n",
+    ),
+    Mutation(
+        "test that has a next item but no verdict left out without a report",
+        "plugin.py",
+        "        if self.worker is not None and nextitem is None:\n",
+        "        if self.worker is not None:\n",
+    ),
+    Mutation(
+        "test released by the shutdown command without a verdict reported as an error",
+        "plugin.py",
+        "            if wave is not None and self._verdict(wave) is None:\n                return True\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "test released by the shutdown command left out after other runtest hooks (runtest_protocol without tryfirst)",
+        "plugin.py",
+        "    @pytest.hookimpl(tryfirst=True)\n    def pytest_runtest_protocol",
+        "    def pytest_runtest_protocol",
     ),
     Mutation(
         "tests sorted by wave only, groups not kept together",
@@ -277,7 +323,7 @@ MUTATIONS = [
     Mutation(
         "scheduler not installed",
         "plugin.py",
-        "        self._scheduler = WaveScheduling(self._workers)\n        return self._scheduler\n",
+        "        self._scheduler = WaveScheduling(self._workers, self._channel)\n        return self._scheduler\n",
         "        return None\n",
     ),
     Mutation(
@@ -295,13 +341,19 @@ MUTATIONS = [
     Mutation(
         "scheduler expects one worker less than there are",
         "plugin.py",
-        "WaveScheduling(self._workers)",
-        "WaveScheduling(self._workers - 1)",
+        "WaveScheduling(self._workers, self._channel)",
+        "WaveScheduling(self._workers - 1, self._channel)",
     ),
     Mutation(
         "scheduler does not get the classification",
         "plugin.py",
         "            self._scheduler.classification = classification\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "controller does not give the reports to the scheduler",
+        "plugin.py",
+        "            self._scheduler.add_report(report)\n",
         "            pass\n",
     ),
     # scheduler.py: the test lists
@@ -380,10 +432,10 @@ MUTATIONS = [
     ),
     # scheduler.py: the barrier and parking
     Mutation(
-        "parked worker gets its next item before its wave starts",
+        "parked worker gets its next item before its wave has its verdict",
         "scheduler.py",
         "        if sent and self._wave[sent[0]] > self._current:\n"
-        "            return  # parked: nothing is sent until the wave of its test starts\n",
+        "            return  # parked: nothing is sent until the wave of its test has its verdict\n",
         "",
     ),
     Mutation(
@@ -409,6 +461,43 @@ MUTATIONS = [
         "scheduler.py",
         "        for groups in self._unassigned[self._current :]:\n",
         "        for groups in self._unassigned[self._current : self._current + 2]:\n",
+    ),
+    # scheduler.py: the verdicts
+    Mutation(
+        "no verdict for the first wave",
+        "scheduler.py",
+        "        self._plan()\n        self._give_verdict()\n",
+        "        self._plan()\n",
+    ),
+    Mutation(
+        "no verdict for the waves after the first",
+        "scheduler.py",
+        "            if self._current < len(self._unfinished):\n                self._give_verdict()\n",
+        "",
+    ),
+    Mutation(
+        "verdict to run every wave, whatever the waves before it did",
+        "scheduler.py",
+        "self._state.blocked_by(wave))",
+        "None)",
+    ),
+    Mutation(
+        "verdict for the wave before given to the current wave",
+        "scheduler.py",
+        "        wave = self.classification.waves[self._current]\n",
+        "        wave = self.classification.waves[max(self._current - 1, 0)]\n",
+    ),
+    Mutation(
+        "verdict written for the next wave",
+        "scheduler.py",
+        "        self._channel.write_verdict(self._current, ",
+        "        self._channel.write_verdict(self._current + 1, ",
+    ),
+    Mutation(
+        "report counted for the first wave, not for the wave of its test",
+        "scheduler.py",
+        "self._state.add_report(self.classification.groups[report.nodeid].wave, report)",
+        "self._state.add_report(self.classification.waves[0], report)",
     ),
     # channel.py
     Mutation(
@@ -442,6 +531,32 @@ MUTATIONS = [
         "channel.py",
         "Group(*group)",
         'Group(group[0], "module", group[2])',
+    ),
+    Mutation(
+        "verdict to block written without the wave that caused the block",
+        "channel.py",
+        '{"blocked_by": blocked_by}',
+        '{"blocked_by": None}',
+    ),
+    Mutation(
+        "verdict read as one to run, whatever it says",
+        "channel.py",
+        'Verdict(json.loads(text)["blocked_by"])',
+        "Verdict(None)",
+    ),
+    Mutation(
+        "missing verdict read as one to run",
+        "channel.py",
+        '            text = self._verdict(wave).read_text(encoding="utf-8")\n'
+        "        except FileNotFoundError:\n            return None\n",
+        '            text = self._verdict(wave).read_text(encoding="utf-8")\n'
+        "        except FileNotFoundError:\n            return Verdict(None)\n",
+    ),
+    Mutation(
+        "verdicts of all waves written into one file",
+        "channel.py",
+        'f"verdict-{wave}.json"',
+        '"verdict.json"',
     ),
     Mutation(
         "channel not removed",

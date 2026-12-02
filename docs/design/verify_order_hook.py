@@ -27,7 +27,10 @@ plugin.  tests/ runs in an environment with pytest-xdist and covers check 6
 with a run that disables pytest-xdist with -p no:xdist.  Check 6 here runs
 only in an environment without pytest-xdist.  Since the stage 3
 implementation (2026-12-02), the functional tests also cover the rest of
-check 7, the mismatched test lists.
+check 7, the mismatched test lists.  Since the stage 4 implementation (the
+same day), they also cover the first part of check 8 in a worker: a test
+without a verdict that the shutdown command released is left out of its
+runtest protocol and gets no report.
 
 What it checks
     1. Applied at the very end of collection, the wave order holds after --ff

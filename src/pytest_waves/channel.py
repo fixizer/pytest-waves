@@ -5,9 +5,9 @@ temporary directory that lasts as long as the session (section 2 of
 docs/design/pytest-waves-architecture.md).  The directory is on the
 controller's machine, so the workers have to run on that machine as well.
 
-So far, the channel carries the result of each worker's collection: its
-classification, or the configuration error it found.  The verdicts for the
-waves will be added in stage 4 of section 7.
+The channel carries the result of each worker's collection to the controller:
+its classification, or the configuration error it found.  From the controller
+it carries to the workers the verdict for each wave.
 """
 from __future__ import annotations
 
@@ -16,17 +16,26 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
 from pytest_waves.classify import Classification, Group
 
 
+class Verdict(NamedTuple):
+    """Whether a wave runs, as the controller decided once the waves before it had finished."""
+
+    #: None if the wave runs, or the wave that caused its block.
+    blocked_by: str | None
+
+
 class Channel:
     """The channel, kept in its directory.
 
     Throughout, ``worker`` is the number that the controller gave a worker
-    when it started it.
+    when it started it, and ``wave`` is the position of a wave in the
+    declaration of the waves.
     """
 
     def __init__(self, directory: str | os.PathLike[str]) -> None:
@@ -76,9 +85,32 @@ class Channel:
         groups = {nodeid: Group(*group) for nodeid, group in value["groups"].items()}
         return Classification(tuple(value["waves"]), frozenset(value["continue_on_failure"]), groups)
 
+    def write_verdict(self, wave: int, blocked_by: str | None) -> None:
+        """Put the verdict for ``wave`` into the channel.
+
+        ``blocked_by`` is None to run the wave, or the wave that caused its block.
+        """
+        self._write(self._verdict(wave), {"blocked_by": blocked_by})
+
+    def read_verdict(self, wave: int) -> Verdict | None:
+        """Give the verdict for ``wave``, or None if the controller has not written it."""
+        try:
+            text = self._verdict(wave).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        return Verdict(json.loads(text)["blocked_by"])
+
     def _classification(self, worker: int) -> Path:
         """The file of the worker.  Its number tells it apart from the files of the other workers."""
         return self.directory / f"classification-{worker}.json"
+
+    def _verdict(self, wave: int) -> Path:
+        """The file of the verdict for the wave.
+
+        It is named after the position of the wave, not after its name: the
+        user chose the name, and it need not be a valid file name.
+        """
+        return self.directory / f"verdict-{wave}.json"
 
     @staticmethod
     def _write(file: Path, value: object) -> None:
