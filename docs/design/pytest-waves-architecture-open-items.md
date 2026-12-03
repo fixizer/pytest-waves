@@ -215,7 +215,7 @@ What was left out of the first release is recorded in items 3, 4, 5 and 10. Afte
 * Rejected alternatives
   * Uploading with twine and an API token. The token has to be stored and renewed, and the upload is a manual step outside the repository.
   * A dry run on TestPyPI first. It needs a second account and a second publisher registration, for what the packaging checks already cover.
-  * Publishing without an approval. A tag pushed by mistake would publish a version that cannot be uploaded again.
+  * Publishing without an approval. A tag pushed by mistake would publish files, and PyPI does not accept a file name twice, even after the file is deleted.
   * No tag restriction on the environment `pypi` (2026-12-03). The approval would be the only guard.
   * Letting administrators bypass the protection rules of `pypi` (2026-12-03). With one administrator who is also the reviewer, it gives nothing that the approval does not, but it leaves a way to upload without it.
   * The local date of the machine as the date of a release (2026-12-03). Near midnight it differs from the date on PyPI.
