@@ -221,6 +221,12 @@ The release preparation, part 1 (2026-12-03), set up CI with the supported versi
 * The latest job on Linux also ran the three scripts in `docs/design`, and they passed.
 * No earlier run of the tests on Windows, on Python 3.11 or on Python 3.15 is recorded. Since CI passes on 3.15, Python 3.11 to 3.15 is declared, and no lower bound was raised (open item 13).
 
+After the decisions on the report of part 1 (2026-12-03), the latest job runs on Python 3.12, 3.13 and 3.14 as well, on Linux only, so CI runs every declared Python version (open item 13). CI ran the tests of commit 40ede74 in nine jobs, and every job passed: 165 tests each, in 50 to 89 seconds.
+
+* The three new jobs ran on Ubuntu 26.04 with Python 3.12.16, 3.13.18 and 3.14.10, each with pytest 9.2.0, pytest-xdist 3.8.0, execnet 2.1.2 and pluggy 1.7.0.
+* The other six jobs ran with the versions in the table above.
+* The latest job on Python 3.15 on Linux ran the three scripts in `docs/design`, and they passed.
+
 ## 8. Concept cross-check
 
 | Concept | Rule | Handled by |
