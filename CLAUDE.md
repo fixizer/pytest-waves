@@ -40,7 +40,11 @@ These are the procedures for working in this repository. Claude Code and human c
   1. Raise `version` in `pyproject.toml`.
   2. Move the changelog's unreleased entries under the new version with its date.
   3. Run the three document scripts (see "When changing the documents"), `python -m pytest` and the packaging checks in section 6 of the plan document.
-* How a release is published (the tag and the upload) is not described yet; part 3 of the release preparation adds it (section 8 of the plan document).
+* To publish a release (open item 15):
+  1. Prepare the release as above, review it and bring main to it.
+  2. Push the tag `v<version>` of that commit on main. The tag starts the release workflow, `.github/workflows/release.yml` (section 6 of the plan document).
+  3. Wait for the tests and checks of the release workflow, then approve the `pypi` environment. The upload starts after the approval.
+  4. Check the release: install `pytest-waves==<version>` from PyPI into a fresh environment together with pytest-xdist, and run `python -m pytest` from the repository at the tag.
 
 ## When changing the documents
 
