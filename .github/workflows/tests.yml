@@ -6,8 +6,12 @@
 name: tests
 
 on:
+  # Pushes to branches only: the release workflow (release.yml) runs these tests for a tag, so
+  # a tag does not start them a second time.
   push:
+    branches: ["**"]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
