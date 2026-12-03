@@ -1,15 +1,19 @@
 [build-system]
-requires = ["setuptools>=61.0.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pytest-waves"
-version = "1.0.dev0"
+version = "0.1.0"
 description = "Ordered stages for pytest, with parallel groups inside each stage"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "fixizer" }]
 requires-python = ">=3.11"
 dependencies = ["pytest>=9.0"]
 classifiers = [
+    "Development Status :: 4 - Beta",
     "Framework :: Pytest",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -17,6 +21,11 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
 ]
+
+[project.urls]
+Repository = "https://github.com/fixizer/pytest-waves"
+Issues = "https://github.com/fixizer/pytest-waves/issues"
+Changelog = "https://github.com/fixizer/pytest-waves/blob/main/CHANGELOG.md"
 
 [project.entry-points.pytest11]
 waves = "pytest_waves.plugin"
