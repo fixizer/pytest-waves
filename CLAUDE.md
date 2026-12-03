@@ -38,13 +38,15 @@ These are the procedures for working in this repository. Claude Code and human c
 * Version numbers (open item 14): until 1.0.0, the public interface (the README's settings, markers and options) may still change. A release that fixes bugs raises the last number (0.1.1); one that changes the public interface raises the middle number (0.2.0). 1.0.0 follows once pytest-waves has been used in real projects, including parallel runs with pytest-xdist, without needing a change to the public interface.
 * To prepare a release:
   1. Raise `version` in `pyproject.toml`.
-  2. Move the changelog's unreleased entries under the new version with its date.
+  2. Move the changelog's unreleased entries under the new version with its date. The date of a release is its date in UTC, the time zone in which PyPI records uploads (open item 15).
   3. Run the three document scripts (see "When changing the documents"), `python -m pytest` and the packaging checks in section 6 of the plan document.
 * To publish a release (open item 15):
-  1. Prepare the release as above, review it and bring main to it.
-  2. Push the tag `v<version>` of that commit on main. The tag starts the release workflow, `.github/workflows/release.yml` (section 6 of the plan document).
-  3. Wait for the tests and checks of the release workflow, then approve the `pypi` environment. The upload starts after the approval.
-  4. Check the release: install `pytest-waves==<version>` from PyPI into a fresh environment together with pytest-xdist, and run `python -m pytest` from the repository at the tag.
+  1. Prepare the release as above, review it and bring main to it. If the release will happen on a later UTC date than the changelog says, correct the date before pushing the tag; that is a commit to review.
+  2. Make an annotated tag on the reviewed commit on main, `git tag -a v<version> -m "pytest-waves <version>"`, so that the tag records who made it and when, and push it. The tag starts the release workflow, `.github/workflows/release.yml` (section 6 of the plan document).
+  3. Wait for the tests and checks of the release workflow. Then the required reviewer of the environment `pypi`, the user, approves the upload, which starts after the approval. Only the user approves an upload: an agent working with the user's account never approves it, though GitHub would let it.
+  4. Check the release: install `pytest-waves==<version>` from PyPI into a fresh environment together with pytest-xdist, and run `python -m pytest` from the repository at the tag. Check its PyPI page as well: the README renders, the license is MIT, the links work, and the sdist and the wheel are there with their attestations.
+  5. Record the release in section 8 of the plan document: its date, the run of the release workflow and the versions the check ran with.
+* If the release workflow fails, stop and report. A tag is not moved, deleted or recreated without a decision. PyPI does not accept a file name twice, even after the file is deleted, so a fix to an uploaded file needs a new version.
 
 ## When changing the documents
 

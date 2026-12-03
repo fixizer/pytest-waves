@@ -49,8 +49,8 @@ jobs:
     needs: [tests, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # The required reviewer of this environment approves each upload: PyPI does not let a version
-    # be uploaded twice.
+    # The required reviewer of this environment approves each upload: PyPI does not accept a file
+    # name twice, even after the file is deleted.
     environment:
       name: pypi
       url: https://pypi.org/project/pytest-waves/
