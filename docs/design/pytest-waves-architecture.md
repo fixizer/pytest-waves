@@ -208,6 +208,19 @@ Stage 5 was implemented on 2026-12-03 (Python 3.14.10; pytest 9.2.0; pytest-xdis
   * The limit of the rule after the shutdown: a worker with no test left, and a parked worker until its flag is set, can go down while another worker reaches the barrier. The next wave then starts, and the run fails with the error for that worker (§2, Scheduler; open item 1). No test is written for it; the test of a failed send reaches the case of a parked worker without asserting it.
   * The mutation check of these changes showed two entries surviving. Since a crash item must have started, a test sent to a worker after the shutdown command no longer ends the run with an internal error: it never starts, so at the worker's normal exit the scheduler names no crash item, and pytest-xdist's check passes. The crash test now notes the commands that each worker is sent and checks that no test follows the shutdown command (§2, Scheduler). And the entry for a crash item of a parked test was removed. It left out the condition that the wave of the test has started, which the condition that the test has started makes redundant: a test starts only once its wave has started, because the scheduler sends the item after a test only then, and a test that the shutdown command releases without a verdict is left out. The redundant condition stays, without a mutation entry (decided on 2026-12-03). The condition that its wave is not blocked is still needed: the tests of a blocked wave start, and the blocked-wave case of the crash tests kills its entry.
 
+The release preparation, part 1 (2026-12-03), set up CI with the supported versions (open item 13; §6 of pytest-waves-architecture-plan.md). CI ran the tests of commit 3af3a3e on Linux (Ubuntu 26.04) and Windows (Windows Server 2025), and every job passed: 165 tests each, in 45 to 65 seconds.
+
+| Job | Linux | Windows |
+| --- | --- | --- |
+| Lowest | Python 3.11.18, pytest 9.0.0, pytest-xdist 3.8.0 | Python 3.11.9, pytest 9.0.0, pytest-xdist 3.8.0 |
+| Latest | Python 3.15.2, pytest 9.2.0, pytest-xdist 3.8.0 | The same as on Linux |
+| Development | Python 3.15.2, pytest 9.2.0, pytest-xdist 3.8.1.dev123+gda9a3050b (commit da9a305 of its master branch) | The same as on Linux |
+
+* Every job had execnet 2.1.2 and pluggy 1.7.0.
+* On Windows, the lowest job has Python 3.11.9: setup-python provides Windows builds of 3.11 only up to 3.11.9, the last 3.11 release with Windows installers. The later 3.11 releases are source-only security releases.
+* The latest job on Linux also ran the three scripts in `docs/design`, and they passed.
+* No earlier run of the tests on Windows, on Python 3.11 or on Python 3.15 is recorded. Since CI passes on 3.15, Python 3.11 to 3.15 is declared, and no lower bound was raised (open item 13).
+
 ## 8. Concept cross-check
 
 | Concept | Rule | Handled by |
