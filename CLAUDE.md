@@ -5,6 +5,8 @@ These are the procedures for working in this repository. Claude Code and human c
 ## Documents
 
 * `README.md`: the public interface. Describe the setting keys, markers and options here and nowhere else.
+* `CHANGELOG.md`: the changes of each release (see "When releasing").
+* `CONTRIBUTING.md`: for contributors; it points to this file and to the plan document.
 * `docs/design/pytest-waves-concept.md`: the rules that pytest-waves must follow.
 * `docs/design/pytest-waves-architecture.md`: the components and hooks that enforce the rules, the list of functional tests and the implementation order.
 * `docs/design/pytest-waves-architecture-open-items.md`: the rationale for the decisions, the rejected alternatives and what was left out of the first release.
@@ -29,6 +31,15 @@ These are the procedures for working in this repository. Claude Code and human c
 * Reproduce a suspected order deterministically. When the finding is fixed, keep the reproduction as a test. Record an accepted limit without a test, and do not assert it in a test that reaches its moment.
 * If the order can be reached only by holding a thread of pytest-xdist or execnet, such as the one that receives a worker's events, bring about by fault injection the state that pytest-waves reads at that moment, and let the rest happen for real, as the stage 4 tests drop a verdict and leave the workers as they are. Record what else differs from the real order and why that does not change what pytest-waves does.
 * In the report, give each error with the rule it breaks and a scenario, confirm or reject each decision that the stage report asks for, and where the user decides, give the options with a recommendation.
+
+## When releasing
+
+* Version numbers (open item 14): until 1.0.0, the public interface (the README's settings, markers and options) may still change. A release that fixes bugs raises the last number (0.1.1); one that changes the public interface raises the middle number (0.2.0). 1.0.0 follows once pytest-waves has been used in real projects, including parallel runs with pytest-xdist, without needing a change to the public interface.
+* To prepare a release:
+  1. Raise `version` in `pyproject.toml`.
+  2. Move the changelog's unreleased entries under the new version with its date.
+  3. Run the three document scripts (see "When changing the documents"), `python -m pytest` and the packaging checks in section 6 of the plan document.
+* How a release is published (the tag and the upload) is not described yet; part 3 of the release preparation adds it (section 8 of the plan document).
 
 ## When changing the documents
 
