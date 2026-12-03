@@ -1166,7 +1166,7 @@ def test_failed_send_to_a_worker_that_has_gone_down_is_taken_for_its_going_down(
     # As in the test above, the worker that waits with test_b1 goes down after test_last has ended, but the plugin
     # clears its flag again, as if the thread that receives the worker's events had not yet handled the end of its
     # channel.  So the scheduler takes the worker for one that still waits, gives wave b its verdict and sends the
-    # worker the item after test_b1, or the shutdown command if no test is left for it.  The send fails, as it does
+    # worker the item after test_b1, or the shutdown command if no test is left for it.  The send fails, as it can
     # to a worker whose process has exited.  The scheduler, or for the shutdown command pytest-xdist itself, takes
     # that as the worker having gone down, and pytest-xdist then handles the worker as usual: it gets an error, and
     # none of its tests is reported.  Whether wave b starts on the other worker is an accepted limit, not asserted.

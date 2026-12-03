@@ -34,7 +34,7 @@ These are the procedures for working in this repository. Claude Code and human c
 
 Every step is required.
 
-1. Before changing anything, find every place that states the same thing. Search the whole repository; the concept document, the architecture document, the open items list, the README and the scripts are only examples.
+1. Before changing anything, find every place that states the same thing. Search the whole repository; the concept document, the architecture document, the open items list, the README and the scripts are only examples. A list of places in the request does not replace this search.
 2. After the change, run the following. All of them must pass.
    * `python docs/design/check_docs.py`: the references and quotations between the documents.
    * `python docs/design/verify_interface.py`: the README's line count, public names and examples, and the names used in the design documents.

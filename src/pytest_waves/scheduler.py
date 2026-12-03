@@ -146,8 +146,10 @@ class WaveScheduling:
         """A worker has exited, or it went down with an error.
 
         Return the test that pytest-xdist reports as failed for the worker,
-        or None (see crash_item).  A worker that exits normally has run the
-        items it was sent before the shutdown command, so there is none.  An
+        or None (see crash_item).  A worker that exits normally has finished
+        the items it was sent before the shutdown command, so there is none:
+        a parked test that the shutdown command releases without a verdict
+        is left out, not run, and its completion event arrives as well.  An
         item sent after that command would be left, but it never started, so
         there is none for it either, and pytest-xdist's check at a normal
         exit, which expects none, does not notice it.
@@ -274,7 +276,7 @@ class WaveScheduling:
         now.  pytest-xdist's check at a normal exit would not notice such an
         item, since it never starts; the crash test checks the commands that
         the workers are sent.  A send to a worker whose process has exited
-        fails before its flag is set, with OSError.  That is taken as the
+        can fail before its flag is set, with OSError.  That is taken as the
         worker having gone down: pytest-xdist handles that when it hears of
         it.  The shutdown command does the same by itself.
         """
