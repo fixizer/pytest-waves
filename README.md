@@ -77,3 +77,4 @@ pytest --waves-plan  # print waves, groups and tests without running them
 ## Requirements
 
 Python 3.11 to 3.15 and pytest 9.0+. pytest-xdist 3.8+ is optional and needed only for parallel runs.
+Install with `pip install pytest-waves`, or with `pip install pytest-waves pytest-xdist` for parallel runs.
