@@ -1,0 +1,64 @@
+# The tests of pytest-waves with the lowest supported versions, the latest versions and the
+# development version of pytest-xdist, on Linux and Windows.  The versions are decided in open
+# item 13 of docs/design/pytest-waves-architecture-open-items.md; section 6 of
+# docs/design/pytest-waves-architecture-plan.md describes this workflow.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.versions }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    # The interrupt after 20 seconds in tests/conftest.py does not work on Windows, so a run that
+    # hangs would otherwise hang the job.
+    timeout-minutes: 20
+    # The development version of pytest-xdist warns of its changes before they are released; it
+    # does not block.
+    continue-on-error: ${{ matrix.versions == 'development' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        versions: [lowest, latest, development]
+        include:
+          - versions: lowest
+            python: "3.11"
+            pytest: pytest==9.0.0
+            xdist: pytest-xdist==3.8.0
+          - versions: latest
+            python: "3.15"
+            pytest: pytest
+            xdist: pytest-xdist
+          - versions: development
+            python: "3.15"
+            pytest: pytest
+            xdist: pytest-xdist @ git+https://github.com/pytest-dev/pytest-xdist.git@master
+          - versions: latest
+            os: ubuntu-latest
+            documents: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: python -m pip install -e . "${{ matrix.pytest }}" "${{ matrix.xdist }}"
+      - name: Show the versions
+        run: python -m pip list
+      - name: Run the tests
+        run: python -m pytest
+      - name: Check the references and quotations between the documents
+        if: ${{ !cancelled() && matrix.documents }}
+        run: python docs/design/check_docs.py
+      - name: Check the README and the public names
+        if: ${{ !cancelled() && matrix.documents }}
+        run: python docs/design/verify_interface.py
+      - name: Check the rules of the sequential run
+        if: ${{ !cancelled() && matrix.documents }}
+        run: python docs/design/verify_order_hook.py

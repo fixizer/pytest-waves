@@ -7,7 +7,16 @@ name = "pytest-waves"
 version = "1.0.dev0"
 description = "Ordered stages for pytest, with parallel groups inside each stage"
 readme = "README.md"
-dependencies = ["pytest"]
+requires-python = ">=3.11"
+dependencies = ["pytest>=9.0"]
+classifiers = [
+    "Framework :: Pytest",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
 
 [project.entry-points.pytest11]
 waves = "pytest_waves.plugin"
