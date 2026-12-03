@@ -555,8 +555,16 @@ MUTATIONS = [
     Mutation(
         "run taken for one that ends as soon as one worker is shutting down",
         "scheduler.py",
-        "        return all(node.shutting_down for node in self.nodes)\n",
-        "        return any(node.shutting_down for node in self.nodes)\n",
+        "        return all(node.shutting_down for node in self.nodes) or any(\n",
+        "        return any(node.shutting_down for node in self.nodes) or any(\n",
+    ),
+    Mutation(
+        "parked worker that went down not taken for a sign that the run ends",
+        "scheduler.py",
+        " or any(\n"
+        "            node.shutting_down and sent and self._wave[sent[0]] > self._current for node, sent in self._sent.items()\n"
+        "        )\n",
+        "\n",
     ),
     Mutation(
         "crash item not returned",

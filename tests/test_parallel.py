@@ -5,6 +5,10 @@ Section 7 of the architecture says which stage each of them comes with.
 """
 from __future__ import annotations
 
+import os
+import signal
+import time
+
 import pytest
 
 from pytest_waves.channel import Channel
@@ -846,6 +850,105 @@ def test_worker_that_goes_down_without_a_crash_item_gets_an_error(pytester, run,
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == outcomes
     assert result.collection_errors == [result.worker_of(down)]
+    assert len(result.workers) == 2
+
+
+
+class EndTheParkedWorkerWhenWaveAEnds:
+    """A plugin of the controller.  It ends the parked worker between the end of test_last and its handling.
+
+    pytest-xdist calls the scheduler's mark_test_complete when it handles the event that a test has ended.  When
+    that test is test_last, the last test of wave a, the plugin first ends the other worker, which waits with a test
+    of wave b, and waits until the shutdown flag of that worker is set.  The thread that receives the worker's
+    events sets it as soon as the worker's channel closes.  The controller handles the worker going down only after
+    the end of test_last, whatever the timing.
+    """
+
+    def __init__(self, directory):
+        self._directory = directory
+        self._tests = []
+        #: The id of the worker that the plugin ended.
+        self.ended = None
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_xdist_node_collection_finished(self, node, ids):
+        self._tests = list(ids)
+
+    @pytest.hookimpl(wrapper=True, optionalhook=True)
+    def pytest_xdist_make_scheduler(self):
+        scheduler = yield
+        mark_test_complete = scheduler.mark_test_complete
+
+        def end_the_parked_worker_first(node, item_index, duration=0):
+            if self._tests[item_index] == "test_a.py::test_last":
+                (parked,) = [worker for worker in scheduler.nodes if worker is not node]
+                self.ended = parked.workerinput["workerid"]
+                pid = int((self._directory / f"pid-{self.ended}").read_text())
+                os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                deadline = time.monotonic() + 10
+                while not parked.shutting_down:
+                    assert time.monotonic() < deadline, "the parked worker has not gone down"
+                    time.sleep(0.01)
+            return mark_test_complete(node, item_index, duration)
+
+        scheduler.mark_test_complete = end_the_parked_worker_first
+        return scheduler
+
+
+def test_parked_worker_that_went_down_keeps_the_next_wave_from_starting_before_the_controller_handles_it(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    # Each worker notes its process id when it starts.
+    pytester.makeconftest(
+        """
+        import os
+        import pathlib
+
+
+        def pytest_configure(config):
+            workerinput = getattr(config, "workerinput", None)
+            if workerinput is not None:
+                pathlib.Path(__file__).with_name("pid-" + workerinput["workerid"]).write_text(str(os.getpid()))
+        """
+    )
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            def test_last():
+                pass
+        """,
+        test_b1="""
+            import pytest
+
+
+            @pytest.mark.wave("b")
+            def test_b1():
+                pass
+        """,
+        test_b2="""
+            import pytest
+
+
+            @pytest.mark.wave("b")
+            def test_b2():
+                pass
+        """,
+    )
+    plugin = EndTheParkedWorkerWhenWaveAEnds(pytester.path)
+
+    result = run("-n", "2", plugins=[plugin])
+
+    # One worker has test_last and, as its next item, test_b2.  The other one has only test_b1 and waits with it
+    # for wave b.  That worker goes down after test_last has ended, and the controller handles the end of wave a
+    # before it handles the worker going down, while the first worker is not shutting down.  The flag of the parked
+    # worker says it is shutting down, though, and a parked worker gets the shutdown command only together with all
+    # the others: the run is ending.  So wave b gets no verdict and does not start, and test_b1, which never ran, is
+    # not reported as failed: the worker gets an error, as any parked worker that goes down.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_last": "passed"}
+    assert result.collection_errors == [plugin.ended]
     assert len(result.workers) == 2
 
 

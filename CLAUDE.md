@@ -21,6 +21,14 @@ These are the procedures for working in this repository. Claude Code and human c
 * If running shows that a "verified from source" assumption is wrong, stop the work that relies on it and report what was assumed, what the run showed, the places to fix, a proposed fix and why the rest of the work does not rely on it. Work that does not rely on it may be finished and committed, but do not change the wrong statements until the user decides. Then fix the documents, the tests and the code, in that order. A missed condition counts as wrong.
 * Use the mutation check to determine whether the tests detect changes in the implementation. `python tests/mutation_check.py` runs the tests against copies of the implementation, each of which breaks one rule. Run it after the stage's tests pass. Handle every change that goes undetected in one of three ways: if the behavior it breaks is in the documents, add a test; if it is not, remove the code; if the change does not change behavior, remove the entry. When you change the code, update the script's list to match. A full run takes about 190 minutes; pass words from the entry names to run only the matching entries. Run it on Linux or macOS: on Windows nothing interrupts a run that hangs, so the check would hang at the first change that makes a run hang.
 
+## When reviewing a stage
+
+* Review the commits after the last one that applied review decisions.
+* In the test environment of section 6 of the plan document, run the three document scripts (see "When changing the documents"), `python -m pytest` and the entries of the mutation check for the code that changed.
+* Check each statement that the stage marks "verified by running", and each behavior of pytest-xdist that the new code relies on, against the source of the release and of the development version of pytest-xdist. Include what the tests do not reach, such as the order of events between the threads that receive the workers' events and the controller's loop. Judge such an order against the rules in the documents, not against the implementation's own definitions.
+* Reproduce a suspected order deterministically, and keep the reproduction as a test.
+* In the report, give each error with the rule it breaks and a scenario, confirm or reject each decision that the stage report asks for, and where the user decides, give the options with a recommendation.
+
 ## When changing the documents
 
 Every step is required.

@@ -17,9 +17,11 @@ parked worker has only its parked test, and waits for the item after it.
 
 When pytest stops the run, as with -x, or a worker crashes, pytest-xdist sends
 the shutdown command to every worker and goes on passing on what the workers
-report until they have exited.  From then on the scheduler writes no verdict
-and sends no item, so no wave starts, and a test that the shutdown command
-releases without a verdict is neither run nor reported.  For a worker that
+report until they have exited.  From then on, and already when a worker that
+waits with a test of a later wave has gone down, the scheduler writes no
+verdict, so no wave starts, and a test that the shutdown command releases
+without a verdict is neither run nor reported.  Nothing is sent to a worker
+that is shutting down.  For a worker that
 crashed, the scheduler names the test that pytest-xdist reports as failed: the
 test the worker was running, if its wave had started.
 """
@@ -191,8 +193,8 @@ class WaveScheduling:
 
         The next wave gets its verdict before any worker is sent one of its
         tests, or the item after a test of it that waits.  A wave without
-        tests finishes as soon as it gets its verdict.  Once pytest-xdist has
-        shut the workers down, no wave gets its verdict any more.
+        tests finishes as soon as it gets its verdict.  Once the run is being
+        shut down, no wave gets its verdict any more.
         """
         while self._current < len(self._unfinished) and not self._unfinished[self._current]:
             if self._stopping:
@@ -203,17 +205,24 @@ class WaveScheduling:
 
     @property
     def _stopping(self) -> bool:
-        """Whether pytest-xdist has sent the shutdown command to every worker.
+        """Whether the run is being shut down: every worker is shutting down, or a parked one is.
 
-        It does so when pytest stops the run or a worker crashes, and then
-        goes on passing on reports and completion events until every worker
-        has exited.  The scheduler sends the shutdown command itself only to
-        a worker for which no group is left, never to one that has a test of
-        a later wave or waits with one.  So as long as a verdict or an item is
-        still to come, the workers are all shutting down only if pytest-xdist
-        has shut them down.
+        pytest-xdist sends the shutdown command to every worker at once when
+        pytest stops the run or a worker crashes, and then goes on passing on
+        reports and completion events until every worker has exited.  The
+        scheduler sends the shutdown command itself only to a worker for which
+        no group is left, never to one that has a test of a later wave or
+        waits with one.  So as long as a verdict or an item is still to come,
+        the workers are all shutting down only if pytest-xdist has shut them
+        down, and a parked worker is shutting down only if pytest-xdist has
+        shut them down or it went down by itself.  Its flag is set as soon as
+        its channel closes, before the controller handles that: until then,
+        the barrier could be reached, the next wave would start, and its
+        parked test, which never ran, would be reported as the crash item.
         """
-        return all(node.shutting_down for node in self.nodes)
+        return all(node.shutting_down for node in self.nodes) or any(
+            node.shutting_down and sent and self._wave[sent[0]] > self._current for node, sent in self._sent.items()
+        )
 
     def _give_verdict(self) -> None:
         """Write the verdict for the current wave into the channel.
