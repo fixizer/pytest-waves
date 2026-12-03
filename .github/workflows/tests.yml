@@ -1,6 +1,7 @@
 # The tests of pytest-waves with the lowest supported versions, the latest versions and the
-# development version of pytest-xdist, on Linux and Windows.  The versions are decided in open
-# item 13 of docs/design/pytest-waves-architecture-open-items.md; section 6 of
+# development version of pytest-xdist.  The latest versions run on every declared Python version
+# on Linux; Windows runs the lowest and the latest Python.  The versions are decided in open item
+# 13 of docs/design/pytest-waves-architecture-open-items.md; section 6 of
 # docs/design/pytest-waves-architecture-plan.md describes this workflow.
 name: tests
 
@@ -13,7 +14,7 @@ permissions:
 
 jobs:
   tests:
-    name: ${{ matrix.versions }} on ${{ matrix.os }}
+    name: ${{ matrix.versions }}, Python ${{ matrix.python }}, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     # The interrupt after 20 seconds in tests/conftest.py does not work on Windows, so a run that
     # hangs would otherwise hang the job.
@@ -23,25 +24,56 @@ jobs:
     continue-on-error: ${{ matrix.versions == 'development' }}
     strategy:
       fail-fast: false
+      # Every job is listed: an include entry that matches a job of a product of os and versions
+      # would change that job's Python instead of adding a job.
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        versions: [lowest, latest, development]
         include:
           - versions: lowest
             python: "3.11"
+            os: ubuntu-latest
+            pytest: pytest==9.0.0
+            xdist: pytest-xdist==3.8.0
+          - versions: lowest
+            python: "3.11"
+            os: windows-latest
             pytest: pytest==9.0.0
             xdist: pytest-xdist==3.8.0
           - versions: latest
+            python: "3.12"
+            os: ubuntu-latest
+            pytest: pytest
+            xdist: pytest-xdist
+          - versions: latest
+            python: "3.13"
+            os: ubuntu-latest
+            pytest: pytest
+            xdist: pytest-xdist
+          - versions: latest
+            python: "3.14"
+            os: ubuntu-latest
+            pytest: pytest
+            xdist: pytest-xdist
+          - versions: latest
             python: "3.15"
+            os: ubuntu-latest
+            pytest: pytest
+            xdist: pytest-xdist
+            documents: true
+          - versions: latest
+            python: "3.15"
+            os: windows-latest
             pytest: pytest
             xdist: pytest-xdist
           - versions: development
             python: "3.15"
+            os: ubuntu-latest
             pytest: pytest
             xdist: pytest-xdist @ git+https://github.com/pytest-dev/pytest-xdist.git@master
-          - versions: latest
-            os: ubuntu-latest
-            documents: true
+          - versions: development
+            python: "3.15"
+            os: windows-latest
+            pytest: pytest
+            xdist: pytest-xdist @ git+https://github.com/pytest-dev/pytest-xdist.git@master
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
