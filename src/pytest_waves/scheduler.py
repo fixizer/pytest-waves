@@ -214,11 +214,15 @@ class WaveScheduling:
         no group is left, never to one that has a test of a later wave or
         waits with one.  So as long as a verdict or an item is still to come,
         the workers are all shutting down only if pytest-xdist has shut them
-        down, and a parked worker is shutting down only if pytest-xdist has
-        shut them down or it went down by itself.  Its flag is set as soon as
-        its channel closes, before the controller handles that: until then,
-        the barrier could be reached, the next wave would start, and its
+        down or they have gone down by themselves; either way the run is
+        ending.  A parked worker is shutting down only if pytest-xdist has
+        shut them all down or it went down by itself.  Its flag is set as
+        soon as its channel closes, before the controller handles that: until
+        then, the barrier could be reached, the next wave would start, and its
         parked test, which never ran, would be reported as the crash item.
+
+        This stops the verdicts.  Items stop for each worker on its own, when
+        it is shutting down (_send_one).
         """
         return all(node.shutting_down for node in self.nodes) or any(
             node.shutting_down and sent and self._wave[sent[0]] > self._current for node, sent in self._sent.items()
@@ -245,9 +249,10 @@ class WaveScheduling:
     def _send_one(self, node: WorkerController) -> None:
         """Send the worker its next item, or the shutdown command if there is none left for it.
 
-        Nothing is sent to a worker that has received the shutdown command: it
-        would never run an item sent after it, and when a worker exits
-        normally, pytest-xdist checks that it has no item left.
+        Nothing is sent to a worker that is shutting down: it has received the
+        shutdown command or gone down, so it would never run an item sent
+        now, and when a worker exits normally, pytest-xdist checks that it has
+        no item left.
         """
         sent = self._sent[node]
         if node.shutting_down or len(sent) == 2:
