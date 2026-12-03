@@ -5,7 +5,7 @@ These are the procedures for working in this repository. Claude Code and human c
 ## Documents
 
 * `README.md`: the public interface. Describe the setting keys, markers and options here and nowhere else.
-* `CHANGELOG.md`: the changes of each release (see "When releasing").
+* `CHANGELOG.md`: the changes of each release (see "When implementing" and "When releasing").
 * `CONTRIBUTING.md`: for contributors; it points to this file and to the plan document.
 * `docs/design/pytest-waves-concept.md`: the rules that pytest-waves must follow.
 * `docs/design/pytest-waves-architecture.md`: the components and hooks that enforce the rules, the list of functional tests and the implementation order.
@@ -18,6 +18,7 @@ These are the procedures for working in this repository. Claude Code and human c
 * Put code in `src/pytest_waves/` and tests in `tests/`.
 * Set up the test environment with the target versions in section 6 of the plan document: install with `pip install -e . pytest-xdist`, then run the tests with `python -m pytest`. Without pytest-xdist, the tests do not start.
 * Implement in the order given in section 7 of the architecture document. For each stage, first write the stage's tests from section 6 (see the table in section 7). A stage is finished only when those tests pass and the mutation check below has been run, with every undetected change handled.
+* A change to the public interface, or to behavior that users see, adds an entry to the unreleased section at the top of `CHANGELOG.md` in the same commit. "When releasing" moves these entries under the new version.
 * Do not add behavior that has no basis in the concept document or in a settled decision. If the implementation needs such behavior, the user decides. Until then, implement the simplest behavior, record it in the open items list as undecided together with the alternatives, and list it under the decisions in the stage report. Adding a public name (a setting, a marker or an option) or contradicting a settled rule is not done this way: stop and ask, as for a wrong assumption below.
 * Statements marked "verified from source" in the architecture document have not been confirmed by running the code. Confirm them with functional tests in an environment where pytest-xdist is installed.
 * If running shows that a "verified from source" assumption is wrong, stop the work that relies on it and report what was assumed, what the run showed, the places to fix, a proposed fix and why the rest of the work does not rely on it. Work that does not rely on it may be finished and committed, but do not change the wrong statements until the user decides. Then fix the documents, the tests and the code, in that order. A missed condition counts as wrong.
