@@ -622,24 +622,69 @@ def test_waiting_test_is_not_reported_when_its_wave_ends_after_exitfirst_stops_t
     assert times["test_1.py::test_slow"][1] > times["test_2.py::test_fail"][1]
 
 
-def test_worker_crash_fails_the_test_it_was_running_and_ends_the_run(pytester, run):
+#: The module of the test that ends its worker: in the call of the test, or in its setup.
+CRASH_IN = {
+    "call": """
+        import os
+
+        import pytest
+
+        pytestmark = pytest.mark.wave("a")
+
+
+        def test_crash():
+            os._exit(1)
+
+
+        def test_after_crash():
+            pass
+    """,
+    "setup": """
+        import os
+
+        import pytest
+
+        pytestmark = pytest.mark.wave("a")
+
+
+        @pytest.fixture
+        def ends_the_worker():
+            os._exit(1)
+
+
+        def test_crash(ends_the_worker):
+            pass
+
+
+        def test_after_crash():
+            pass
+    """,
+}
+
+
+class NoteTheCommands:
+    """A plugin of the controller: it notes the commands that each worker is sent, by the id of the worker."""
+
+    def __init__(self):
+        self.commands = {}
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_configure_node(self, node):
+        names = self.commands.setdefault(node.workerinput["workerid"], [])
+        sendcommand = node.sendcommand
+
+        def note(name, **kwargs):
+            names.append(name)
+            return sendcommand(name, **kwargs)
+
+        node.sendcommand = note
+
+
+@pytest.mark.parametrize("phase", ["call", "setup"])
+def test_worker_crash_fails_the_test_it_was_running_and_ends_the_run(pytester, run, phase):
     pytester.makeini("[pytest]\nwaves = a b\nwaves_continue_on_failure = a\n")
     pytester.makepyfile(
-        test_1="""
-            import os
-
-            import pytest
-
-            pytestmark = pytest.mark.wave("a")
-
-
-            def test_crash():
-                os._exit(1)
-
-
-            def test_after_crash():
-                pass
-        """,
+        test_1=CRASH_IN[phase],
         test_2="""
             import time
 
@@ -670,14 +715,17 @@ def test_worker_crash_fails_the_test_it_was_running_and_ends_the_run(pytester, r
         """,
     )
 
-    result = run("-n", "2")
+    commands = NoteTheCommands()
+
+    result = run("-n", "2", plugins=[commands])
 
     # One worker has test_crash and test_after_crash, the other test_slow and test_slow_next.  The
     # group of test_left and the wave of test_later are still to come when test_crash ends its
-    # worker.  pytest-xdist reports test_crash as failed and, since it may start no worker in place
-    # of the one that crashed, shuts the other worker down.  That worker runs what it has been sent,
-    # and nothing more: no worker takes the group of test_left.  Wave a never ends, so wave b does
-    # not start, although a failure in wave a would not block it.
+    # worker, in its call or already in its setup.  pytest tells the start of a test before its
+    # setup, so test_crash has started either way, and pytest-xdist reports it as failed.  Since it
+    # may start no worker in place of the one that crashed, it shuts the other worker down.  That
+    # worker runs what it has been sent, and nothing more: no worker takes the group of test_left.
+    # Wave a never ends, so wave b does not start, although a failure in wave a would not block it.
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {
         "test_1.py::test_crash": "failed",
@@ -687,6 +735,11 @@ def test_worker_crash_fails_the_test_it_was_running_and_ends_the_run(pytester, r
     assert result.collection_errors == []
     assert len(result.workers) == 2
     result.stdout.fnmatch_lines(["*worker gw* crashed and worker restarting disabled*"])
+    # No worker is sent a test after the shutdown command.  Such a test would never start, so the scheduler would
+    # not name it as a crash item at the worker's exit, and pytest-xdist would not notice it either.
+    for names in commands.commands.values():
+        after_the_shutdown = names[names.index("shutdown") :] if "shutdown" in names else []
+        assert "runtests" not in after_the_shutdown, names
 
 
 #: Ends the session of the worker that ran test_quick with an error, after its last test.
@@ -853,16 +906,37 @@ def test_worker_that_goes_down_without_a_crash_item_gets_an_error(pytester, run,
     assert len(result.workers) == 2
 
 
+#: A conftest file in which each worker notes its process id when it starts and each test leaves a file when it runs.
+WORKERS_NOTE_THEIR_PROCESS_AND_THE_TESTS_THAT_RUN = """
+    import os
+    import pathlib
 
-class EndTheParkedWorkerWhenWaveAEnds:
-    """A plugin of the controller.  It ends the parked worker between the end of test_last and its handling.
+    import pytest
 
-    pytest-xdist calls the scheduler's mark_test_complete when it handles the event that a test has ended.  When
-    that test is test_last, the last test of wave a, the plugin first ends the other worker, which waits with a test
-    of wave b, and waits until the shutdown flag of that worker is set.  The thread that receives the worker's
-    events sets it as soon as the worker's channel closes.  The controller handles the worker going down only after
-    the end of test_last, whatever the timing.
+
+    def pytest_configure(config):
+        workerinput = getattr(config, "workerinput", None)
+        if workerinput is not None:
+            pathlib.Path(__file__).with_name("pid-" + workerinput["workerid"]).write_text(str(os.getpid()))
+
+
+    @pytest.fixture(autouse=True)
+    def note(request):
+        pathlib.Path(__file__).with_name("ran-" + request.node.name).touch()
+"""
+
+
+class EndAWorkerWhenATestEnds:
+    """A plugin of the controller.  It ends a worker between the end of a test and the handling of that end.
+
+    pytest-xdist calls the scheduler's mark_test_complete when it handles the event that a test has ended.  When that
+    test is ``test``, the plugin first ends the worker that ``_worker_to_end`` picks, and waits until the shutdown flag
+    of that worker is set.  The thread that receives the worker's events sets it as soon as the worker's channel
+    closes.  The controller handles the worker going down only after the end of the test, whatever the timing.  The
+    workers note their process ids as WORKERS_NOTE_THEIR_PROCESS_AND_THE_TESTS_THAT_RUN has them do.
     """
+
+    test = ""
 
     def __init__(self, directory):
         self._directory = directory
@@ -879,37 +953,83 @@ class EndTheParkedWorkerWhenWaveAEnds:
         scheduler = yield
         mark_test_complete = scheduler.mark_test_complete
 
-        def end_the_parked_worker_first(node, item_index, duration=0):
-            if self._tests[item_index] == "test_a.py::test_last":
-                (parked,) = [worker for worker in scheduler.nodes if worker is not node]
-                self.ended = parked.workerinput["workerid"]
+        def end_a_worker_first(node, item_index, duration=0):
+            if self._tests[item_index] == self.test:
+                worker = self._worker_to_end(node, scheduler)
+                self.ended = worker.workerinput["workerid"]
                 pid = int((self._directory / f"pid-{self.ended}").read_text())
                 os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
                 deadline = time.monotonic() + 10
-                while not parked.shutting_down:
-                    assert time.monotonic() < deadline, "the parked worker has not gone down"
+                while not worker.shutting_down:
+                    assert time.monotonic() < deadline, "the worker has not gone down"
                     time.sleep(0.01)
+                self._has_gone_down(worker)
             return mark_test_complete(node, item_index, duration)
 
-        scheduler.mark_test_complete = end_the_parked_worker_first
+        scheduler.mark_test_complete = end_a_worker_first
         return scheduler
+
+    def _worker_to_end(self, node, scheduler):
+        """The worker to end, given the worker whose test has ended and the scheduler."""
+        raise NotImplementedError
+
+    def _has_gone_down(self, worker):
+        """Called once the flag of the worker that was ended says it is shutting down."""
+
+
+class EndTheParkedWorkerWhenWaveAEnds(EndAWorkerWhenATestEnds):
+    """Ends the other worker, which waits with a test of wave b, when the end of test_last, the last test of wave a, is handled.
+
+    With ``clear_the_flag``, the plugin then sets the worker object's ``_down`` back to False before it passes the
+    event on.  A parked worker has not been sent the shutdown command, so that clears its shutdown flag: the flag is
+    as it is before the thread that receives the worker's events has handled the end of its channel.  From then on,
+    the plugin notes what the worker object's sendcommand raises.
+    """
+
+    test = "test_a.py::test_last"
+
+    def __init__(self, directory, *, clear_the_flag=False):
+        super().__init__(directory)
+        self._clear_the_flag = clear_the_flag
+        #: What the worker object's sendcommand raised after the plugin had cleared the flag.
+        self.send_errors = []
+
+    def _worker_to_end(self, node, scheduler):
+        (parked,) = [worker for worker in scheduler.nodes if worker is not node]
+        return parked
+
+    def _has_gone_down(self, worker):
+        if not self._clear_the_flag:
+            return
+        worker._down = False
+        sendcommand = worker.sendcommand
+
+        def note_what_it_raises(name, **kwargs):
+            try:
+                return sendcommand(name, **kwargs)
+            except BaseException as error:
+                self.send_errors.append(error)
+                raise
+
+        worker.sendcommand = note_what_it_raises
+
+
+class EndTheWorkerBetweenTest1AndTest2(EndAWorkerWhenATestEnds):
+    """Ends the worker that ran test_1 when the end of test_1 is handled.
+
+    The worker has received test_2, the next test of the group, but it runs test_2 only once it has received the
+    item after it, which the scheduler sends when the end of test_1 has been handled.  So test_2 has not started.
+    """
+
+    test = "test_a.py::test_1"
+
+    def _worker_to_end(self, node, scheduler):
+        return node
 
 
 def test_parked_worker_that_went_down_keeps_the_next_wave_from_starting_before_the_controller_handles_it(pytester, run):
     pytester.makeini("[pytest]\nwaves = a b\n")
-    # Each worker notes its process id when it starts.
-    pytester.makeconftest(
-        """
-        import os
-        import pathlib
-
-
-        def pytest_configure(config):
-            workerinput = getattr(config, "workerinput", None)
-            if workerinput is not None:
-                pathlib.Path(__file__).with_name("pid-" + workerinput["workerid"]).write_text(str(os.getpid()))
-        """
-    )
+    pytester.makeconftest(WORKERS_NOTE_THEIR_PROCESS_AND_THE_TESTS_THAT_RUN)
     pytester.makepyfile(
         test_a="""
             import pytest
@@ -950,6 +1070,114 @@ def test_parked_worker_that_went_down_keeps_the_next_wave_from_starting_before_t
     assert result.outcomes == {"test_a.py::test_last": "passed"}
     assert result.collection_errors == [plugin.ended]
     assert len(result.workers) == 2
+
+
+def test_worker_that_goes_down_between_two_tests_gets_an_error_and_its_next_test_is_not_reported(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a\n")
+    pytester.makeconftest(WORKERS_NOTE_THEIR_PROCESS_AND_THE_TESTS_THAT_RUN)
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("a")
+
+
+            def test_1():
+                pass
+
+
+            def test_2():
+                pass
+        """
+    )
+    plugin = EndTheWorkerBetweenTest1AndTest2(pytester.path)
+
+    result = run("-n", "2", plugins=[plugin])
+
+    # The worker that has the group goes down after test_1 has ended and before test_2, which it has received as
+    # its next item, starts.  test_2 never ran, so it is not reported as failed: the worker gets an error.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_1": "passed"}
+    assert result.collection_errors == [plugin.ended]
+    assert sorted(note.name for note in pytester.path.glob("ran-*")) == ["ran-test_1"]
+    assert len(result.workers) == 2
+
+
+@pytest.mark.parametrize(
+    "b1, ended",
+    [
+        pytest.param(
+            """
+            import pytest
+
+            pytestmark = pytest.mark.wave("b")
+
+
+            def test_b1():
+                pass
+
+
+            def test_b1_next():
+                pass
+            """,
+            ["test_b1", "test_b1_next"],
+            id="item after the parked test",
+        ),
+        pytest.param(
+            """
+            import pytest
+
+
+            @pytest.mark.wave("b")
+            def test_b1():
+                pass
+            """,
+            ["test_b1"],
+            id="shutdown command",
+        ),
+    ],
+)
+def test_failed_send_to_a_worker_that_has_gone_down_is_taken_for_its_going_down(pytester, run, b1, ended):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makeconftest(WORKERS_NOTE_THEIR_PROCESS_AND_THE_TESTS_THAT_RUN)
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            def test_last():
+                pass
+        """,
+        test_b1=b1,
+        test_b2="""
+            import pytest
+
+
+            @pytest.mark.wave("b")
+            def test_b2():
+                pass
+        """,
+    )
+    plugin = EndTheParkedWorkerWhenWaveAEnds(pytester.path, clear_the_flag=True)
+
+    result = run("-n", "2", plugins=[plugin])
+
+    # As in the test above, the worker that waits with test_b1 goes down after test_last has ended, but the plugin
+    # clears its flag again, as if the thread that receives the worker's events had not yet handled the end of its
+    # channel.  So the scheduler takes the worker for one that still waits, gives wave b its verdict and sends the
+    # worker the item after test_b1, or the shutdown command if no test is left for it.  The send fails, as it does
+    # to a worker whose process has exited.  The scheduler, or for the shutdown command pytest-xdist itself, takes
+    # that as the worker having gone down, and pytest-xdist then handles the worker as usual: it gets an error, and
+    # none of its tests is reported.  Whether wave b starts on the other worker is an accepted limit, not asserted.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert "INTERNALERROR" not in result.stdout.str() + result.stderr.str()
+    assert plugin.send_errors and all(isinstance(error, OSError) for error in plugin.send_errors)
+    assert result.collection_errors == [plugin.ended]
+    reported = {nodeid.split("::")[1] for nodeid in result.outcomes}
+    assert not reported & set(ended)
+    # Every test that ran is reported.
+    assert {note.name.removeprefix("ran-") for note in pytester.path.glob("ran-*")} <= reported
 
 
 def test_run_that_is_left_alone_keeps_pytest_xdist_replacing_crashed_workers(pytester, run):

@@ -26,7 +26,8 @@ These are the procedures for working in this repository. Claude Code and human c
 * Review the commits after the last one that applied review decisions.
 * In the test environment of section 6 of the plan document, run the three document scripts (see "When changing the documents"), `python -m pytest` and the entries of the mutation check for the code that changed.
 * Check each statement that the stage marks "verified by running", and each behavior of pytest-xdist that the new code relies on, against the source of the release and of the development version of pytest-xdist. Include what the tests do not reach, such as the order of events between the threads that receive the workers' events and the controller's loop. Judge such an order against the rules in the documents, not against the implementation's own definitions.
-* Reproduce a suspected order deterministically, and keep the reproduction as a test.
+* Reproduce a suspected order deterministically. When the finding is fixed, keep the reproduction as a test. Record an accepted limit without a test, and do not assert it in a test that reaches its moment.
+* If the order can be reached only by holding a thread of pytest-xdist or execnet, such as the one that receives a worker's events, bring about by fault injection the state that pytest-waves reads at that moment, and let the rest happen for real, as the stage 4 tests drop a verdict and leave the workers as they are. Record what else differs from the real order and why that does not change what pytest-waves does.
 * In the report, give each error with the rule it breaks and a scenario, confirm or reject each decision that the stage report asks for, and where the user decides, give the options with a recommendation.
 
 ## When changing the documents

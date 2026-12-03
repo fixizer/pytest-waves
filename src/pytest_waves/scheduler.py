@@ -21,9 +21,10 @@ report until they have exited.  From then on, and already when a worker that
 waits with a test of a later wave has gone down, the scheduler writes no
 verdict, so no wave starts, and a test that the shutdown command releases
 without a verdict is neither run nor reported.  Nothing is sent to a worker
-that is shutting down.  For a worker that
-crashed, the scheduler names the test that pytest-xdist reports as failed: the
-test the worker was running, if its wave had started.
+that is shutting down, and a send that fails is taken as the worker having
+gone down.  For a worker that crashed, the scheduler names the test that
+pytest-xdist reports as failed: the test the worker was running, if it had
+started and its wave had started.
 """
 from __future__ import annotations
 
@@ -72,6 +73,8 @@ class WaveScheduling:
         self._current = 0
         #: Takes the reports and decides the verdicts.  Set by the first call of schedule.
         self._state: WaveState | None = None
+        #: The tests that a worker has started, by node id.  The controller tells the scheduler of each.
+        self._started: set[str] = set()
 
     @property
     def nodes(self) -> list[WorkerController]:
@@ -155,18 +158,32 @@ class WaveScheduling:
         """The test that pytest-xdist reports as failed if the worker goes down now, or None.
 
         That is the first item that the worker was sent and has not finished,
-        but only if the wave of that item has started.  A parked test has not
-        run, and the tests of a blocked wave do not run: a blocked wave has
+        but only if the worker has started it and its wave has started.  A
+        worker that goes down between two tests has received the next test
+        without starting it, and a parked test has not started either.  The
+        tests of a blocked wave start, but they do not run: a blocked wave has
         not started.  The controller reports an error for a worker that goes
         down with an error and has no crash item.
         """
         sent = self._sent.get(node)
         if not sent:
             return None
+        test = self._collections[node][sent[0]]
+        if test not in self._started:
+            return None  # the worker went down before it started the test, which never ran
         wave = self._wave[sent[0]]
         if wave > self._current or self._state.blocked_by(self.classification.waves[wave]) is not None:
             return None
-        return self._collections[node][sent[0]]
+        return test
+
+    def add_start(self, nodeid: str) -> None:
+        """Take the start of a test: a worker has begun to set it up.
+
+        A worker tells the controller of the start of a test before any event
+        of its going down, so the scheduler knows of it when it is asked for
+        the crash item.
+        """
+        self._started.add(nodeid)
 
     def remove_pending_tests_from_node(self, node: WorkerController, indices: Sequence[int]) -> None:
         """pytest-xdist calls this only after the steal command, which this scheduler does not send."""
@@ -252,7 +269,10 @@ class WaveScheduling:
         Nothing is sent to a worker that is shutting down: it has received the
         shutdown command or gone down, so it would never run an item sent
         now, and when a worker exits normally, pytest-xdist checks that it has
-        no item left.
+        no item left.  A send to a worker whose process has exited fails
+        before its flag is set, with OSError.  That is taken as the worker
+        having gone down: pytest-xdist handles that when it hears of it.  The
+        shutdown command does the same by itself.
         """
         sent = self._sent[node]
         if node.shutting_down or len(sent) == 2:
@@ -265,8 +285,13 @@ class WaveScheduling:
         if not rest:
             node.shutdown()
             return
-        sent.append(rest.pop(0))
-        node.send_runtest_some(sent[-1:])
+        item = rest[0]
+        try:
+            node.send_runtest_some([item])
+        except OSError:
+            return  # the worker has gone down
+        rest.remove(item)
+        sent.append(item)
 
     def _take_group(self) -> list[int]:
         """A group that no worker has taken, from the current wave or else from the nearest later wave.

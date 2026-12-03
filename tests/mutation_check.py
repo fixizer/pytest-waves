@@ -358,6 +358,12 @@ MUTATIONS = [
     ),
     # plugin.py: stops and crashes
     Mutation(
+        "controller does not tell the scheduler which tests have started",
+        "plugin.py",
+        "            self._scheduler.add_start(nodeid)\n",
+        "            pass\n",
+    ),
+    Mutation(
         "worker restart limit not set",
         "plugin.py",
         '                config.option.maxworkerrestart = "0"\n',
@@ -448,8 +454,17 @@ MUTATIONS = [
     Mutation(
         "tests of a group sent from the last",
         "scheduler.py",
-        "        sent.append(rest.pop(0))\n",
-        "        sent.append(rest.pop())\n",
+        "        item = rest[0]\n",
+        "        item = rest[-1]\n",
+    ),
+    Mutation(
+        "failed send to a worker that has gone down not caught",
+        "scheduler.py",
+        "        try:\n"
+        "            node.send_runtest_some([item])\n"
+        "        except OSError:\n"
+        "            return  # the worker has gone down\n",
+        "        node.send_runtest_some([item])\n",
     ),
     Mutation(
         "each worker gets its next item before the next worker gets a test",
@@ -573,12 +588,6 @@ MUTATIONS = [
         "        return None\n",
     ),
     Mutation(
-        "crash item returned for a parked test",
-        "scheduler.py",
-        "        if wave > self._current or self._state.blocked_by(",
-        "        if self._state.blocked_by(",
-    ),
-    Mutation(
         "crash item returned for a test of a blocked wave",
         "scheduler.py",
         " or self._state.blocked_by(self.classification.waves[wave]) is not None:\n",
@@ -587,8 +596,15 @@ MUTATIONS = [
     Mutation(
         "crash item is the last item the worker was sent, not the first",
         "scheduler.py",
-        "        return self._collections[node][sent[0]]\n",
-        "        return self._collections[node][sent[-1]]\n",
+        "        test = self._collections[node][sent[0]]\n",
+        "        test = self._collections[node][sent[-1]]\n",
+    ),
+    Mutation(
+        "crash item returned for a test that has not started",
+        "scheduler.py",
+        "        if test not in self._started:\n"
+        "            return None  # the worker went down before it started the test, which never ran\n",
+        "",
     ),
     # channel.py
     Mutation(

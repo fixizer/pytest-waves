@@ -267,6 +267,19 @@ class _Controller:
         if self._scheduler is not None:
             self._scheduler.add_report(report)
 
+    def pytest_runtest_logstart(self, nodeid: str, location: tuple[str, int | None, str]) -> None:
+        """Tell the scheduler that a worker has started a test.
+
+        pytest calls this hook before the setup of a test, and a worker sends
+        it on the same channel as any event of its going down, and before it.
+        So when the controller handles a worker that went down, the scheduler
+        knows whether the worker had started the first test it has not
+        finished.  In a sequential run, and in a run without the scheduler,
+        there is nothing to do.
+        """
+        if self._scheduler is not None:
+            self._scheduler.add_start(nodeid)
+
     @pytest.hookimpl(optionalhook=True)
     def pytest_testnodedown(self, node: WorkerController, error: object | None) -> None:
         """Report an error for a worker that went down with an error and has no crash item.
@@ -274,12 +287,12 @@ class _Controller:
         pytest-xdist reports the crash item of a worker that went down as
         failed, and asks the scheduler for it after this hook.  A worker that
         was not running a test of a wave that has started has none: it had
-        no item left, it waited with a test of a later wave, or it had the
-        tests of a blocked wave.  pytest-xdist then reports no failure, and
-        the run would end without the later waves as if it had passed.  So
-        the worker gets a failed collection report, as pytest-xdist gives a
-        worker that collected different tests.  A worker that exits normally
-        comes here with no error.
+        no item left, it waited with a test of a later wave, it had the tests
+        of a blocked wave, or it was between two tests.  pytest-xdist then
+        reports no failure, and the run would end without the later waves as
+        if it had passed.  So the worker gets a failed collection report, as
+        pytest-xdist gives a worker that collected different tests.  A worker
+        that exits normally comes here with no error.
         """
         if error is None or self._scheduler is None or self._scheduler.crash_item(node) is not None:
             return
