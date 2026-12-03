@@ -274,5 +274,5 @@ This section records, for each stage, what was verified during implementation fr
 
 **Release preparation, part 1** (2026-12-03)
 
-* The version range and CI (§3.4) were decided (open item 13): Python 3.11 or newer, pytest 9.0 or newer and pytest-xdist 3.8.0 or newer, without upper bounds. CI runs the functional tests with the lowest supported version, the latest version and the development version of pytest-xdist, as §3.4 recommended. The three versions are in plan §6, to which plan §8 refers. Every job passed on 2026-12-03; the versions each job ran with are in architecture §7.
+* The version range and CI (§3.4) were decided (open item 13): Python 3.11 or newer, pytest 9.0 or newer and pytest-xdist 3.8.0 or newer, without upper bounds. CI runs the functional tests with the lowest supported version, the latest version and the development version of pytest-xdist, as §3.4 recommended; since the decisions on the report of part 1, the latest version runs on every declared Python version as well. The three versions are in plan §6, to which plan §8 refers. Every job passed on 2026-12-03; the versions each job ran with are in architecture §7.
 * The lowest supported version of pytest-xdist is 3.8.0, so the path that sends configuration errors through the channel stays (§3.4; open item 11).
