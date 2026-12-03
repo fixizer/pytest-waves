@@ -1,0 +1,6 @@
+# The sdist carries the complete test suite, without bytecode and caches (open item 14 in
+# docs/design/pytest-waves-architecture-open-items.md).  Python writes bytecode only into
+# __pycache__ directories.
+graft tests
+prune tests/__pycache__
+prune tests/.pytest_cache
