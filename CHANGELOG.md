@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-03)
 
 - The first release of pytest-waves.
 - Supports Python 3.11 to 3.15 and pytest 9.0 or newer. pytest-xdist 3.8 or newer is optional and needed only for parallel runs.

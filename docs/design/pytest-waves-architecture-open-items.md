@@ -209,7 +209,10 @@ What was left out of the first release is recorded in items 3, 4, 5 and 10. Afte
 * Releases are published to PyPI from GitHub Actions with trusted publishing. No API token is created or stored anywhere: PyPI accepts an upload from the workflow `release.yml` of the repository fixizer/pytest-waves, run in the environment `pypi`, through a short-lived token that GitHub issues to that job.
 * Pushing a tag `v<version>` starts the release workflow, `.github/workflows/release.yml`. It runs the tests (the jobs of `tests.yml`, which it calls), builds the sdist and the wheel, runs the checks that CI can run (`twine check --strict`, and that the tag is `v` followed by the version in `pyproject.toml`), and then publishes. The publishing job runs in the GitHub environment `pypi`, whose required reviewer is the user, so an upload waits for one approval: PyPI does not let a version be uploaded twice.
 * No dry run on TestPyPI. The packaging checks of plan §6 already check what is uploaded, including how the README renders, and a wrong trusted-publishing setup only makes the upload fail.
+* The environment `pypi` allows deployments only from tags matching `v*` (decided on 2026-12-03, when it was set up), so that no run from a branch can reach the upload. Administrators cannot bypass its protection rules (decided the same day), so every upload waits for the approval. Plan §8 records all its settings.
 * Rejected alternatives
   * Uploading with twine and an API token. The token has to be stored and renewed, and the upload is a manual step outside the repository.
   * A dry run on TestPyPI first. It needs a second account and a second publisher registration, for what the packaging checks already cover.
   * Publishing without an approval. A tag pushed by mistake would publish a version that cannot be uploaded again.
+  * No tag restriction on the environment `pypi` (2026-12-03). The approval would be the only guard.
+  * Letting administrators bypass the protection rules of `pypi` (2026-12-03). With one administrator who is also the reviewer, it gives nothing that the approval does not, but it leaves a way to upload without it.
