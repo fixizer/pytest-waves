@@ -76,4 +76,4 @@ pytest --waves-plan  # print waves, groups and tests without running them
 
 ## Requirements
 
-pytest-xdist is optional and needed only for parallel runs. Supported versions of Python, pytest and pytest-xdist are fixed at release.
+Python 3.11 to 3.15 and pytest 9.0+. pytest-xdist 3.8+ is optional and needed only for parallel runs.
