@@ -797,7 +797,7 @@ MUTATIONS = [
         "    if len(marker.args) != 1 or not isinstance(marker.args[0], str):",
     ),
     Mutation(
-        "wave_group marker with a name and a keyword accepted",
+        "wave_group marker with a name and a keyword other than stop_on_failure accepted",
         "classify.py",
         "    elif len(marker.args) == 1 and not keywords and isinstance(marker.args[0], str):\n"
         '        return "name"',
