@@ -56,10 +56,10 @@ Every step is required.
 1. Before changing anything, find every place that states the same thing. Search the whole repository; the concept document, the architecture document, the open items list, the README and the scripts are only examples. A list of places in the request does not replace this search.
 2. After the change, run the following. All of them must pass.
    * `python docs/design/check_docs.py`: the references and quotations between the documents.
-   * `python docs/design/verify_interface.py`: the README's line count, public names and examples, and the names used in the design documents.
+   * `python docs/design/verify_interface.py`: the README's public names and examples, and the names used in the design documents.
    * `python docs/design/verify_order_hook.py`: the rules of the sequential run.
    * `python -m pytest`, when the README changed: a test runs the README's example with the plugin.
-3. Keep the README at 80 lines or fewer. The architecture document has no line limit, but write in it only what has a basis (a concept section or an open item number).
+3. The README describes what pytest-waves does, the whole public interface (every setting, marker and option, with its rules), what it does not do, the supported versions and how to install it, and nothing internal. Write in it only what a user needs, and change an existing sentence rather than add one where that is enough. Neither the README nor the architecture document has a line limit (section 7 of the plan document); write in the architecture document only what has a basis (a concept section or an open item number).
 4. Do not delete reversed decisions or rejected alternatives. Keep them in the open items list.
 
 When a new procedure (an order of steps, a script, a verification method) comes up, document it and keep it in the repository.
