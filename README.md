@@ -10,7 +10,7 @@ pytest-waves arranges tests into **waves** and **groups**:
 
 ## Usage
 
-Declare the waves in any configuration file that pytest reads:
+Declare the waves in any configuration file that pytest reads (in `pytest.ini`, `tox.ini` and `setup.cfg`, separate the names with spaces, as in `waves = install web cleanup`):
 
 ```toml
 # pyproject.toml
@@ -50,7 +50,7 @@ pytest --waves-plan  # print waves, groups and tests without running them
 - A failed wave blocks every later wave unless it is listed in `waves_continue_on_failure`. Blocked tests are reported as skipped; the reason names the failed wave that caused the block.
 - A failure does not stop the current wave. Use pytest's `-x` or `--maxfail` to stop early.
 - Results and the exit code stay pytest's own. Continuing after a failed wave does not turn the failure into a success.
-- Without `wave_group`, tests are grouped by module. With `by="class"`, functions outside a class are grouped by module. With `by="function"`, the parametrized cases of one function form one group.
+- Without `wave_group`, tests are grouped by module. With `by="class"`, functions outside a class are grouped by module, and the tests of a nested class are grouped by the class that directly contains them. With `by="function"`, the parametrized cases of one function form one group.
 - With `-k`, `-m` or node ids the rules still apply. A wave without selected tests counts as passed unless it is blocked.
 - Configuration errors stop the run during collection: a wave name declared twice, an undeclared wave name (in a marker, `waves_default` or `waves_continue_on_failure`), a test without a wave while `waves_default` is unset, or marker arguments in a form not shown above.
 

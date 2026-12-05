@@ -60,6 +60,6 @@ Every step is required.
    * `python docs/design/verify_order_hook.py`: the rules of the sequential run.
    * `python -m pytest`, when the README changed: a test runs the README's example with the plugin.
 3. The README describes what pytest-waves does, the whole public interface (every setting, marker and option, with its rules), what it does not do, the supported versions and how to install it, and nothing internal. Write in it only what a user needs, and change an existing sentence rather than add one where that is enough. Neither the README nor the architecture document has a line limit (section 7 of the plan document); write in the architecture document only what has a basis (a concept section or an open item number).
-4. Do not delete reversed decisions or rejected alternatives. Keep them in the open items list.
+4. Do not delete reversed decisions or rejected alternatives. Keep them in the open items list; those about how the documents are written and kept (such as line limits or the repository layout) are kept in the plan document.
 
 When a new procedure (an order of steps, a script, a verification method) comes up, document it and keep it in the repository.
