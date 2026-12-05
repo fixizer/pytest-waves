@@ -27,6 +27,7 @@ CLASSIFICATION = Classification(
         "test_a.py::TestA::test_a2[a::b]": Group("web", "class", "test_a.py::TestA"),
         'tests/test_ü.py::test_b1["quoted" \\ name]': Group("web", "name", "데이터베이스"),
     },
+    stops=frozenset({Group("web", "class", "test_a.py::TestA"), Group("web", "name", "데이터베이스")}),
 )
 
 
@@ -43,8 +44,8 @@ def test_classification_arrives_as_it_was_written(channel):
     read = Channel(channel.directory).read_classification(0)
 
     assert read == CLASSIFICATION
-    assert (type(read.waves), type(read.continue_on_failure)) == (tuple, frozenset)
-    assert all(type(group) is Group for group in read.groups.values())
+    assert (type(read.waves), type(read.continue_on_failure), type(read.stops)) == (tuple, frozenset, frozenset)
+    assert all(type(group) is Group for group in [*read.groups.values(), *read.stops])
     # The tests keep the order in which the worker wrote them.
     assert list(read.groups) == list(CLASSIFICATION.groups)
 
@@ -159,7 +160,7 @@ TESTS = """
     import pytest
 
 
-    @pytest.mark.wave_group("database")
+    @pytest.mark.wave_group("database", stop_on_failure=True)
     def test_1():
         pass
 
@@ -176,6 +177,7 @@ CLASSIFIED = Classification(
         "test_a.py::test_1": Group("web", "name", "database"),
         "test_a.py::test_2": Group("install", "module", "test_a.py"),
     },
+    stops=frozenset({Group("web", "name", "database")}),
 )
 #: The configuration error in TESTS when no default wave is set.
 NO_DEFAULT = "[pytest]\nwaves = install\n"

@@ -6,7 +6,9 @@ docs/design/pytest-waves-architecture.md).  The directory is on the
 controller's machine, so the workers have to run on that machine as well.
 
 The channel carries the result of each worker's collection to the controller:
-its classification, or the configuration error it found.  From the controller
+its classification, or the configuration error it found.  The classification
+names the groups that stop at their first failure, which the scheduler needs to
+tell the tests that such a stop skips from a crash item.  From the controller
 it carries to the workers the verdict for each wave.
 """
 from __future__ import annotations
@@ -61,6 +63,7 @@ class Channel:
             "waves": classification.waves,
             "continue_on_failure": sorted(classification.continue_on_failure),
             "groups": classification.groups,
+            "stops": sorted(classification.stops),
         }
         self._write(self._classification(worker), value)
 
@@ -83,7 +86,8 @@ class Channel:
         if "error" in value:
             raise pytest.UsageError(value["error"])
         groups = {nodeid: Group(*group) for nodeid, group in value["groups"].items()}
-        return Classification(tuple(value["waves"]), frozenset(value["continue_on_failure"]), groups)
+        stops = frozenset(Group(*group) for group in value["stops"])
+        return Classification(tuple(value["waves"]), frozenset(value["continue_on_failure"]), groups, stops)
 
     def write_verdict(self, wave: int, blocked_by: str | None) -> None:
         """Put the verdict for ``wave`` into the channel.

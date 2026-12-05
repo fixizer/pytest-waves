@@ -24,7 +24,7 @@ without a verdict is neither run nor reported.  Nothing is sent to a worker
 that is shutting down, and a send that fails is taken as the worker having
 gone down.  For a worker that crashed, the scheduler names the test that
 pytest-xdist reports as failed: the test the worker was running, if it had
-started and its wave had started.
+started, its wave had started and the stop of its group did not skip it.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ import pytest
 
 from pytest_waves.channel import Channel
 from pytest_waves.classify import Classification, Group
-from pytest_waves.state import WaveState
+from pytest_waves.state import WaveState, counts_as_failure
 
 if TYPE_CHECKING:
     from xdist.workermanage import WorkerController
@@ -75,6 +75,8 @@ class WaveScheduling:
         self._state: WaveState | None = None
         #: The tests that a worker has started, by node id.  The controller tells the scheduler of each.
         self._started: set[str] = set()
+        #: For each group that stops at its first failure and has had one: the node id of its first failed test.
+        self._stopped: dict[Group, str] = {}
 
     @property
     def nodes(self) -> list[WorkerController]:
@@ -131,9 +133,14 @@ class WaveScheduling:
 
         A worker sends all the reports of a test before the event that the
         test has finished.  So when the last test of a wave has finished, the
-        wave state has every report of the wave.
+        wave state has every report of the wave.  The first failed test of a
+        group that stops at its first failure is noted as well, for the crash
+        item: the worker that runs the group skips the tests after it.
         """
-        self._state.add_report(self.classification.groups[report.nodeid].wave, report)
+        group = self.classification.groups[report.nodeid]
+        self._state.add_report(group.wave, report)
+        if group in self.classification.stops and counts_as_failure(report):
+            self._stopped.setdefault(group, report.nodeid)
 
     def mark_test_complete(self, node: WorkerController, item_index: int, duration: float = 0) -> None:
         """A worker has finished a test: its reports have all arrived."""
@@ -167,8 +174,12 @@ class WaveScheduling:
         worker that goes down between two tests has received the next test
         without starting it, and a parked test has not started either.  The
         tests of a blocked wave start, but they do not run: a blocked wave has
-        not started.  The controller reports an error for a worker that goes
-        down with an error and has no crash item.
+        not started.  Nor does a test that the stop of its group skips: a
+        later test of a stopping group whose first failed test is another
+        one.  The failed test itself was running.  The reports of a test reach
+        the controller before the worker starts its next test, so the first
+        failure of the group is known by then.  The controller reports an
+        error for a worker that goes down with an error and has no crash item.
         """
         sent = self._sent.get(node)
         if not sent:
@@ -179,6 +190,8 @@ class WaveScheduling:
         wave = self._wave[sent[0]]
         if wave > self._current or self._state.blocked_by(self.classification.waves[wave]) is not None:
             return None
+        if self._stopped.get(self.classification.groups[test], test) != test:
+            return None  # the stop of its group skipped the test, which never ran
         return test
 
     def add_start(self, nodeid: str) -> None:

@@ -483,6 +483,44 @@ def test_test_that_has_a_next_item_but_no_verdict_is_an_error(pytester, run, ver
     result.stdout.fnmatch_lines(["ERROR test_b.py::test_b1 - *wave 'b' has no verdict*"])
 
 
+def test_missing_verdict_is_an_error_before_the_stop_of_the_group(pytester, run, verdict_for_b_lost):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            def test_a():
+                pass
+        """,
+        test_b="""
+            import pytest
+
+            pytestmark = [pytest.mark.wave("b"), pytest.mark.wave_group(by="module", stop_on_failure=True)]
+
+
+            def test_b1():
+                pass
+
+
+            def test_b2():
+                pass
+
+
+            def test_b3():
+                pass
+        """,
+    )
+
+    result = run("-n", "1")
+
+    # The error of test_b1 stops its group, but test_b2 has no verdict either.  That is checked
+    # first, so test_b2 is an error as well, not a test that the stop skips: the stop does not hide
+    # a malfunction.
+    assert result.outcomes == {"test_a.py::test_a": "passed", "test_b.py::test_b1": "error", "test_b.py::test_b2": "error"}
+
+
 def test_test_released_without_a_verdict_is_left_out_before_other_runtest_hooks(pytester, run, verdict_for_b_lost):
     pytester.makeini("[pytest]\nwaves = a b\n")
     pytester.makepyfile(
@@ -777,6 +815,16 @@ END_THE_WORKER_OF_B1 = """
             os._exit(1)
 """
 
+#: Ends the worker that runs test_stopped with an error, in the teardown of that test.
+END_THE_WORKER_OF_STOPPED = """
+    import os
+
+
+    def pytest_runtest_teardown(item):
+        if item.nodeid == "test_1.py::test_stopped":
+            os._exit(1)
+"""
+
 #: Runs in which a worker goes down with an error and has no crash item, that is, no test of a wave
 #: that has started: the project, the test that the worker reported last and the outcomes.
 WITHOUT_A_CRASH_ITEM = [
@@ -887,6 +935,33 @@ WITHOUT_A_CRASH_ITEM = [
         {"test_1.py::test_fail": "failed", "test_2.py::test_b1": "skipped"},
         id="handling a blocked wave",
     ),
+    # test_fail stops its group.  The worker skips test_stopped and ends with an error in its
+    # teardown.  test_stopped never ran, like a test of a blocked wave, so it is no crash item.
+    pytest.param(
+        {
+            "conftest": END_THE_WORKER_OF_STOPPED,
+            "test_1": """
+                import pytest
+
+                pytestmark = [pytest.mark.wave("a"), pytest.mark.wave_group(by="module", stop_on_failure=True)]
+
+
+                def test_fail():
+                    assert False
+
+
+                def test_stopped():
+                    pass
+
+
+                def test_after():
+                    pass
+            """,
+        },
+        "test_1.py::test_stopped",
+        {"test_1.py::test_fail": "failed", "test_1.py::test_stopped": "skipped"},
+        id="handling a test that the stop of its group skips",
+    ),
 ]
 
 
@@ -904,6 +979,80 @@ def test_worker_that_goes_down_without_a_crash_item_gets_an_error(pytester, run,
     assert result.outcomes == outcomes
     assert result.collection_errors == [result.worker_of(down)]
     assert len(result.workers) == 2
+
+
+#: Groups in which test_fail fails and the worker then goes down in a test of the same group.
+CRASH_AFTER_A_FAILURE = [
+    # test_fail stops its group, and its worker goes down in the teardown of test_fail, after the
+    # report of its failure.  test_fail was running, so it is the crash item.  test_pass comes first,
+    # so that the failure, not the first report of the group, is what counts.
+    pytest.param(
+        """
+        import os
+
+        import pytest
+
+        pytestmark = [pytest.mark.wave("a"), pytest.mark.wave_group(by="module", stop_on_failure=True)]
+
+
+        @pytest.fixture
+        def ends_the_worker_in_its_teardown():
+            yield
+            os._exit(1)
+
+
+        def test_pass():
+            pass
+
+
+        def test_fail(ends_the_worker_in_its_teardown):
+            assert False
+
+
+        def test_stopped():
+            pass
+        """,
+        "test_1.py::test_fail",
+        {"test_1.py::test_pass": "passed", "test_1.py::test_fail": "failed, failed"},
+        id="in the teardown of the test that stopped its group",
+    ),
+    # The group does not stop, so test_crash runs after test_fail, and is the crash item when it
+    # ends its worker.
+    pytest.param(
+        """
+        import os
+
+        import pytest
+
+        pytestmark = pytest.mark.wave("a")
+
+
+        def test_fail():
+            assert False
+
+
+        def test_crash():
+            os._exit(1)
+        """,
+        "test_1.py::test_crash",
+        {"test_1.py::test_fail": "failed", "test_1.py::test_crash": "failed"},
+        id="in a group that does not stop",
+    ),
+]
+
+
+@pytest.mark.parametrize("source, crash_item, outcomes", CRASH_AFTER_A_FAILURE)
+def test_worker_crash_after_a_failure_of_its_group_fails_the_test_it_was_running(pytester, run, source, crash_item, outcomes):
+    pytester.makeini("[pytest]\nwaves = a\n")
+    pytester.makepyfile(test_1=source)
+
+    result = run("-n", "2")
+
+    # pytest-xdist reports the crash item as failed, so no error is reported for the worker.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == outcomes
+    assert result.collection_errors == []
+    result.stdout.fnmatch_lines([f"*worker 'gw*' crashed while running '{crash_item}'*"])
 
 
 #: A conftest file in which each worker notes its process id when it starts and each test leaves a file when it runs.

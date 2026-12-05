@@ -3,6 +3,8 @@
 It registers the options, the settings and the markers, puts the tests in wave
 order, skips the tests of blocked waves and prints the plan.  This is the
 sequential run, stage 1 of section 7 in docs/design/pytest-waves-architecture.md.
+A group that stops at its first failure (stage 6) has its remaining tests
+skipped by the process that runs it, a worker as well as a sequential run.
 
 In the parallel run with pytest-xdist, stages 2 to 5, the workers put their
 classification into the channel, and if they found a configuration error,
@@ -24,7 +26,7 @@ import pytest
 from pytest_waves.channel import Channel, Verdict
 from pytest_waves.classify import Classification, Group, classify
 from pytest_waves.scheduler import WaveScheduling
-from pytest_waves.state import WaveState
+from pytest_waves.state import WaveState, counts_as_failure
 
 if TYPE_CHECKING:
     from xdist.workermanage import WorkerController
@@ -47,7 +49,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--no-waves",
         action="store_true",
         default=False,
-        help="Turn pytest-waves off: no ordering, distribution, blocking or configuration errors.",
+        help="Turn pytest-waves off: no ordering, distribution, blocking, stopping or configuration errors.",
     )
     parser.addini("waves", "Wave names in run order.", type="args", default=[])
     parser.addini("waves_default", "Wave of the tests without a wave marker.", type="string", default="")
@@ -63,8 +65,9 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "wave(name): put the test in the wave of this name.")
     config.addinivalue_line(
         "markers",
-        "wave_group(name=None, *, by=None): put the test in the group of this name, "
-        'or group the tests by="module" (the default), "class" or "function".',
+        "wave_group(name=None, *, by=None, stop_on_failure=False): put the test in the group of this name, "
+        'or group the tests by="module" (the default), "class" or "function"; '
+        "with stop_on_failure=True, the rest of the group is skipped after its first failure.",
     )
     # The plan comes from a sequential run, even when pytest-xdist is asked to
     # distribute the tests.  pytest-xdist creates its distributed session in a
@@ -86,9 +89,10 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 class _Run:
-    """Ordering and blocking in a process that collects the tests and runs them.
+    """Ordering, blocking and the stop of groups in a process that collects the tests and runs them.
 
-    That is the sequential run, or one worker of a parallel run.
+    That is the sequential run, or one worker of a parallel run.  One worker
+    runs the whole of a group, so the stop of a group is kept here.
     """
 
     def __init__(self, config: pytest.Config) -> None:
@@ -103,6 +107,8 @@ class _Run:
         #: The worker number of this process in a parallel run.  None in every other process.
         self.worker: int | None = None if workerinput is None else workerinput[_WORKER]
         self._channel = None if workerinput is None else Channel(workerinput[_CHANNEL])
+        #: The groups of this process that have stopped, each with the node id of its first failed test.
+        self._stopped: dict[Group, str] = {}
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_collection_finish(self, session: pytest.Session) -> None:
@@ -153,13 +159,15 @@ class _Run:
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_setup(self, item: pytest.Item) -> None:
-        """Skip a test of a blocked wave before any of its fixtures are set up.
+        """Skip a test of a blocked wave, or of a stopped group, before any of its fixtures are set up.
 
         In a sequential run the tests are in wave order, so the waves before
         this one have finished, and the wave state gives the verdict.  A
         worker reads it from the channel.  If the verdict is not there, the
         test has a next item (see pytest_runtest_protocol): something is
         broken, and the test is reported as an error instead of being run.
+        Only then comes the stop of the group, so that it hides neither that
+        error nor the reason of a block.
         """
         wave = self._wave(item.nodeid)
         if wave is None:
@@ -174,11 +182,27 @@ class _Run:
             cause = verdict.blocked_by
         if cause is not None:
             pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")
+        group = self.classification.groups[item.nodeid]
+        if group in self._stopped:
+            pytest.skip(f"group {group.key!r} is stopped: {self._stopped[group]} failed")
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
-        wave = self._wave(report.nodeid)
-        if wave is not None and self._state is not None:
-            self._state.add_report(wave, report)
+        """Take a report of a test that this process runs, for the wave state and for the stop of its group.
+
+        pytest makes the reports of a test, those of its teardown included,
+        before the next test starts, and calls this hook with them in the
+        process that runs the test.  So a worker knows of every earlier
+        failure in the groups it runs.  The controller of a parallel run gets
+        the reports of the workers here as well, but it has no classification
+        of its own and does nothing with them.
+        """
+        group = self.classification.groups.get(report.nodeid) if self.classification is not None else None
+        if group is None:
+            return
+        if self._state is not None:
+            self._state.add_report(group.wave, report)
+        if group in self.classification.stops and counts_as_failure(report):
+            self._stopped.setdefault(group, report.nodeid)
 
     def _wave(self, nodeid: str) -> str | None:
         if self.classification is None:
@@ -359,5 +383,5 @@ def _plan(classification: Classification, items: Sequence[pytest.Item]) -> Itera
             if group is not None and group.wave == wave:
                 tests.setdefault(group, []).append(item.nodeid)
         for group, nodeids in tests.items():
-            yield f"  group {group.key}"
+            yield f"  group {group.key} (stop on failure)" if group in classification.stops else f"  group {group.key}"
             yield from (f"    {nodeid}" for nodeid in nodeids)

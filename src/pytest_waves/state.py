@@ -1,12 +1,23 @@
 """Wave state: takes the test reports and gives the verdict for each wave.
 
-Section 2 of docs/design/pytest-waves-architecture.md.
+Section 2 of docs/design/pytest-waves-architecture.md.  The test of whether a
+report counts as a failure is kept here, and the stop of a group uses it as
+well (open item 17).
 """
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 
 import pytest
+
+
+def counts_as_failure(report: pytest.TestReport) -> bool:
+    """Whether the report makes its wave fail, and stops a group that stops at its first failure.
+
+    A failed report counts, whether it comes from setup, call or teardown.
+    Reports of skips and expected failures do not count as failed.
+    """
+    return report.failed
 
 
 class WaveState:
@@ -19,12 +30,8 @@ class WaveState:
         self._verdicts: list[str | None] = []
 
     def add_report(self, wave: str, report: pytest.TestReport) -> None:
-        """Take a report of a test of ``wave``.
-
-        A failed report makes the wave fail, whether it comes from setup, call
-        or teardown.  Reports of skips and expected failures do not count as failed.
-        """
-        if report.failed:
+        """Take a report of a test of ``wave``: one that counts as a failure makes the wave fail."""
+        if counts_as_failure(report):
             self._failed.add(wave)
 
     def blocked_by(self, wave: str) -> str | None:

@@ -62,7 +62,7 @@ def pytest_addoption(parser):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "wave(name): put the test in a wave")
-    config.addinivalue_line("markers", "wave_group(name=None, *, by=None): put the test in a group")
+    config.addinivalue_line("markers", "wave_group(name=None, *, by=None, stop_on_failure=False): put the test in a group")
 
 
 def pytest_report_header(config):

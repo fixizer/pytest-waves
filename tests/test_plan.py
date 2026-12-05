@@ -86,6 +86,31 @@ def test_plan_shows_the_selected_tests_only(run, project):
     }
 
 
+def test_plan_shows_which_groups_stop_at_their_first_failure(pytester, run):
+    pytester.makeini("[pytest]\nwaves = install web\nwaves_default = web\n")
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+            pytestmark = pytest.mark.wave_group(by="module", stop_on_failure=True)
+
+
+            def test_a1():
+                pass
+        """,
+        test_b="""
+            def test_b1():
+                pass
+        """,
+    )
+
+    # As each wave says whether it continues on failure, each group says whether it stops.
+    assert run("--waves-plan").plan == {
+        "install": [],
+        "web": [("test_a.py (stop on failure)", ["test_a.py::test_a1"]), ("test_b.py", ["test_b.py::test_b1"])],
+    }
+
+
 def test_plan_runs_no_test(run, project):
     result = run("--waves-plan")
 

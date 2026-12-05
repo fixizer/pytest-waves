@@ -1,6 +1,6 @@
 """Configuration (architecture section 6, "Configuration").
 
-The four configuration errors end the run during collection.  A run that uses
+The six configuration errors end the run during collection.  A run that uses
 no setting and no marker is left alone, and so is every run with --no-waves.
 
 In a parallel run the workers collect the tests.  Each of them finds the
@@ -76,7 +76,17 @@ WRONG_FORM = {
         'wave_group(by="clas")',
         'wave_group("database", by="class")',
         'wave_group(by="class", scope="module")',
+        "wave_group(stop_on_failure=True)",
+        'wave_group("database", stop_on_failure=1)',
+        'wave_group(by="class", stop_on_failure="yes")',
+        'wave_group("database", by="class", stop_on_failure=True)',
     ]
+}
+
+#: A group by function does not stop, whatever the value of the keyword.
+STOP_BY_FUNCTION = {
+    marker: (DECLARED, marked(marker), [TEST, 'by="function"', "stop_on_failure"])
+    for marker in ['wave_group(by="function", stop_on_failure=True)', 'wave_group(by="function", stop_on_failure=False)']
 }
 
 
@@ -89,6 +99,7 @@ WRONG_FORM = {
             ("undeclared wave", UNDECLARED_WAVE),
             ("no wave", NO_WAVE),
             ("wrong form", WRONG_FORM),
+            ("stop_on_failure with by=function", STOP_BY_FUNCTION),
         ]
         for name, case in cases.items()
     ],
@@ -104,6 +115,96 @@ def test_configuration_error_ends_the_run_during_collection(pytester, run, ini, 
     # The error is reported once.  It names the test or the setting and what is wrong with it.
     assert len(result.errors) == 1
     assert all(part in result.errors[0] for part in message), result.errors[0]
+
+
+#: Two tests of one group that disagree on stop_on_failure: test_one has it, test_two has not.
+DISAGREE = {
+    "a closer marker without the keyword": """
+        import pytest
+
+        pytestmark = pytest.mark.wave_group(by="module", stop_on_failure=True)
+
+
+        def test_one():
+            pass
+
+
+        @pytest.mark.wave_group(by="module")
+        def test_two():
+            pass
+    """,
+    "a test without a marker": """
+        import pytest
+
+
+        @pytest.mark.wave_group(by="module", stop_on_failure=True)
+        def test_one():
+            pass
+
+
+        def test_two():
+            pass
+    """,
+    "False on one test": """
+        import pytest
+
+
+        @pytest.mark.wave_group("database", stop_on_failure=True)
+        def test_one():
+            pass
+
+
+        @pytest.mark.wave_group("database", stop_on_failure=False)
+        def test_two():
+            pass
+    """,
+}
+
+
+@pytest.mark.parametrize("source", DISAGREE.values(), ids=list(DISAGREE))
+def test_tests_of_one_group_that_disagree_on_stop_on_failure_end_the_run(pytester, run, source):
+    pytester.makeini(DECLARED)
+    pytester.makepyfile(test_it=source)
+
+    result = run()
+
+    # The error names a test that has the keyword and one that has not.  Picking either value
+    # would be a silent guess, as with a wave declared twice.
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert result.order == []
+    assert len(result.errors) == 1
+    assert all(part in result.errors[0] for part in ["test_it.py::test_one", "test_it.py::test_two", "stop_on_failure"])
+    # Only the selected tests count.
+    assert run("-k", "test_one").ret == pytest.ExitCode.OK
+
+
+def test_tests_of_a_named_group_must_agree_across_modules(pytester, run):
+    pytester.makeini(DECLARED)
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave_group("database", stop_on_failure=True)
+            def test_a1():
+                pass
+        """,
+        test_b="""
+            import pytest
+
+
+            @pytest.mark.wave_group("database")
+            def test_b1():
+                pass
+        """,
+    )
+
+    result = run()
+
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert len(result.errors) == 1
+    assert "test_a.py::test_a1" in result.errors[0] and "test_b.py::test_b1" in result.errors[0]
+    assert run("test_a.py").ret == pytest.ExitCode.OK
 
 
 PLAIN_A = """

@@ -1,0 +1,311 @@
+"""Stopping a group at its first failure (architecture section 6, "Stopping a group"; open item 17).
+
+A group whose tests have stop_on_failure=True stops once one of its tests
+fails or errors, in setup, call or teardown: its remaining tests are reported
+as skipped, before their fixtures are set up, and the reason names the failed
+test.  Skips and expected failures do not stop it.  The other groups and the
+waves go on as before, and a group with the same key in another wave is a
+group of its own.  The stop follows the selected tests in the order in which
+they run.
+
+The tests here hold in both ways of running: one worker runs the whole group,
+and the stop is kept in the process that runs it.
+"""
+from __future__ import annotations
+
+import pytest
+
+pytestmark = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
+
+#: The marker that makes the group of a module stop at its first failure.
+STOPS = 'pytest.mark.wave_group(by="module", stop_on_failure=True)'
+
+
+def stopped(group: str, failed: str) -> str:
+    """The reason of a test that the stop of its group skips."""
+    return f"group {group!r} is stopped: {failed} failed"
+
+
+def test_group_stops_at_its_first_failure_and_the_others_go_on(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makepyfile(
+        test_a=f"""
+            import pathlib
+
+            import pytest
+
+            pytestmark = [pytest.mark.wave("a"), {STOPS}]
+
+
+            @pytest.fixture
+            def touched():
+                pathlib.Path(__file__).with_name("fixture_ran").touch()
+
+
+            def test_1():
+                pass
+
+
+            def test_2():
+                assert False
+
+
+            def test_3(touched):
+                pass
+
+
+            def test_4():
+                pass
+        """,
+        test_c="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("a")
+
+
+            def test_1():
+                assert False
+
+
+            def test_2():
+                pass
+        """,
+        test_d=f"""
+            import pytest
+
+            pytestmark = [pytest.mark.wave("b"), {STOPS}]
+
+
+            def test_later():
+                pass
+        """,
+    )
+
+    result = run()
+
+    # test_2 stops its group: the tests after it are skipped, and the reason names it.  The group of
+    # test_c does not stop, so its second test runs.  Wave a fails as it does without a stop and
+    # blocks wave b, whose test keeps the block as its reason.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {
+        "test_a.py::test_1": "passed",
+        "test_a.py::test_2": "failed",
+        "test_a.py::test_3": "skipped",
+        "test_a.py::test_4": "skipped",
+        "test_c.py::test_1": "failed",
+        "test_c.py::test_2": "passed",
+        "test_d.py::test_later": "skipped",
+    }
+    assert result.skip_reasons == {
+        "test_a.py::test_3": stopped("test_a.py", "test_a.py::test_2"),
+        "test_a.py::test_4": stopped("test_a.py", "test_a.py::test_2"),
+        "test_d.py::test_later": "wave 'b' is blocked: wave 'a' failed",
+    }
+    # A test that the stop skips is skipped before its fixtures are set up.
+    assert not (pytester.path / "fixture_ran").exists()
+
+
+@pytest.mark.parametrize("phase, outcome", [("setup", "error"), ("teardown", "passed, error")])
+def test_error_in_setup_or_teardown_stops_the_group(pytester, run, phase, outcome):
+    pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
+    setup, teardown = ("assert False", "pass") if phase == "setup" else ("pass", "assert False")
+    pytester.makepyfile(
+        test_a=f"""
+            import pytest
+
+            pytestmark = {STOPS}
+
+
+            @pytest.fixture
+            def resource():
+                {setup}
+                yield
+                {teardown}
+
+
+            def test_1(resource):
+                pass
+
+
+            def test_2():
+                pass
+        """
+    )
+
+    result = run()
+
+    assert result.outcomes == {"test_a.py::test_1": outcome, "test_a.py::test_2": "skipped"}
+    assert result.skip_reasons == {"test_a.py::test_2": stopped("test_a.py", "test_a.py::test_1")}
+
+
+@pytest.mark.parametrize("first, outcome", [('pytest.skip("not now")', "skipped"), ('pytest.xfail("known")', "xfailed")])
+def test_skip_and_xfail_do_not_stop_the_group(pytester, run, first, outcome):
+    pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
+    pytester.makepyfile(
+        test_a=f"""
+            import pytest
+
+            pytestmark = {STOPS}
+
+
+            def test_1():
+                {first}
+
+
+            def test_2():
+                pass
+        """
+    )
+
+    result = run()
+
+    assert result.outcomes == {"test_a.py::test_1": outcome, "test_a.py::test_2": "passed"}
+
+
+def test_stop_reaches_the_whole_group_and_no_group_of_another_wave(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\nwaves_continue_on_failure = a\n")
+    chain = 'pytest.mark.wave_group("chain", stop_on_failure=True)'
+    pytester.makepyfile(
+        test_n1=f"""
+            import pytest
+
+            pytestmark = [pytest.mark.wave("a"), {chain}]
+
+
+            def test_1():
+                pass
+
+
+            def test_2():
+                assert False
+        """,
+        test_n2=f"""
+            import pytest
+
+            pytestmark = [pytest.mark.wave("a"), {chain}]
+
+
+            def test_3():
+                pass
+
+
+            def test_4():
+                pass
+        """,
+        test_n3=f"""
+            import pytest
+
+            pytestmark = [pytest.mark.wave("b"), {chain}]
+
+
+            def test_5():
+                pass
+
+
+            def test_6():
+                pass
+        """,
+    )
+
+    result = run()
+
+    # The group "chain" of wave a spans two modules, and the stop reaches all of it.  The group of
+    # the same name in wave b is another group: wave a continues on failure, and that group runs.
+    assert result.outcomes == {
+        "test_n1.py::test_1": "passed",
+        "test_n1.py::test_2": "failed",
+        "test_n2.py::test_3": "skipped",
+        "test_n2.py::test_4": "skipped",
+        "test_n3.py::test_5": "passed",
+        "test_n3.py::test_6": "passed",
+    }
+    assert set(result.skip_reasons.values()) == {stopped("chain", "test_n1.py::test_2")}
+
+
+def test_parametrized_cases_are_tests_of_their_group(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave_group(by="class", stop_on_failure=True)
+            class TestSteps:
+                @pytest.mark.parametrize("n", [1, 2])
+                def test_case(self, n):
+                    assert n != 1
+
+                def test_after(self):
+                    pass
+        """
+    )
+
+    result = run()
+
+    failed = "test_a.py::TestSteps::test_case[1]"
+    assert result.outcomes == {
+        failed: "failed",
+        "test_a.py::TestSteps::test_case[2]": "skipped",
+        "test_a.py::TestSteps::test_after": "skipped",
+    }
+    assert set(result.skip_reasons.values()) == {stopped("test_a.py::TestSteps", failed)}
+
+
+GROUP_OF_FOUR = f"""
+    import os
+
+    import pytest
+
+    pytestmark = {STOPS}
+
+
+    def test_1():
+        assert not os.environ.get("FAIL_1")
+
+
+    def test_2():
+        pass
+
+
+    def test_3():
+        assert not os.environ.get("FAIL_3")
+
+
+    def test_4():
+        pass
+"""
+T1, T2, T3, T4 = (f"test_a.py::test_{n}" for n in range(1, 5))
+
+
+def test_test_that_is_not_selected_does_not_stop_the_group(pytester, run, monkeypatch):
+    pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
+    pytester.makepyfile(test_a=GROUP_OF_FOUR)
+    monkeypatch.setenv("FAIL_1", "1")
+
+    assert run().outcomes == {T1: "failed", T2: "skipped", T3: "skipped", T4: "skipped"}
+    assert run("-k", "not test_1").outcomes == {T2: "passed", T3: "passed", T4: "passed"}
+
+
+def test_stop_follows_the_order_in_which_the_tests_run(pytester, run, monkeypatch):
+    pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
+    pytester.makepyfile(test_a=GROUP_OF_FOUR)
+    monkeypatch.setenv("FAIL_3", "1")
+    assert run().outcomes == {T1: "passed", T2: "passed", T3: "failed", T4: "skipped"}
+
+    result = run("--ff")
+
+    # --ff moves test_3, which failed last time, to the front of its group, so its failure stops
+    # all the other tests.
+    assert result.order == [T3, T1, T2, T4]
+    assert result.outcomes == {T3: "failed", T1: "skipped", T2: "skipped", T4: "skipped"}
+    assert set(result.skip_reasons.values()) == {stopped("test_a.py", T3)}
+
+
+def test_no_waves_turns_the_stop_off(pytester, run, monkeypatch):
+    pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
+    pytester.makepyfile(test_a=GROUP_OF_FOUR)
+    monkeypatch.setenv("FAIL_1", "1")
+
+    result = run("--no-waves")
+
+    assert result.outcomes == {T1: "failed", T2: "passed", T3: "passed", T4: "passed"}

@@ -33,12 +33,12 @@ def test_uninstall(): ...
 @pytest.mark.wave_group("database")  # same name in the same wave: one group, even across modules
 def test_migrate(): ...
 
-@pytest.mark.wave_group(by="class")  # by="module" (the default), "class" or "function"
+@pytest.mark.wave_group(by="class", stop_on_failure=True)  # by="module" (the default), "class" or "function"
 class TestAgent:
     def test_register(self): ...
 ```
 
-`stop_on_failure=True` (the default is `False`) makes a group stop at its first failure, in either form, as in `wave_group("database", stop_on_failure=True)` or `wave_group(by="class", stop_on_failure=True)`, but not with `by="function"`. Each test takes it from its closest `wave_group` marker, and the tests of a group must agree.
+`stop_on_failure=True` (the default is `False`), as on `TestAgent`, makes a group stop at its first failure. It goes with a name, as in `wave_group("database", stop_on_failure=True)`, or with `by=`, but not with `by="function"`. Each test takes it from its closest `wave_group` marker, and the tests of a group must agree.
 
 ```
 pytest               # one test at a time

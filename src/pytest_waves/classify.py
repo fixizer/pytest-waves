@@ -1,4 +1,4 @@
-"""Classification: the wave and the group of every selected test.
+"""Classification: the wave and the group of every selected test, and which groups stop at their first failure.
 
 It also finds the configuration errors and identifies the runs that
 pytest-waves leaves alone (section 2 of docs/design/pytest-waves-architecture.md).
@@ -29,6 +29,9 @@ class Classification(NamedTuple):
     continue_on_failure: frozenset[str]
     #: The group of every selected test, by node id.
     groups: dict[str, Group]
+    #: The groups that stop at their first failure.  The flag is kept beside the groups, not in
+    #: them: a group is its wave and its key, and tests that disagree on it are an error.
+    stops: frozenset[Group]
 
 
 def classify(config: pytest.Config, items: Sequence[pytest.Item]) -> Classification | None:
@@ -55,10 +58,21 @@ def classify(config: pytest.Config, items: Sequence[pytest.Item]) -> Classificat
                 raise pytest.UsageError(f"{setting}: wave {name!r} is not declared in the waves setting")
 
     groups = {}
+    # For each group, the first selected test with each value of stop_on_failure.
+    stop_values: dict[Group, dict[bool, str]] = {}
     for item in items:
         wave = _wave(item, waves, default)
-        groups[item.nodeid] = Group(wave, *_group(item))
-    return Classification(waves, frozenset(continue_on_failure), groups)
+        group = groups[item.nodeid] = Group(wave, *_group(item))
+        stop_values.setdefault(group, {}).setdefault(_stops(item), item.nodeid)
+    # Picking one of two values would be a silent guess, as with a wave declared twice.
+    for group, tests in stop_values.items():
+        if len(tests) > 1:
+            raise pytest.UsageError(
+                f"{tests[True]} and {tests[False]} are in one group, {group.key!r} of wave {group.wave!r}, "
+                "but only the first has stop_on_failure=True: the tests of a group must agree on it"
+            )
+    stops = frozenset(group for group, tests in stop_values.items() if True in tests)
+    return Classification(waves, frozenset(continue_on_failure), groups, stops)
 
 
 def _has_marker(item: pytest.Item) -> bool:
@@ -82,17 +96,16 @@ def _wave(item: pytest.Item, waves: Sequence[str], default: str) -> str:
 def _group(item: pytest.Item) -> tuple[str, str]:
     """The kind and the key of the group given by the closest ``wave_group`` marker, or of the module."""
     marker = item.get_closest_marker("wave_group")
+    # Either form may have stop_on_failure as well; _stops checks its value.
+    keywords = set(marker.kwargs) - {"stop_on_failure"} if marker is not None else set()
     if marker is None:
         by = "module"
-    elif len(marker.args) == 1 and not marker.kwargs and isinstance(marker.args[0], str):
+    elif len(marker.args) == 1 and not keywords and isinstance(marker.args[0], str):
         return "name", marker.args[0]
-    elif not marker.args and list(marker.kwargs) == ["by"] and marker.kwargs["by"] in ("module", "class", "function"):
+    elif not marker.args and keywords == {"by"} and marker.kwargs["by"] in ("module", "class", "function"):
         by = marker.kwargs["by"]
     else:
-        raise pytest.UsageError(
-            f'{item.nodeid}: wave_group marker must have the form wave_group("name") or '
-            f'wave_group(by="module" | "class" | "function"), not {_written(marker)}'
-        )
+        raise _wrong_form(item, marker)
 
     # The class and function keys come from the collection tree, not from splitting
     # the node id of the test: a parametrized id may itself contain "::" or "[".
@@ -106,6 +119,36 @@ def _group(item: pytest.Item) -> tuple[str, str]:
         if cls is not None:
             return "class", cls.nodeid
     return "module", item.nodeid.split("::", 1)[0]
+
+
+def _stops(item: pytest.Item) -> bool:
+    """Whether the closest ``wave_group`` marker makes the group of the test stop at its first failure.
+
+    A marker without the keyword, and a test without a ``wave_group`` marker,
+    count as False.  The keyword takes True or False only.  A group by
+    function does not stop: it holds one test, or the parametrized cases of
+    one function, which are separate cases.
+    """
+    marker = item.get_closest_marker("wave_group")
+    if marker is None or "stop_on_failure" not in marker.kwargs:
+        return False
+    stop = marker.kwargs["stop_on_failure"]
+    if not isinstance(stop, bool):
+        raise _wrong_form(item, marker)
+    if marker.kwargs.get("by") == "function":
+        raise pytest.UsageError(
+            f'{item.nodeid}: a group by="function" does not stop at its first failure, '
+            f"so its wave_group marker takes no stop_on_failure: {_written(marker)}"
+        )
+    return stop
+
+
+def _wrong_form(item: pytest.Item, marker: pytest.Mark) -> pytest.UsageError:
+    return pytest.UsageError(
+        f'{item.nodeid}: wave_group marker must have the form wave_group("name") or '
+        f'wave_group(by="module" | "class" | "function"), with stop_on_failure=True or False if wanted, '
+        f"not {_written(marker)}"
+    )
 
 
 def _written(marker: pytest.Mark) -> str:
