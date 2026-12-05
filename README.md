@@ -38,6 +38,8 @@ class TestAgent:
     def test_register(self): ...
 ```
 
+`stop_on_failure=True` (the default is `False`) makes a group stop at its first failure, in either form, as in `wave_group("database", stop_on_failure=True)` or `wave_group(by="class", stop_on_failure=True)`, but not with `by="function"`. Each test takes it from its closest `wave_group` marker, and the tests of a group must agree.
+
 ```
 pytest               # one test at a time
 pytest -n 4          # groups in parallel (needs pytest-xdist)
@@ -48,28 +50,31 @@ pytest --waves-plan  # print waves, groups and tests without running them
 
 - A wave fails if one of its tests fails or errors, setup and teardown included. Skips and xfails do not count.
 - A failed wave blocks every later wave unless it is listed in `waves_continue_on_failure`. Blocked tests are reported as skipped; the reason names the failed wave that caused the block.
-- A failure does not stop the current wave. Use pytest's `-x` or `--maxfail` to stop early.
+- A failure does not stop the current wave: its other groups keep running, and so do the remaining tests of the group unless the group stops at its first failure (below). Use pytest's `-x` or `--maxfail` to stop the whole run early.
+- With `stop_on_failure=True`, once a test of the group fails or errors, setup and teardown included, the group's remaining tests are reported as skipped; the reason names the test that failed. Skips and xfails do not count. The other groups go on, and the wave fails as usual. A group of the same name in another wave is a different group and does not stop.
+- The stop follows the order in which the group's selected tests run. A test that `-k`, `-m` or node ids leave out cannot stop the group, and `--ff` or `--nf` may move a test that failed before to the front of its group, where its failure stops the rest. Parametrized cases are tests of their group too: a failed case stops the cases and tests after it. Stopped tests are skipped, not failed, so `--lf` does not select them again and `--maxfail` does not count them.
 - Results and the exit code stay pytest's own. Continuing after a failed wave does not turn the failure into a success.
 - Without `wave_group`, tests are grouped by module. With `by="class"`, functions outside a class are grouped by module, and the tests of a nested class are grouped by the class that directly contains them. With `by="function"`, the parametrized cases of one function form one group.
 - With `-k`, `-m` or node ids the rules still apply. A wave without selected tests counts as passed unless it is blocked.
-- Configuration errors stop the run during collection: a wave name declared twice, an undeclared wave name (in a marker, `waves_default` or `waves_continue_on_failure`), a test without a wave while `waves_default` is unset, or marker arguments in a form not shown above.
+- Configuration errors stop the run during collection: a wave name declared twice, an undeclared wave name (in a marker, `waves_default` or `waves_continue_on_failure`), a test without a wave while `waves_default` is unset, marker arguments in a form not shown above, `stop_on_failure` with `by="function"`, or tests of one group that disagree on `stop_on_failure` (a marker without it, or no `wave_group` marker, counts as `False`; only the selected tests count).
 
 ## Turning it off
 
 - pytest-waves does nothing in a project that uses none of its settings and markers. No option is needed there.
-- In a project that uses it, `--no-waves` turns it off. Markers and settings stay registered; ordering, distribution, blocking and configuration errors are off.
+- In a project that uses it, `--no-waves` turns it off. Markers and settings stay registered; ordering, distribution, blocking, stopping and configuration errors are off.
 
 ## With pytest-xdist
 
 - pytest-waves distributes the tests. `--dist` and the `xdist_group` marker have no effect.
 - All workers must collect the same tests, otherwise the run stops with an error. Workers on other machines (`--tx`) are not supported.
+- Plugins that keep their state in the test process, such as pytest-dependency, see in a parallel run only the tests of their own worker. Only the tests of one group are certain to share a worker: a dependency on a test of another group skips the dependent test, and the run still passes.
 - A worker crash ends the run. The running test is reported as failed, or an error is reported for the worker if no test was running. No later wave starts, even after a `waves_continue_on_failure` wave. A pytest-timeout `thread` timeout kills the worker, so it ends the run too.
 
 ## What it does not do
 
 - Share fixtures or data between tests, groups or waves. Fixtures follow the rules of pytest and pytest-xdist: a wave boundary does not tear them down, and session fixtures exist once per worker.
 - Protect shared resources by itself. Put tests that must not overlap into one group or into different waves.
-- Decide dependencies between tests, retry tests, apply timeouts or manage external resources.
+- Decide dependencies between tests or between groups (`stop_on_failure` only stops its own group), retry tests, apply timeouts or manage external resources.
 - Coordinate several pytest runs or several machines.
 - Guarantee compatibility with other plugins or options. Node ids, outcomes and pytest's reporting hooks stay unchanged.
 - Promise the format of the plan output or the wording of skip reasons. They may change.

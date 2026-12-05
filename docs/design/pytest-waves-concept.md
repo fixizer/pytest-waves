@@ -28,7 +28,7 @@ pytest-waves is designed for situations such as these:
 * Moving on to the next stage only after particular sets of tests have finished
 * Managing the execution order of tests and the scope of parallel execution explicitly
 
-pytest-waves does not interpret the business meaning of tests and does not decide dependencies between tests. Test authors decide which wave and group each test belongs to.
+pytest-waves does not interpret the business meaning of tests and does not decide dependencies between tests. Test authors decide which wave and group each test belongs to, and which groups stop at their first failure (§5.6).
 
 ### 1.3 Conventions
 
@@ -58,7 +58,7 @@ The core rules for groups are:
 * Different groups of the same wave may run in parallel.
 * A group is complete when every one of its tests has its final outcome. A test that runs gets its final outcome only after its teardown has finished.
 
-A group is not just a way of categorizing tests; it is the unit that determines the execution order and the scope of parallel execution. A group defines only the execution order, not dependencies between its tests, so the later tests of a group still run when an earlier test of the same group fails (§5.2).
+A group is not just a way of categorizing tests; it is the unit that determines the execution order and the scope of parallel execution. A group defines the execution order, not dependencies between its tests. By default, the later tests of a group still run when an earlier test of the same group fails (§5.2); a test author may have a group stop at its first failure instead (§5.6).
 
 ### 2.3 Barrier
 
@@ -135,7 +135,7 @@ Tests without an assigned group are grouped by module. The tests of one module t
 
 A group is identified by the pair of its wave and its group key. The group key is the module, the class, the function or the given name. The same key in different waves identifies different groups.
 
-Forming groups only determines the execution order and the scope of parallel execution. It does not automatically provide data sharing between tests or resource management. Belonging to the same group does not by itself guarantee that fixture instances or test data are shared.
+Forming groups determines the execution order, the scope of parallel execution and how far the stop of a group reaches: a test author may have a group stop at its first failure, except a group formed by function (§5.6). It does not automatically provide data sharing between tests or resource management. Belonging to the same group does not by itself guarantee that fixture instances or test data are shared.
 
 ## 5. Failure handling
 
@@ -155,7 +155,7 @@ If the previous wave passed, the next wave starts. If the previous wave failed, 
 
 This policy prevents a later stage from running when an earlier stage did not complete normally.
 
-A failure does not stop the current wave; it runs to the end. The remaining tests of the same group and the other groups of the same wave keep running. If a wave stopped as soon as a test failed, which groups had run would depend on timing, and sequential and parallel runs would give different results (§6.4).
+A failure does not stop the current wave; it runs to the end. The other groups of the same wave keep running, and so do the remaining tests of the same group, unless the group stops at its first failure (§5.6). If a wave stopped as soon as a test failed, which groups had run would depend on timing, and sequential and parallel runs would give different results (§6.4).
 
 To stop the whole run at the first failure, use pytest's `-x` or `--maxfail`. Tests that then do not run are handled as described in §5.4.
 
@@ -178,13 +178,26 @@ To treat a failure as an expected outcome, use pytest's xfail.
 Tests that do not run are still reported. The report keeps the test's original node id and states why the test did not run.
 
 * A test blocked by the failure policy is reported as skipped. The failure that caused the block has already made the exit code a failure, and reporting blocked tests as errors would bury that single cause under many errors.
-* Tests that do not run because pytest itself stopped the run (`-x`, `--maxfail`, a user interrupt) or because a worker crashed (§5.5) are not reported, just as in plain pytest.
+* A test that does not run because its group stopped at its first failure (§5.6) is reported as skipped as well, for the same reason. The reason given for the skip names the test that failed.
+* Tests that do not run because pytest itself stopped the run (`-x`, `--maxfail`, a user interrupt) or because a worker crashed (§5.5) are not reported, just as in plain pytest, unlike the tests that a block or a stopped group keeps from running.
 
 Apart from this last case, every selected test has exactly one final outcome. This makes it possible to tell, in test results and reports, the tests that ran from the tests that did not.
 
 ### 5.5 Worker crashes
 
-If a worker crashes under pytest-xdist, the test that was running is reported as failed and the run ends. Tests that did not run are not reported (§5.4). Continuing the run after a crash is not covered in the first release.
+If a worker crashes under pytest-xdist, the test that was running is reported as failed and the run ends. Tests that did not run are not reported (§5.4). A test that a stopped group skips (§5.6) does not count as running, like a test of a blocked wave (§5.1): if its worker crashes while pytest handles it, an error is reported for the worker, and the test is not reported as failed. Continuing the run after a crash is not covered in the first release.
+
+### 5.6 Stopping a group
+
+Test authors may have a group stop at its first failure. Once a test of such a group counts as a failure (§5.1), the remaining tests of the group do not run; they are reported as skipped, and the reason names the test that failed (§5.4).
+
+The stop reaches only its own group, and the other groups of the wave keep running. A group is identified by its wave and its key (§4.3), so the stop never reaches a group with the same key in another wave. Nor does the stop change the failure policy (§5.2, §5.3): the wave fails as described in §5.1, and the next wave is started or blocked as before.
+
+Stopping a group is the group's counterpart of continue on failure for a wave (§5.3): the test author chooses what a failure of one test does to the rest of its group. It does not make pytest-waves decide dependencies between tests (§7.4). The tests of a group run one at a time, in order, in one process (§2.2, §6.2), so which tests a stop skips depends only on the earlier tests of the same group, and it is the same in sequential and parallel runs (§6.4).
+
+The stop follows the selected tests of the group in the order in which they run (§8.2). A test that is not selected cannot stop the group, and pytest options that change the order of the tests within a group change which tests a failure stops.
+
+All selected tests of a group must agree on whether the group stops; otherwise it is a configuration error, reported during collection. A group formed by function (§4.3) cannot stop: without parametrization it holds a single test, which leaves nothing to stop, and the parametrized cases of a function are separate cases. Asking for it is a configuration error as well.
 
 ## 6. Execution modes
 
@@ -231,7 +244,7 @@ Sequential and parallel runs work differently but satisfy the same ordering cons
 * The tests of a group run one at a time, in the order pytest determined.
 * Within a wave, neither the order in which groups start nor the order in which they finish is guaranteed.
 
-Given the same test outcomes, the wave outcomes and the extent of blocking do not depend on the execution mode either. In other words, waves and groups mean the same thing in every execution environment.
+Given the same test outcomes, the wave outcomes, the extent of blocking and the tests that a stopped group skips do not depend on the execution mode either. In other words, waves and groups mean the same thing in every execution environment.
 
 ## 7. Relationship to pytest and scope of responsibility
 
@@ -252,7 +265,7 @@ pytest-waves controls the execution order of tests and the units of parallel exe
 
 It makes no separate guarantees about the lifecycle of fixture instances or about data sharing between tests. Fixtures are created and torn down by the rules of pytest and pytest-xdist, and pytest-waves does not tear them down at wave boundaries. A wave boundary is therefore not a fixture lifecycle boundary. If a test and the next test to run belong to the same class, module or package, fixtures of that scope are not torn down, even across a barrier. Under pytest-xdist, a test assigned in advance by parking also counts as the next test to run (§6.3).
 
-In particular, under pytest-xdist even session-scoped fixtures exist separately in each worker process.
+In particular, under pytest-xdist even session-scoped fixtures exist separately in each worker process. The same holds for plugins that keep their state in the test process, such as pytest-dependency: in a parallel run they see only the tests of their own worker, and only the tests of one group are certain to run on the same worker (§2.2).
 
 If groups are split finely, or the tests of one class, module or package are split across several waves, fixture instances and teardown timing are not guaranteed to match a plain pytest run. Test authors therefore must not rely on fixtures being shared, or on fixtures being torn down at a particular wave boundary.
 
@@ -280,6 +293,8 @@ The following are not the responsibility of pytest-waves:
 
 These remain the responsibility of pytest itself, of other plugins and of the test environment.
 
+Stopping a group at its first failure (§5.6) does not decide a dependency between tests: the test author chooses which groups stop, and a stop keeps only the remaining tests of its own group from running. Dependencies between individual tests, or between groups, stay outside pytest-waves.
+
 ## 8. Inspecting and controlling the run
 
 ### 8.1 The plan
@@ -289,17 +304,17 @@ pytest-waves provides a way to print the plan of waves and groups without runnin
 The plan shows:
 
 * The waves in run order, and for each wave whether continue on failure is enabled
-* The groups of each wave and the tests of each group
+* The groups of each wave, whether each group stops at its first failure (§5.6), and the tests of each group
 
 ### 8.2 Partial runs
 
-pytest's test selection (`-k`, `-m`, node ids and so on) may be used to run only some of the tests. The wave order and the failure policy still apply. A wave with no selected tests counts as passed unless it is blocked (§5.1).
+pytest's test selection (`-k`, `-m`, node ids and so on) may be used to run only some of the tests. The wave order and the failure policy still apply, and the stop of a group follows its selected tests (§5.6). A wave with no selected tests counts as passed unless it is blocked (§5.1).
 
 ### 8.3 Turning pytest-waves off
 
 Users may turn off the run control of pytest-waves.
 
-When it is turned off, pytest-waves does not intervene in the order or the distribution of tests and leaves them to pytest's usual behavior. The rules of §4, wave order, barriers and the failure policy do not apply.
+When it is turned off, pytest-waves does not intervene in the order or the distribution of tests and leaves them to pytest's usual behavior. The rules of §4, wave order, barriers, the failure policy and the stop of groups do not apply.
 
 This is for running tests regardless of their wave layout, or for finding out whether a problem comes from pytest-waves.
 

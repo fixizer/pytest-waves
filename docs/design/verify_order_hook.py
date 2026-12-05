@@ -35,6 +35,11 @@ runtest protocol and gets no report.  Since the stage 5 implementation
 collection report issued for a worker that went down without a crash item
 makes the run fail.
 
+The prototype conftest stays at the public interface of the first release.
+Rules added later, such as the stop of a group at its first failure
+(2026-12-05; open item 17), are not in it: the functional tests in tests/
+cover them.
+
 What it checks
     1. Applied at the very end of collection, the wave order holds after --ff
        and --nf as well (open item 5)
