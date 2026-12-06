@@ -120,8 +120,24 @@ MUTATIONS = [
         "stop of a group checked before the missing verdict and the block",
         "plugin.py",
         "        if self._state is not None:\n            cause = self._state.blocked_by(wave)\n",
-        '        if self.classification.groups[item.nodeid] in self._stopped:\n            pytest.skip("stopped")\n'
+        "        group = self.classification.groups[item.nodeid]\n"
+        "        if group in self._stopped:\n"
+        '            pytest.skip(f"group {group.key!r} is stopped: {self._stopped[group]} failed")\n'
         "        if self._state is not None:\n            cause = self._state.blocked_by(wave)\n",
+    ),
+    Mutation(
+        "stop of a group checked before the block",
+        "plugin.py",
+        "        if cause is not None:\n"
+        '            pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")\n'
+        "        group = self.classification.groups[item.nodeid]\n"
+        "        if group in self._stopped:\n"
+        '            pytest.skip(f"group {group.key!r} is stopped: {self._stopped[group]} failed")\n',
+        "        group = self.classification.groups[item.nodeid]\n"
+        "        if group in self._stopped:\n"
+        '            pytest.skip(f"group {group.key!r} is stopped: {self._stopped[group]} failed")\n'
+        "        if cause is not None:\n"
+        '            pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")\n',
     ),
     Mutation(
         "one stopped group stops the later groups of its process as well",
@@ -136,6 +152,13 @@ MUTATIONS = [
         'pytest.skip(f"group {group.key!r} is stopped")',
     ),
     Mutation(
+        "reports of a stopping group not counted for its wave",
+        "plugin.py",
+        "        if self._state is not None:\n            self._state.add_report(group.wave, report)",
+        "        if self._state is not None and group not in self.classification.stops:\n"
+        "            self._state.add_report(group.wave, report)",
+    ),
+    Mutation(
         "worker notes the failures of groups that do not stop",
         "plugin.py",
         "        if group in self.classification.stops and counts_as_failure(report):",
@@ -146,6 +169,12 @@ MUTATIONS = [
         "plugin.py",
         "        if group in self.classification.stops and counts_as_failure(report):",
         "        if group in self.classification.stops:",
+    ),
+    Mutation(
+        "worker notes the last failure of a stopping group, not the first",
+        "plugin.py",
+        "            self._stopped.setdefault(group, report.nodeid)",
+        "            self._stopped[group] = report.nodeid",
     ),
     # plugin.py: the worker and the verdicts
     Mutation(
@@ -604,6 +633,14 @@ MUTATIONS = [
         "self._state.add_report(self.classification.waves[0], report)",
     ),
     Mutation(
+        "scheduler does not count the reports of a stopping group for its wave",
+        "scheduler.py",
+        "        group = self.classification.groups[report.nodeid]\n        self._state.add_report(group.wave, report)",
+        "        group = self.classification.groups[report.nodeid]\n"
+        "        if group not in self.classification.stops:\n"
+        "            self._state.add_report(group.wave, report)",
+    ),
+    Mutation(
         "scheduler notes the failures of groups that do not stop",
         "scheduler.py",
         "        if group in self.classification.stops and counts_as_failure(report):",
@@ -614,6 +651,12 @@ MUTATIONS = [
         "scheduler.py",
         "        if group in self.classification.stops and counts_as_failure(report):",
         "        if group in self.classification.stops:",
+    ),
+    Mutation(
+        "scheduler notes the last failure of a stopping group, not the first",
+        "scheduler.py",
+        "            self._stopped.setdefault(group, report.nodeid)",
+        "            self._stopped[group] = report.nodeid",
     ),
     # scheduler.py: stops and crashes
     Mutation(
@@ -878,6 +921,15 @@ MUTATIONS = [
         "classify.py",
         "        if len(tests) > 1:\n",
         "        if False:\n",
+    ),
+    Mutation(
+        "agreement on stop_on_failure checked per key, across waves, not per group",
+        "classify.py",
+        "    for group, tests in stop_values.items():\n        if len(tests) > 1:\n",
+        "    for group, tests in stop_values.items():\n"
+        "        tests = {stop: test for other, values in stop_values.items() if other[1:] == group[1:]"
+        " for stop, test in values.items()}\n"
+        "        if len(tests) > 1:\n",
     ),
     Mutation(
         "groups that stop not kept in the classification",
