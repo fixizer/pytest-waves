@@ -176,10 +176,11 @@ class WaveScheduling:
         tests of a blocked wave start, but they do not run: a blocked wave has
         not started.  Nor does a test that the stop of its group skips: a
         later test of a stopping group whose first failed test is another
-        one.  The failed test itself was running.  The reports of a test reach
-        the controller before the worker starts its next test, so the first
-        failure of the group is known by then.  The controller reports an
-        error for a worker that goes down with an error and has no crash item.
+        one.  The failed test itself was running.  The controller handles the
+        reports of a test before any later event of the same worker, such as
+        the start of its next test or its going down, so the first failure of
+        the group is known by then.  The controller reports an error for a
+        worker that goes down with an error and has no crash item.
         """
         sent = self._sent.get(node)
         if not sent:
