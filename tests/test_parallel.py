@@ -815,6 +815,24 @@ END_THE_WORKER_OF_B1 = """
             os._exit(1)
 """
 
+#: Ends the worker that runs test_m1.py::test_2 with an error, after the last report of that test.
+END_THE_WORKER_OF_TEST_2 = """
+    import os
+
+    WORKER = []
+
+
+    def pytest_configure(config):
+        if hasattr(config, "workerinput"):
+            WORKER.append(True)
+
+
+    def pytest_runtest_logfinish(nodeid):
+        # The controller calls this hook as well, for the tests of the workers.
+        if WORKER and nodeid == "test_m1.py::test_2":
+            os._exit(1)
+"""
+
 #: Ends the worker that runs test_stopped with an error, in the teardown of that test.
 END_THE_WORKER_OF_STOPPED = """
     import os
@@ -961,6 +979,46 @@ WITHOUT_A_CRASH_ITEM = [
         "test_1.py::test_stopped",
         {"test_1.py::test_fail": "failed", "test_1.py::test_stopped": "skipped"},
         id="handling a test that the stop of its group skips",
+    ),
+    # test_1 stops its group.  The worker skips test_2 and gets the error of the module's teardown in
+    # its teardown, then goes down after the reports of test_2 and before its completion event.  The
+    # first failure of the group stays test_1, so test_2, which never ran, is no crash item although
+    # it has a failed report.
+    pytest.param(
+        {
+            "conftest": END_THE_WORKER_OF_TEST_2,
+            "test_m1": """
+                import pytest
+
+                pytestmark = [pytest.mark.wave("a"), pytest.mark.wave_group("chain", stop_on_failure=True)]
+
+
+                @pytest.fixture(scope="module")
+                def resource():
+                    yield
+                    raise RuntimeError("teardown of the module")
+
+
+                def test_1(resource):
+                    assert False
+
+
+                def test_2():
+                    pass
+            """,
+            "test_m2": """
+                import pytest
+
+                pytestmark = [pytest.mark.wave("a"), pytest.mark.wave_group("chain", stop_on_failure=True)]
+
+
+                def test_3():
+                    pass
+            """,
+        },
+        "test_m1.py::test_2",
+        {"test_m1.py::test_1": "failed", "test_m1.py::test_2": "skipped, error"},
+        id="a test that the stop skips, with an error in its teardown",
     ),
 ]
 

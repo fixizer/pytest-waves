@@ -207,6 +207,51 @@ def test_tests_of_a_named_group_must_agree_across_modules(pytester, run):
     assert run("test_a.py").ret == pytest.ExitCode.OK
 
 
+def test_groups_of_one_name_in_two_waves_need_not_agree(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\nwaves_continue_on_failure = a\n")
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+            pytestmark = [pytest.mark.wave("a"), pytest.mark.wave_group("database", stop_on_failure=True)]
+
+
+            def test_a1():
+                assert False
+
+
+            def test_a2():
+                pass
+        """,
+        test_b="""
+            import pytest
+
+            pytestmark = [pytest.mark.wave("b"), pytest.mark.wave_group("database")]
+
+
+            def test_b1():
+                assert False
+
+
+            def test_b2():
+                pass
+        """,
+    )
+
+    result = run()
+
+    # A group is a wave and a key, so the name stands for a group in each wave, and only the tests
+    # of one group must agree.  The group of wave a stops at its failure, and that of wave b does not.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.errors == []
+    assert result.outcomes == {
+        "test_a.py::test_a1": "failed",
+        "test_a.py::test_a2": "skipped",
+        "test_b.py::test_b1": "failed",
+        "test_b.py::test_b2": "passed",
+    }
+
+
 PLAIN_A = """
     def test_a1():
         pass

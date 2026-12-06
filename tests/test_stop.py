@@ -105,6 +105,49 @@ def test_group_stops_at_its_first_failure_and_the_others_go_on(pytester, run):
     assert not (pytester.path / "fixture_ran").exists()
 
 
+def test_failure_in_a_group_that_stops_fails_its_wave(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makepyfile(
+        test_a=f"""
+            import pytest
+
+            pytestmark = [pytest.mark.wave("a"), {STOPS}]
+
+
+            def test_1():
+                assert False
+
+
+            def test_2():
+                pass
+        """,
+        test_b="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("b")
+
+
+            def test_later():
+                pass
+        """,
+    )
+
+    result = run()
+
+    # The only failure of wave a is in a group that stops.  It fails the wave as any failure does,
+    # and wave b is blocked.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {
+        "test_a.py::test_1": "failed",
+        "test_a.py::test_2": "skipped",
+        "test_b.py::test_later": "skipped",
+    }
+    assert result.skip_reasons == {
+        "test_a.py::test_2": stopped("test_a.py", "test_a.py::test_1"),
+        "test_b.py::test_later": "wave 'b' is blocked: wave 'a' failed",
+    }
+
+
 @pytest.mark.parametrize("phase, outcome", [("setup", "error"), ("teardown", "passed, error")])
 def test_error_in_setup_or_teardown_stops_the_group(pytester, run, phase, outcome):
     pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
@@ -136,6 +179,54 @@ def test_error_in_setup_or_teardown_stops_the_group(pytester, run, phase, outcom
 
     assert result.outcomes == {"test_a.py::test_1": outcome, "test_a.py::test_2": "skipped"}
     assert result.skip_reasons == {"test_a.py::test_2": stopped("test_a.py", "test_a.py::test_1")}
+
+
+def test_reason_names_the_first_failure_of_the_group_also_after_a_later_one(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
+    chain = 'pytest.mark.wave_group("chain", stop_on_failure=True)'
+    pytester.makepyfile(
+        test_m1=f"""
+            import pytest
+
+            pytestmark = {chain}
+
+
+            @pytest.fixture(scope="module")
+            def resource():
+                yield
+                raise RuntimeError("teardown of the module")
+
+
+            def test_1(resource):
+                assert False
+
+
+            def test_2():
+                pass
+        """,
+        test_m2=f"""
+            import pytest
+
+            pytestmark = {chain}
+
+
+            def test_3():
+                pass
+        """,
+    )
+
+    result = run()
+
+    # test_1 stops the group.  The fixture of its module is torn down when the run leaves the
+    # module, in the teardown of test_2, which the stop skipped, and that error is a failure of the
+    # group as well.  The first failure stays the one that the reasons name.
+    first = stopped("chain", "test_m1.py::test_1")
+    assert result.outcomes == {
+        "test_m1.py::test_1": "failed",
+        "test_m1.py::test_2": "skipped, error",
+        "test_m2.py::test_3": "skipped",
+    }
+    assert result.skip_reasons == {"test_m1.py::test_2": first, "test_m2.py::test_3": first}
 
 
 @pytest.mark.parametrize("first, outcome", [('pytest.skip("not now")', "skipped"), ('pytest.xfail("known")', "xfailed")])
@@ -220,6 +311,73 @@ def test_stop_reaches_the_whole_group_and_no_group_of_another_wave(pytester, run
         "test_n3.py::test_6": "passed",
     }
     assert set(result.skip_reasons.values()) == {stopped("chain", "test_n1.py::test_2")}
+
+
+def test_test_of_a_blocked_wave_keeps_the_block_as_its_reason_when_its_group_has_stopped(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    group = 'pytest.mark.wave_group("g", stop_on_failure=True)'
+    pytester.makepyfile(
+        test_m0="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("a")
+
+
+            def test_x1():
+                pass
+
+
+            def test_x2():
+                pass
+        """,
+        test_m1=f"""
+            import pytest
+
+
+            @pytest.fixture(scope="module")
+            def resource():
+                yield
+                raise RuntimeError("teardown of the module")
+
+
+            @pytest.mark.wave("a")
+            def test_a1(resource):
+                assert False
+
+
+            @pytest.mark.wave("b")
+            @{group}
+            def test_b1():
+                pass
+        """,
+        test_m2=f"""
+            import pytest
+
+
+            @pytest.mark.wave("b")
+            @{group}
+            def test_b2():
+                pass
+        """,
+    )
+
+    result = run()
+
+    # test_a1 fails and blocks wave b.  test_b1 is skipped by the block, and the fixture of its
+    # module is torn down in its teardown: that error stops group g.  So test_b2 is both blocked
+    # and stopped, and it keeps the block as its reason.  The layout makes test_b1 come right after
+    # test_a1 in one process: in a sequential run test_a1 is the last test of wave a, and with -n 2
+    # each worker first gets one group of wave a, the worker of test_x1 gets test_x2 next, and the
+    # worker of test_a1, whose group has no test left, parks on test_b1.
+    blocked = "wave 'b' is blocked: wave 'a' failed"
+    assert result.outcomes == {
+        "test_m0.py::test_x1": "passed",
+        "test_m0.py::test_x2": "passed",
+        "test_m1.py::test_a1": "failed",
+        "test_m1.py::test_b1": "skipped, error",
+        "test_m2.py::test_b2": "skipped",
+    }
+    assert result.skip_reasons == {"test_m1.py::test_b1": blocked, "test_m2.py::test_b2": blocked}
 
 
 def test_parametrized_cases_are_tests_of_their_group(pytester, run):
@@ -309,3 +467,15 @@ def test_no_waves_turns_the_stop_off(pytester, run, monkeypatch):
     result = run("--no-waves")
 
     assert result.outcomes == {T1: "failed", T2: "passed", T3: "passed", T4: "passed"}
+
+
+def test_skips_that_one_failure_causes_are_one_line_of_the_summary(pytester, run, monkeypatch):
+    pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
+    pytester.makepyfile(test_a=GROUP_OF_FOUR)
+    monkeypatch.setenv("FAIL_1", "1")
+
+    result = run("-rs")
+
+    # pytest's -rs folds skips with the same location and reason into one line (open item 6).  The
+    # stop makes its skips at one place, and the reason names the failed test.
+    result.stdout.fnmatch_lines([f"SKIPPED [[]3[]] *: {stopped('test_a.py', T1)}"])
