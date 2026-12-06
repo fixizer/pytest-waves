@@ -1,0 +1,210 @@
+"""Collection errors (architecture section 6, "Collection errors"; open item 18).
+
+A test that failed to collect has no known wave, so a run with a collection
+error runs no test.  pytest-waves ends it as pytest ends a run with
+collection errors without --continue-on-collection-errors, also with that
+option and with pytest-xdist, which by itself would run the tests that it
+collected.  A sequential run without the option is pytest's own stop, and
+pytest-waves leaves it as it is.  A configuration error comes first.
+--collect-only and --waves-plan are not stopped, and a module skipped during
+collection is no error.
+
+The tests here hold in both ways of running.  The tests for parallel runs
+only, on the test lists of the workers and on how pytest-xdist counts the
+errors, are in test_parallel.py.
+"""
+from __future__ import annotations
+
+import pytest
+
+pytestmark = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
+
+#: The line that says why pytest-waves stops the run.
+REASON = "pytest-waves runs no test: a test that failed to collect has no known wave"
+OPTION = "--continue-on-collection-errors"
+WITH_AND_WITHOUT_THE_OPTION = pytest.mark.parametrize("option", [[], [OPTION]], ids=["without the option", "with it"])
+
+SETUP_OK = """
+    import pytest
+
+    pytestmark = pytest.mark.wave("setup")
+
+
+    def test_ok():
+        pass
+"""
+SETUP_BROKEN = """
+    import pytest
+
+    pytestmark = pytest.mark.wave("setup")
+
+    import module_that_does_not_exist
+"""
+DEPLOY = """
+    import pytest
+
+    pytestmark = pytest.mark.wave("deploy")
+
+
+    def test_deploy():
+        pass
+"""
+OK, DEPLOYED = "test_setup_ok.py::test_ok", "test_deploy.py::test_deploy"
+
+
+def setup_and_deploy(pytester, *, ok=True):
+    """Waves setup and deploy.  A module of wave setup cannot be imported; with ``ok``, wave setup has a test as well."""
+    pytester.makeini("[pytest]\nwaves = setup deploy\n")
+    modules = {"test_setup_broken": SETUP_BROKEN, "test_deploy": DEPLOY}
+    if ok:
+        modules["test_setup_ok"] = SETUP_OK
+    pytester.makepyfile(**modules)
+
+
+@WITH_AND_WITHOUT_THE_OPTION
+def test_collection_error_stops_the_run_before_any_test_runs(pytester, run, option):
+    setup_and_deploy(pytester)
+
+    result = run(*option)
+
+    # Without the stop, wave setup would pass with test_ok, and wave deploy would run.
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert result.order == []
+    assert result.collection_errors == ["test_setup_broken.py"]
+    result.stdout.fnmatch_lines(["*Interrupted: 1 error during collection*"])
+    # A sequential run without the option is pytest's own stop.  Everywhere else a line says why the run stops.
+    assert (REASON in result.stdout.lines) is (run.parallel or bool(option))
+    output = result.stdout.str() + result.stderr.str()
+    assert "INTERNALERROR" not in output and "crashed" not in output
+
+
+@WITH_AND_WITHOUT_THE_OPTION
+def test_blocking_wave_whose_only_module_fails_to_import_runs_nothing(pytester, run, option):
+    setup_and_deploy(pytester, ok=False)
+
+    result = run(*option)
+
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert result.order == []
+    result.stdout.fnmatch_lines(["*Interrupted: 1 error during collection*"])
+
+    # Once the module can be imported, the same run passes: the error stopped it, not the option.
+    pytester.makepyfile(test_setup_broken=SETUP_OK)
+    assert run(*option).outcomes == {"test_setup_broken.py::test_ok": "passed", DEPLOYED: "passed"}
+
+
+def test_run_stops_with_the_number_of_collection_errors(pytester, run):
+    setup_and_deploy(pytester)
+    pytester.makepyfile(test_deploy_broken=SETUP_BROKEN.replace('"setup"', '"deploy"'))
+
+    result = run(OPTION)
+
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert result.order == []
+    assert sorted(result.collection_errors) == ["test_deploy_broken.py", "test_setup_broken.py"]
+    result.stdout.fnmatch_lines(["*Interrupted: 2 errors during collection*"])
+
+
+@WITH_AND_WITHOUT_THE_OPTION
+def test_configuration_error_comes_before_a_collection_error(pytester, run, option):
+    setup_and_deploy(pytester)
+    pytester.makepyfile(
+        test_undeclared="""
+            import pytest
+
+
+            @pytest.mark.wave("instal")
+            def test_one():
+                pass
+        """
+    )
+
+    result = run(*option)
+
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert result.errors == ["ERROR: test_undeclared.py::test_one: wave 'instal' is not declared in the waves setting"]
+    assert result.order == []
+    assert REASON not in result.stdout.lines
+
+
+def test_collect_only_is_not_stopped(pytester, run):
+    setup_and_deploy(pytester)
+
+    result = run("--collect-only", "-q", OPTION)
+
+    # --collect-only runs no test.  With the option pytest lists the tests it collected, in run order here,
+    # and ends as it ends any run with a collection error that it does not stop.  It takes no workers.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert [line for line in result.stdout.lines if "::" in line] == [OK, DEPLOYED]
+    assert REASON not in result.stdout.lines
+    assert "Interrupted" not in result.stdout.str()
+
+
+def test_setup_plan_is_stopped(pytester, run):
+    setup_and_deploy(pytester)
+
+    result = run("--setup-plan", OPTION)
+
+    # --setup-plan runs no test and no fixture, but it goes through the tests as a run does.  pytest-xdist
+    # does not read the option, so a parallel run is stopped with and without it, and a sequential run as well.
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert result.order == []
+
+
+def test_module_skipped_during_collection_does_not_stop_the_run(pytester, run):
+    setup_and_deploy(pytester)
+    pytester.makepyfile(
+        test_setup_broken="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("setup")
+
+            pytest.importorskip("module_that_does_not_exist")
+        """
+    )
+
+    result = run(OPTION)
+
+    # A skip during collection is no collection error, and skips do not fail a wave.
+    assert result.ret == pytest.ExitCode.OK
+    assert result.outcomes == {OK: "passed", DEPLOYED: "passed"}
+
+
+@pytest.mark.parametrize("case", ["turned off", "left alone"])
+def test_run_without_pytest_waves_keeps_the_handling_of_pytest(pytester, run, case):
+    if case == "turned off":
+        setup_and_deploy(pytester)
+        args, tests = ["--no-waves"], [OK, DEPLOYED]
+    else:
+        pytester.makeini("[pytest]\n")
+        pytester.makepyfile(test_ok="def test_ok():\n    pass\n", test_broken="import module_that_does_not_exist\n")
+        args, tests = [], ["test_ok.py::test_ok"]
+
+    result = run(*args, OPTION)
+
+    # pytest runs the tests it collected with the option, and pytest-xdist runs them with or without it.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == dict.fromkeys(tests, "passed")
+    assert REASON not in result.stdout.lines
+
+
+def test_run_stops_without_the_terminal_plugin(pytester, run):
+    setup_and_deploy(pytester)
+
+    result = run(OPTION, "-p", "no:terminal")
+
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert result.order == []
+
+
+def test_exitfirst_runs_no_test_when_the_module_that_fails_to_import_is_collected_last(pytester, run):
+    pytester.makeini("[pytest]\nwaves = setup deploy\n")
+    pytester.makepyfile(test_setup_ok=SETUP_OK, test_deploy=DEPLOY, test_z_broken=SETUP_BROKEN)
+
+    result = run("-x", OPTION)
+
+    # With a module that is collected after the broken one, pytest stops a sequential run with -x during
+    # collection.  Collected last, the broken module leaves that stop to the first test that has run.
+    # pytest-xdist stops a parallel run with -x by itself, before any worker gets a test.
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert result.order == []

@@ -25,11 +25,16 @@ that is shutting down, and a send that fails is taken as the worker having
 gone down.  For a worker that crashed, the scheduler names the test that
 pytest-xdist reports as failed: the test the worker was running, if it had
 started, its wave had started and the stop of its group did not skip it.
+
+A run with collection errors runs no test (open item 18).  pytest-xdist
+calls schedule once every worker has sent its test list and it has compared
+the lists, and only once.  So that is where the scheduler stops such a run,
+with the stop that the controller gives it, before it writes any verdict.
 """
 from __future__ import annotations
 
 import difflib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 import pytest
@@ -50,11 +55,13 @@ class WaveScheduling:
     index in the test list, which is the same in every worker.
     """
 
-    def __init__(self, workers: int, channel: Channel) -> None:
+    def __init__(self, workers: int, channel: Channel, stop_after_collection_errors: Callable[[], None]) -> None:
         #: The number of workers that pytest-xdist starts.  Collection is complete when each has sent its tests.
         self._workers = workers
         #: Where the workers find the verdicts.
         self._channel = channel
+        #: Ends the run if collection has errors, and does nothing otherwise.  The controller gives it.
+        self._stop_after_collection_errors = stop_after_collection_errors
         #: The classification that the controller read from the channel.  It must be set before ``schedule``.
         self.classification: Classification | None = None
         #: The test list of each worker, in the order in which the lists arrived.
@@ -122,7 +129,17 @@ class WaveScheduling:
         self._collections[node] = tests
 
     def schedule(self) -> None:
-        """Start handing out the tests.  pytest-xdist calls this once every worker has sent its test list."""
+        """Start handing out the tests.  pytest-xdist calls this once every worker has sent its test list.
+
+        First the run ends if collection has errors (open item 18).  By now
+        pytest-xdist has passed on the failed collection reports of every
+        worker, which pytest counts as failures, and it has compared the test
+        lists, so a configuration error or workers that collected different
+        tests have ended the run already.  pytest-xdist calls this only once,
+        before any test has run (architecture section 4), so every failure
+        counted by now is a collection error.
+        """
+        self._stop_after_collection_errors()
         self._plan()
         self._give_verdict()
         self._pass_finished_waves()

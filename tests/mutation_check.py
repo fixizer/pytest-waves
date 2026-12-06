@@ -294,6 +294,107 @@ MUTATIONS = [
         'f"  group {group.key} (stop on failure)" if group in classification.stops else ',
         "",
     ),
+    # plugin.py and scheduler.py: collection errors (open item 18)
+    Mutation(
+        "collection errors: a sequential run goes on with --continue-on-collection-errors",
+        "plugin.py",
+        "            _stop_after_collection_errors(session)\n        return None\n",
+        "            pass\n        return None\n",
+    ),
+    Mutation(
+        "collection errors: pytest-waves stops a sequential run that pytest stops itself",
+        "plugin.py",
+        '            and config.getoption("continue_on_collection_errors")\n',
+        "",
+    ),
+    Mutation(
+        "collection errors stop --collect-only",
+        "plugin.py",
+        '            and not config.getoption("collectonly")\n',
+        "",
+    ),
+    Mutation(
+        "collection errors stop a sequential run that pytest-waves leaves alone",
+        "plugin.py",
+        "            and run.sequential\n",
+        "",
+    ),
+    Mutation(
+        "collection errors stop the plan (the stop placed before the branch of --waves-plan)",
+        "plugin.py",
+        '    if not config.getoption("waves_plan"):\n        if (\n',
+        "    if (\n"
+        '        run is not None and run.sequential and config.getoption("continue_on_collection_errors")\n'
+        '        and not config.getoption("collectonly")\n'
+        "    ):\n"
+        "        _stop_after_collection_errors(session)\n"
+        '    if not config.getoption("waves_plan"):\n        if (\n',
+    ),
+    Mutation(
+        "collection errors: a parallel run goes on (the stop taken out of schedule)",
+        "scheduler.py",
+        "        self._stop_after_collection_errors()\n        self._plan()\n",
+        "        self._plan()\n",
+    ),
+    Mutation(
+        "collection errors stop a parallel run before the last test list is compared (the stop in the hook "
+        "at the last worker's event)",
+        "plugin.py",
+        "        if self._scheduler is not None:\n            self._scheduler.classification = classification\n",
+        "        if self._scheduler is not None:\n            self._scheduler.classification = classification\n"
+        "            if len(self._scheduler._collections) == self._workers - 1:\n"
+        "                _stop_after_collection_errors(self._session)\n",
+    ),
+    Mutation(
+        "collection errors stop a parallel run at the first worker that reports one (the stop in the hook)",
+        "plugin.py",
+        "        if self._scheduler is not None:\n            self._scheduler.classification = classification\n",
+        "        if self._scheduler is not None:\n            self._scheduler.classification = classification\n"
+        "            _stop_after_collection_errors(self._session)\n",
+    ),
+    Mutation(
+        "collection errors stop a parallel run only with --continue-on-collection-errors",
+        "plugin.py",
+        "partial(_stop_after_collection_errors, self._session)",
+        "(partial(_stop_after_collection_errors, self._session) "
+        'if config.getoption("continue_on_collection_errors") else (lambda: None))',
+    ),
+    Mutation(
+        "collection errors: the run stops when collection has none (the condition on session.testsfailed dropped)",
+        "plugin.py",
+        "    if not errors:\n        return\n",
+        "",
+    ),
+    Mutation(
+        "collection errors: no line says why the run stops",
+        "plugin.py",
+        '        reporter.write_line("pytest-waves runs no test: a test that failed to collect has no known wave")\n',
+        "        pass\n",
+    ),
+    Mutation(
+        "collection errors: the line is written without asking whether the terminal plugin is there",
+        "plugin.py",
+        '    if reporter is not None:\n        reporter.write_line("pytest-waves runs no test',
+        '    if True:\n        reporter.write_line("pytest-waves runs no test',
+    ),
+    Mutation(
+        "collection errors counted in the plural only",
+        "plugin.py",
+        "{errors} error{'s' if errors != 1 else ''} during collection",
+        "{errors} errors during collection",
+    ),
+    Mutation(
+        "collection errors: the number of errors is not given",
+        "plugin.py",
+        "    errors = session.testsfailed\n",
+        "    errors = 1 if session.testsfailed else 0\n",
+    ),
+    Mutation(
+        "collection errors end the run as a usage error (exit code 4)",
+        "plugin.py",
+        '    raise session.Interrupted(f"{errors}',
+        '    raise pytest.UsageError(f"{errors}',
+    ),
     # plugin.py: the parallel run
     Mutation(
         "distribution left on for the plan",
@@ -404,7 +505,8 @@ MUTATIONS = [
     Mutation(
         "scheduler not installed",
         "plugin.py",
-        "        self._scheduler = WaveScheduling(self._workers, self._channel)\n        return self._scheduler\n",
+        "        self._scheduler = WaveScheduling(self._workers, self._channel, partial(_stop_after_collection_errors, "
+        "self._session))\n        return self._scheduler\n",
         "        return None\n",
     ),
     Mutation(
@@ -422,8 +524,8 @@ MUTATIONS = [
     Mutation(
         "scheduler expects one worker less than there are",
         "plugin.py",
-        "WaveScheduling(self._workers, self._channel)",
-        "WaveScheduling(self._workers - 1, self._channel)",
+        "WaveScheduling(self._workers, self._channel, ",
+        "WaveScheduling(self._workers - 1, self._channel, ",
     ),
     Mutation(
         "scheduler does not get the classification",

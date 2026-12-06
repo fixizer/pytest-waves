@@ -15,10 +15,17 @@ channel, and the workers skip the tests of a blocked wave.  When pytest stops
 the run or a worker crashes, no later wave starts.  A worker crash ends the
 run, and if pytest-xdist has no test to report as failed for the worker, the
 controller reports an error for the worker.
+
+A test that failed to collect has no known wave, so a run with collection
+errors runs no test, also with --continue-on-collection-errors (open item
+18).  pytest stops a sequential run without the option itself; with the
+option, pytest-waves stops it the same way at the start of the run phase.
+In a parallel run, the scheduler stops it before it hands out any test.
 """
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Sequence
+from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
@@ -138,6 +145,16 @@ class _Run:
                 self._state = WaveState(self.classification.waves, self.classification.continue_on_failure)
             _put_in_order(session.items, self.classification)
 
+    @property
+    def sequential(self) -> bool:
+        """Whether this process is a sequential run that pytest-waves takes part in.
+
+        Only such a run has a wave state: a worker reads the verdicts from the
+        channel, the controller of a parallel run collects nothing, and a run
+        that pytest-waves leaves alone has no classification.
+        """
+        return self._state is not None
+
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_protocol(self, item: pytest.Item, nextitem: pytest.Item | None) -> bool | None:
         """In a worker, leave out a test released without a next item before its wave had a verdict.
@@ -223,9 +240,9 @@ class _Controller:
 
     pytest-xdist calls its hooks in the process that distributes the tests
     and nowhere else.  Without pytest-xdist they are unknown to pytest, which
-    is why they are optional.  pytest calls pytest_runtest_logreport in every
-    run, but without the scheduler it does nothing, so in a sequential run
-    nothing here is used.
+    is why they are optional.  pytest calls pytest_sessionstart and
+    pytest_runtest_logreport in every run, but without the scheduler nothing
+    uses what they do, so in a sequential run nothing here is used.
     """
 
     def __init__(self, config: pytest.Config) -> None:
@@ -233,6 +250,12 @@ class _Controller:
         self._channel: Channel | None = None
         self._workers = 0
         self._scheduler: WaveScheduling | None = None
+        #: The session, whose count of failed collection reports the scheduler reads.  Set when it starts.
+        self._session: pytest.Session | None = None
+
+    def pytest_sessionstart(self, session: pytest.Session) -> None:
+        """Keep the session for the scheduler, which stops a run with collection errors (open item 18)."""
+        self._session = session
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_configure_node(self, node: WorkerController) -> None:
@@ -256,11 +279,12 @@ class _Controller:
         and before it takes in any of their test lists, so this rests on the
         configuration alone.  Without a declaration of waves, the run is left
         alone or ends with a configuration error, and pytest-xdist
-        distributes the tests itself.
+        distributes the tests itself.  The scheduler gets the stop of a run
+        with collection errors, which it makes before it hands out any test.
         """
         if not config.getini("waves"):
             return None
-        self._scheduler = WaveScheduling(self._workers, self._channel)
+        self._scheduler = WaveScheduling(self._workers, self._channel, partial(_stop_after_collection_errors, self._session))
         return self._scheduler
 
     @pytest.hookimpl(optionalhook=True)
@@ -277,7 +301,9 @@ class _Controller:
 
         pytest-xdist does not call this once it has begun to stop the run, as
         it does for -x after a collection error.  The run then ends as stopped,
-        and the configuration error is not reported (open item 11).
+        and the configuration error is not reported (open item 11).  A run
+        with collection errors is stopped later, by the scheduler, once
+        pytest-xdist has compared the test lists of all workers (open item 18).
         """
         classification = self._channel.read_classification(node.workerinput[_WORKER])
         if self._scheduler is not None:
@@ -345,18 +371,37 @@ def _put_in_order(items: list[pytest.Item], classification: Classification) -> N
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtestloop(session: pytest.Session) -> bool | None:
-    """Print the plan instead of running the tests.
+    """Print the plan instead of running the tests, or stop a sequential run that has collection errors.
 
-    This does not depend on what else pytest-waves does in the run: with
-    --waves-plan no test runs, even when pytest-waves is turned off or leaves
-    the run alone.  There is no plan then, and one line says why.
+    With --waves-plan no test runs, whatever else pytest-waves does in the
+    run: even when pytest-waves is turned off or leaves the run alone.  There
+    is no plan then, and one line says why.  When collection errors make
+    pytest stop the run, that is, without --continue-on-collection-errors,
+    nothing is printed, and pytest is left to stop it.  With the option, the
+    plan is printed: it runs no test, so the collection errors do not stop it.
+
+    Without --waves-plan, a sequential run that pytest-waves takes part in
+    runs no test when collection has errors (open item 18).  This hook is
+    where pytest stops such a run itself, in its own implementation, which
+    comes later, unless the option is given.  With the option, pytest-waves
+    stops it here, the same way.  --collect-only lists the tests and runs
+    none, and it is not stopped.  A parallel run is stopped by its scheduler
+    (scheduler.py): the controller collects nothing, and a worker runs only
+    the tests that the scheduler sends it.
     """
     config = session.config
+    run = config.stash.get(_run_key, None)
     if not config.getoption("waves_plan"):
+        if (
+            run is not None
+            and run.sequential
+            and config.getoption("continue_on_collection_errors")
+            and not config.getoption("collectonly")
+        ):
+            _stop_after_collection_errors(session)
         return None
     if session.testsfailed and not config.getoption("continue_on_collection_errors"):
         return None  # pytest stops the run because of the collection errors
-    run = config.stash.get(_run_key, None)
     lines: Iterable[str]
     if run is None:
         lines = ["no plan: pytest-waves is turned off (--no-waves)"]
@@ -371,6 +416,25 @@ def pytest_runtestloop(session: pytest.Session) -> bool | None:
     for line in lines:
         write(line)
     return True
+
+
+def _stop_after_collection_errors(session: pytest.Session) -> None:
+    """End the run before any test runs if collection has errors, as pytest ends it without the option.
+
+    A test that failed to collect has no known wave: the marker of a module
+    that could not be imported is in that module, and a class that fails to
+    collect hides the markers of its tests.  So neither the outcome of a wave
+    nor the verdicts of the waves after it could be decided (open item 18).
+    The message is pytest's own, from the same count of failed collection
+    reports, and a line before it says why pytest-waves stops the run.
+    """
+    errors = session.testsfailed
+    if not errors:
+        return
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:
+        reporter.write_line("pytest-waves runs no test: a test that failed to collect has no known wave")
+    raise session.Interrupted(f"{errors} error{'s' if errors != 1 else ''} during collection")
 
 
 def _plan(classification: Classification, items: Sequence[pytest.Item]) -> Iterator[str]:

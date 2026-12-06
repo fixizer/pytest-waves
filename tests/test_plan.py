@@ -3,7 +3,9 @@
 --waves-plan prints the waves with their groups and tests and runs no test,
 whatever state pytest-waves is in.  When it is turned off, or in a run that it
 leaves alone, pytest-waves has no plan and says so in one line.  With a
-collection error, pytest stops as it does without the option.
+collection error, pytest stops as it does without the option.  With
+--continue-on-collection-errors the plan is printed: it runs no test, so the
+collection error does not stop it (open item 18).
 
 With pytest-xdist all of this is the same: when the plan is requested,
 pytest-waves turns distribution off and the run takes the sequential path.
@@ -128,6 +130,22 @@ def test_plan_is_not_shown_after_a_collection_error(pytester, run, project):
     assert result.plan == {}
     assert result.order == []
     result.stdout.fnmatch_lines(["*Interrupted: 1 error during collection*"])
+
+
+def test_plan_is_shown_after_a_collection_error_with_continue_on_collection_errors(pytester, run, project):
+    pytester.makepyfile(test_broken="import nothing_here")
+
+    result = run("--waves-plan", "--continue-on-collection-errors")
+
+    # The plan shows the tests that were collected, and pytest ends the run as it ends any run with a
+    # collection error that it does not stop.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.plan == {
+        "install": [("test_a.py", ["test_a.py::test_a1"]), ("test_b.py", ["test_b.py::test_b2"])],
+        "web": [("test_a.py", ["test_a.py::test_a2"]), ("test_b.py", ["test_b.py::test_b1"])],
+        "cleanup": [],
+    }
+    assert result.order == []
 
 
 def test_plan_is_printed_without_the_terminal_plugin(run, project):

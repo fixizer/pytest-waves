@@ -412,6 +412,92 @@ def test_workers_that_collect_different_tests_end_the_run(pytester, run, change,
     assert "INTERNALERROR" not in result.stdout.str() + result.stderr.str()
 
 
+def test_module_that_only_one_worker_fails_to_import_ends_the_run_with_the_difference(pytester, run):
+    pytester.makeini("[pytest]\nwaves = setup deploy\n")
+    pytester.makepyfile(
+        test_maybe="""
+            import os
+
+            import pytest
+
+            pytestmark = pytest.mark.wave("setup")
+
+            if os.environ.get("PYTEST_XDIST_WORKER") == "gw1":
+                import module_that_does_not_exist
+
+
+            def test_maybe():
+                pass
+        """,
+        test_deploy="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("deploy")
+
+
+            def test_deploy():
+                pass
+        """,
+    )
+
+    result = run("-n", "2")
+
+    # pytest-xdist compares the test lists of the workers before the scheduler hands out any test, and so
+    # before pytest-waves stops a run for its collection errors (open item 18).  The error that shows the
+    # difference ends the run, and the collection error is reported as well.
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert len(result.errors) == 1
+    assert "different tests" in result.errors[0]
+    assert result.collection_errors == ["test_maybe.py"]
+    assert result.order == []
+
+
+def test_collection_errors_are_counted_as_pytest_xdist_counts_them(pytester, run):
+    pytester.makeini("[pytest]\nwaves = setup deploy\n")
+    pytester.makepyfile(
+        test_broken="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("setup")
+
+            name_that_is_not_defined
+        """,
+        test_deploy="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("deploy")
+
+
+            def test_deploy():
+                pass
+        """,
+    )
+    # The second worker collects a second later, so the report of its error reaches the
+    # controller only after the first worker has sent its test list.
+    pytester.makeconftest(
+        """
+        import time
+
+
+        def pytest_collection(session):
+            if getattr(session.config, "workerinput", {}).get("workerid") == "gw1":
+                time.sleep(1)
+        """
+    )
+
+    plain = run("-n", "2", "-p", "no:waves")
+    result = run("-n", "2")
+
+    # pytest-xdist reports an error once only when the reports of the workers are the same text, as for an
+    # ImportError.  Each worker reports this NameError, and pytest-waves stops the run once every worker has
+    # sent its test list, so it gives the errors as pytest-xdist gives them.
+    assert plain.collection_errors == ["test_broken.py", "test_broken.py"]
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert result.collection_errors == plain.collection_errors
+    result.stdout.fnmatch_lines(["*Interrupted: 2 errors during collection*"])
+    assert result.order == []
+
+
 @pytest.fixture
 def verdict_for_b_lost(monkeypatch):
     """A malfunction: the verdict for wave b, the second wave, never reaches the channel.

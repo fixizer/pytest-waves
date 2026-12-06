@@ -180,8 +180,9 @@ Tests that do not run are still reported. The report keeps the test's original n
 * A test blocked by the failure policy is reported as skipped. The failure that caused the block has already made the exit code a failure, and reporting blocked tests as errors would bury that single cause under many errors.
 * A test that does not run because its group stopped at its first failure (§5.6) is reported as skipped as well, for the same reason. The reason given for the skip names the test that failed.
 * Tests that do not run because pytest itself stopped the run (`-x`, `--maxfail`, a user interrupt) or because a worker crashed (§5.5) are not reported, just as in plain pytest, unlike the tests that a block or a stopped group keeps from running.
+* When collection has errors, no test runs, in both execution modes (§6.4) and also when pytest is told to continue after collection errors (`--continue-on-collection-errors`). The wave of a test that failed to collect cannot be known, so neither the outcome of its wave nor whether the waves after it may start could be decided. pytest-waves stops the run as pytest stops a run with collection errors, and the tests that do not run are not reported. A configuration error (§4) and, under pytest-xdist, workers that collected different lists of tests (§6.2) end the run with their own error instead. Listing the tests without running them and printing the plan (§8.1) are not stopped, and a test module that skips itself during collection is not an error.
 
-Apart from this last case, every selected test has exactly one final outcome. This makes it possible to tell, in test results and reports, the tests that ran from the tests that did not.
+Apart from these last two cases, every selected test has exactly one final outcome. This makes it possible to tell, in test results and reports, the tests that ran from the tests that did not.
 
 ### 5.5 Worker crashes
 
@@ -244,7 +245,7 @@ Sequential and parallel runs work differently but satisfy the same ordering cons
 * The tests of a group run one at a time, in the order pytest determined.
 * Within a wave, neither the order in which groups start nor the order in which they finish is guaranteed.
 
-Given the same test outcomes, the wave outcomes, the extent of blocking and the tests that a stopped group skips do not depend on the execution mode either. In other words, waves and groups mean the same thing in every execution environment.
+Given the same test outcomes, the wave outcomes, the extent of blocking and the tests that a stopped group skips do not depend on the execution mode either, and a run with collection errors runs no test in either mode (§5.4). In other words, waves and groups mean the same thing in every execution environment.
 
 ## 7. Relationship to pytest and scope of responsibility
 
@@ -314,7 +315,7 @@ pytest's test selection (`-k`, `-m`, node ids and so on) may be used to run only
 
 Users may turn off the run control of pytest-waves.
 
-When it is turned off, pytest-waves does not intervene in the order or the distribution of tests and leaves them to pytest's usual behavior. The rules of §4, wave order, barriers, the failure policy and the stop of groups do not apply.
+When it is turned off, pytest-waves does not intervene in the order or the distribution of tests and leaves them to pytest's usual behavior. The rules of §4, wave order, barriers, the failure policy, the stop of groups and the stop of a run with collection errors (§5.4) do not apply.
 
 This is for running tests regardless of their wave layout, or for finding out whether a problem comes from pytest-waves.
 
