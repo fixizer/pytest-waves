@@ -2,7 +2,7 @@
 """Mutation check: do the tests notice when the implementation breaks a rule?
 
 Usage
-    python tests/mutation_check.py [WORD ...]
+    python tests/mutation_check.py [--part K/N] [WORD ...]
 
 Every entry of MUTATIONS is one small change to the implementation that breaks
 one rule of pytest-waves.  For each entry the script copies src/ to a temporary
@@ -14,6 +14,14 @@ makes the plugin leave behind goes away with the copies.
 The first run is the control: the copy without a change, which has to pass.
 When words are given, only the entries with one of the words in their name
 are run after it.
+
+With --part K/N, only part K of N of these entries is run, after its own
+control run: of the n entries that the words select (the whole list without
+words), those at positions (K-1)*n//N to K*n//N - 1, counted from 0, in list
+order.  So the N parts of one split hold every entry exactly once.  A full
+check passes only when every part of one split has passed on the same
+commit.  Choose N so that a part ends within the time limit of the
+environment (section 6 of docs/design/pytest-waves-architecture-plan.md).
 
 What a line of the output says
     ok        the control passed
@@ -979,11 +987,22 @@ MUTATIONS = [
 
 
 def main(argv: list[str]) -> int:
-    words = argv[1:]
+    try:
+        part, words = _arguments(argv[1:])
+    except ValueError as error:
+        print(error)
+        return 1
     selected = [mutation for mutation in MUTATIONS if not words or any(word in mutation.name for word in words)]
     if not selected:
         print("no entry has one of these words in its name")
         return 1
+    if part is not None:
+        start, end = _bounds(len(selected), *part)
+        if start == end:
+            print(f"part {part[0]}/{part[1]} of the {len(selected)} selected entries is empty: choose fewer parts")
+            return 1
+        print(f"part {part[0]}/{part[1]}: entries {start + 1} to {end} of the {len(selected)} selected", flush=True)
+        selected = selected[start:end]
     counts = {"killed": 0, "SURVIVED": 0, "STALE": 0, "BROKEN": 0}
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -1027,6 +1046,30 @@ def main(argv: list[str]) -> int:
 
     print(", ".join(f"{count} {verdict}" for verdict, count in counts.items()))
     return 0 if counts["killed"] == len(selected) else 1
+
+
+def _arguments(arguments: list[str]) -> tuple[tuple[int, int] | None, list[str]]:
+    """The part that ``--part K/N`` asks for, if any, and the words.
+
+    Anything else is a word, so that a word such as ``--no-waves`` still selects its entry.
+    """
+    part, words = None, []
+    rest = iter(arguments)
+    for argument in rest:
+        if argument != "--part":
+            words.append(argument)
+            continue
+        value = next(rest, "")
+        found = re.fullmatch(r"(\d+)/(\d+)", value)
+        if found is None or not 1 <= int(found[1]) <= int(found[2]):
+            raise ValueError(f"--part takes K/N with 1 <= K <= N, not {value!r}")
+        part = int(found[1]), int(found[2])
+    return part, words
+
+
+def _bounds(count: int, part: int, parts: int) -> tuple[int, int]:
+    """Where part ``part`` of ``parts`` begins and ends among ``count`` entries: counted from 0, the end left out."""
+    return (part - 1) * count // parts, part * count // parts
 
 
 def _copy(target: Path) -> Path:
