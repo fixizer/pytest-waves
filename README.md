@@ -69,7 +69,7 @@ pytest --waves-plan  # print waves, groups and tests without running them
 - pytest-waves distributes the tests. `--dist` and the `xdist_group` marker have no effect.
 - All workers must collect the same tests, otherwise the run stops with an error. A collection error stops the run as well (see Behavior). Workers on other machines (`--tx`) are not supported.
 - Plugins that keep their state in the test process, such as pytest-dependency, see in a parallel run only the tests of their own worker. Only the tests of one group are certain to share a worker, so a dependency on a test of another group can skip the dependent test while the run still passes.
-- A worker crash ends the run. The running test is reported as failed, or an error is reported for the worker if no test was running. No later wave starts, even after a `waves_continue_on_failure` wave. A pytest-timeout `thread` timeout kills the worker, so it ends the run too.
+- A worker crash ends the run. The running test is reported as failed and not run again, also with a plugin that reruns failed tests, such as pytest-rerunfailures; an error is reported for the worker if no test was running. No later wave starts, even after a `waves_continue_on_failure` wave. A pytest-timeout `thread` timeout kills the worker, so it ends the run too.
 
 ## Reports
 

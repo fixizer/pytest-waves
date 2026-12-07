@@ -25,6 +25,10 @@ that is shutting down, and a send that fails is taken as the worker having
 gone down.  For a worker that crashed, the scheduler names the test that
 pytest-xdist reports as failed: the test the worker was running, if it had
 started, its wave had started and the stop of its group did not skip it.
+pytest-xdist passes the scheduler to pytest_handlecrashitem, where a
+plugin can read the configuration through it and ask for that test to be
+run again.  The scheduler refuses, as the schedulers of pytest-xdist that
+cannot run a test again do: a worker crash ends the run (open item 22).
 
 A run with collection errors runs no test (open item 18).  pytest-xdist
 calls schedule once every worker has sent its test list, which
@@ -52,11 +56,18 @@ class WaveScheduling:
     """The scheduler that pytest-xdist uses when pytest-waves distributes the tests.
 
     pytest-xdist reads the four properties and makes the calls below; the
-    names are those of its scheduler interface.  Tests are known by their
-    index in the test list, which is the same in every worker.
+    names are those of its scheduler interface.  Plugins reach the scheduler
+    in pytest_handlecrashitem: they read config, which the schedulers of
+    pytest-xdist keep as well, and may call mark_test_pending.  Tests are
+    known by their index in the test list, which is the same in every worker.
     """
 
-    def __init__(self, workers: int, channel: Channel, stop_after_collection_errors: Callable[[], None]) -> None:
+    def __init__(
+        self, config: pytest.Config, workers: int, channel: Channel, stop_after_collection_errors: Callable[[], None]
+    ) -> None:
+        #: The configuration of the run.  pytest-xdist does not read it, but plugins do, through the scheduler
+        #: that pytest-xdist passes to pytest_handlecrashitem, as from the schedulers of pytest-xdist.
+        self.config = config
         #: The number of workers that pytest-xdist starts.  Collection is complete when each has sent its tests.
         self._workers = workers
         #: Where the workers find the verdicts.
@@ -227,6 +238,21 @@ class WaveScheduling:
 
     def remove_pending_tests_from_node(self, node: WorkerController, indices: Sequence[int]) -> None:
         """pytest-xdist calls this only after the steal command, which this scheduler does not send."""
+        raise NotImplementedError
+
+    def mark_test_pending(self, item: str) -> None:
+        """Refuse to run a crashed test again: a worker crash ends the run (open item 22).
+
+        pytest-xdist never calls this.  A plugin may, in pytest_handlecrashitem,
+        to have the test that a worker was running when it crashed run again,
+        as pytest-rerunfailures does.  The scheduler does not run a crashed
+        test again, since a worker crash ends the run (open item 10).  If this
+        did not raise, such a plugin could report the crash as a rerun, and
+        unless the test then ran again and failed, the crash would disappear
+        and the run could pass.  The schedulers of pytest-xdist that cannot
+        run a test again raise this error too, and pytest-rerunfailures then
+        leaves the test failed.
+        """
         raise NotImplementedError
 
     def _plan(self) -> None:
