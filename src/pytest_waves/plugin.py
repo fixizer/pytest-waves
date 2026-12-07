@@ -280,11 +280,15 @@ class _Controller:
         configuration alone.  Without a declaration of waves, the run is left
         alone or ends with a configuration error, and pytest-xdist
         distributes the tests itself.  The scheduler gets the stop of a run
-        with collection errors, which it makes before it hands out any test.
+        with collection errors, which it makes before it hands out any test,
+        and keeps the configuration, as the schedulers of pytest-xdist do,
+        for plugins that read it in pytest_handlecrashitem (open item 22).
         """
         if not config.getini("waves"):
             return None
-        self._scheduler = WaveScheduling(self._workers, self._channel, partial(_stop_after_collection_errors, self._session))
+        self._scheduler = WaveScheduling(
+            config, self._workers, self._channel, partial(_stop_after_collection_errors, self._session)
+        )
         return self._scheduler
 
     @pytest.hookimpl(optionalhook=True)

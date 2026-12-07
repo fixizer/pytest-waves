@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: with pytest-rerunfailures installed, any worker crash in a parallel run of a project that uses pytest-waves ended the run with an internal error, "AttributeError: 'WaveScheduling' object has no attribute 'config'" (exit code 3), and the test that was running was not reported. No option was needed for it: pytest-rerunfailures hooks into pytest-xdist whenever both are installed. Now the test is reported as failed and the run ends, as without that plugin. A crashed test is not run again, also with `--reruns`.
+
 ## 0.2.0 (2026-12-07)
 
 - `wave_group` takes `stop_on_failure=True`: once a test of the group fails or errors, setup and teardown included, the remaining tests of the group are reported as skipped, with a reason that names the failed test. The other groups and the waves go on as before. The keyword goes with a name or with `by=`, but not with `by="function"`, and the tests of a group must agree on it; otherwise the run stops with a configuration error. `--waves-plan` shows which groups stop, and `--no-waves` turns the stop off.

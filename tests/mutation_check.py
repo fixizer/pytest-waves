@@ -535,8 +535,9 @@ MUTATIONS = [
     Mutation(
         "scheduler not installed",
         "plugin.py",
-        "        self._scheduler = WaveScheduling(self._workers, self._channel, partial(_stop_after_collection_errors, "
-        "self._session))\n        return self._scheduler\n",
+        "        self._scheduler = WaveScheduling(\n"
+        "            config, self._workers, self._channel, partial(_stop_after_collection_errors, self._session)\n"
+        "        )\n        return self._scheduler\n",
         "        return None\n",
     ),
     Mutation(
@@ -554,8 +555,8 @@ MUTATIONS = [
     Mutation(
         "scheduler expects one worker less than there are",
         "plugin.py",
-        "WaveScheduling(self._workers, self._channel, ",
-        "WaveScheduling(self._workers - 1, self._channel, ",
+        "            config, self._workers, self._channel, ",
+        "            config, self._workers - 1, self._channel, ",
     ),
     Mutation(
         "scheduler does not get the classification",
@@ -857,6 +858,25 @@ MUTATIONS = [
         "scheduler.py",
         "        if self._stopped.get(self.classification.groups[test], test) != test:\n",
         "        if self.classification.groups[test] in self._stopped:\n",
+    ),
+    # scheduler.py: what a plugin that asks for a rerun of a crashed test reaches in pytest_handlecrashitem (open item 22)
+    Mutation(
+        "rerun plugin finds no configuration on the scheduler (config not kept)",
+        "scheduler.py",
+        "        self.config = config\n",
+        "",
+    ),
+    Mutation(
+        "rerun of a crashed test taken back by the scheduler (mark_test_pending returns instead of raising)",
+        "scheduler.py",
+        "    def mark_test_pending(self, item: str) -> None:\n",
+        "    def mark_test_pending(self, item: str) -> None:\n        return\n",
+    ),
+    Mutation(
+        "rerun asked of a scheduler that has no mark_test_pending (mark_test_pending missing)",
+        "scheduler.py",
+        "    def mark_test_pending(self, item: str) -> None:\n",
+        "    def _mark_test_pending(self, item: str) -> None:\n",
     ),
     # channel.py
     Mutation(

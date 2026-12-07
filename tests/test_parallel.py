@@ -1201,6 +1201,95 @@ def test_worker_crash_after_a_failure_of_its_group_fails_the_test_it_was_running
     result.stdout.fnmatch_lines([f"*worker 'gw*' crashed while running '{crash_item}'*"])
 
 
+#: Conftest files that stand in for pytest-rerunfailures, which the tests do not install.  Like that plugin,
+#: each keeps its state on the configuration in pytest_configure and reads it back, in the hook that
+#: pytest-xdist calls for a crashed test, through the configuration of the scheduler, and notes the test.
+#: The second also asks for the test to be run again, as pytest-rerunfailures 16.7 does when the test has
+#: reruns left: it sets the outcome to "failed" when the scheduler cannot run the test again.
+RERUN_PLUGIN = {
+    "reads its state": """
+        import pathlib
+
+        import pytest
+
+
+        def pytest_configure(config):
+            config.crashed_tests = []
+
+
+        @pytest.hookimpl(optionalhook=True)
+        def pytest_handlecrashitem(crashitem, report, sched):
+            sched.config.crashed_tests.append(crashitem)
+            pathlib.Path(__file__).with_name("handled").write_text(" ".join(sched.config.crashed_tests))
+    """,
+    "asks for a rerun": """
+        import pathlib
+
+        import pytest
+
+
+        def pytest_configure(config):
+            config.crashed_tests = []
+
+
+        @pytest.hookimpl(optionalhook=True)
+        def pytest_handlecrashitem(crashitem, report, sched):
+            sched.config.crashed_tests.append(crashitem)
+            pathlib.Path(__file__).with_name("handled").write_text(" ".join(sched.config.crashed_tests))
+            try:
+                sched.mark_test_pending(crashitem)
+                report.outcome = "rerun"
+            except NotImplementedError:
+                report.outcome = "failed"
+    """,
+}
+
+
+@pytest.mark.parametrize("plugin", list(RERUN_PLUGIN))
+def test_worker_crash_ends_the_run_also_when_a_plugin_asks_for_a_rerun_of_the_crashed_test(pytester, run, plugin):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makeconftest(RERUN_PLUGIN[plugin])
+    pytester.makepyfile(
+        test_1="""
+            import os
+
+            import pytest
+
+            pytestmark = pytest.mark.wave("a")
+
+
+            def test_pass():
+                pass
+
+
+            def test_crash():
+                os._exit(1)
+        """,
+        test_2="""
+            import pytest
+
+
+            @pytest.mark.wave("b")
+            def test_later():
+                pass
+        """,
+    )
+
+    result = run("-n", "2")
+
+    # The plugin finds its state through the configuration of the scheduler.  The scheduler does not run a
+    # crashed test again, and tells a plugin that asks it to, so pytest-xdist reports the test as failed and
+    # ends the run, and wave b does not start.  Had the scheduler taken the test back, the crash would have
+    # become a rerun that no worker runs, since no worker takes the place of one that crashed, and the run
+    # would pass.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_1.py::test_pass": "passed", "test_1.py::test_crash": "failed"}
+    assert result.collection_errors == []
+    assert (pytester.path / "handled").read_text() == "test_1.py::test_crash"
+    result.stdout.fnmatch_lines(["*worker 'gw*' crashed while running 'test_1.py::test_crash'*"])
+    result.stdout.no_fnmatch_line("*INTERNALERROR*")
+
+
 #: A conftest file in which each worker notes its process id when it starts and each test leaves a file when it runs.
 WORKERS_NOTE_THEIR_PROCESS_AND_THE_TESTS_THAT_RUN = """
     import os
