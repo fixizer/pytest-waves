@@ -27,9 +27,10 @@ pytest-xdist reports as failed: the test the worker was running, if it had
 started, its wave had started and the stop of its group did not skip it.
 
 A run with collection errors runs no test (open item 18).  pytest-xdist
-calls schedule once every worker has sent its test list and it has compared
-the lists, and only once.  So that is where the scheduler stops such a run,
-with the stop that the controller gives it, before it writes any verdict.
+calls schedule once every worker has sent its test list, which
+add_node_collection has compared with the first, and only once.  So that is
+where the scheduler stops such a run, with the stop that the controller
+gives it, before it writes any verdict.
 """
 from __future__ import annotations
 
@@ -133,11 +134,14 @@ class WaveScheduling:
 
         First the run ends if collection has errors (open item 18).  By now
         pytest-xdist has passed on the failed collection reports of every
-        worker, which pytest counts as failures, and it has compared the test
-        lists, so a configuration error or workers that collected different
-        tests have ended the run already.  pytest-xdist calls this only once,
-        before any test has run (architecture section 4), so every failure
-        counted by now is a collection error.
+        worker, which pytest counts as failures, and it has given every test
+        list to add_node_collection, which compares it with the first.  So a
+        configuration error or workers that collected different tests have
+        ended the run already.  Compared here, as the schedulers of
+        pytest-xdist compare them, the lists would only be compared after the
+        stop.  pytest-xdist calls this only once, before any test has run
+        (architecture section 4), so every failure counted by now is a
+        collection error.
         """
         self._stop_after_collection_errors()
         self._plan()

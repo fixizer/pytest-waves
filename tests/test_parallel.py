@@ -442,9 +442,9 @@ def test_module_that_only_one_worker_fails_to_import_ends_the_run_with_the_diffe
 
     result = run("-n", "2")
 
-    # pytest-xdist compares the test lists of the workers before the scheduler hands out any test, and so
-    # before pytest-waves stops a run for its collection errors (open item 18).  The error that shows the
-    # difference ends the run, and the collection error is reported as well.
+    # The scheduler compares each worker's test list as pytest-xdist gives it to the scheduler, before pytest-xdist
+    # calls schedule, where pytest-waves stops a run for its collection errors (open item 18).  The error that shows
+    # the difference ends the run, and the collection error is reported as well.
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     assert len(result.errors) == 1
     assert "different tests" in result.errors[0]
@@ -452,7 +452,8 @@ def test_module_that_only_one_worker_fails_to_import_ends_the_run_with_the_diffe
     assert result.order == []
 
 
-def test_collection_errors_are_counted_as_pytest_xdist_counts_them(pytester, run):
+@pytest.mark.parametrize("option", [[], ["--continue-on-collection-errors"]], ids=["without the option", "with it"])
+def test_collection_errors_are_counted_as_pytest_xdist_counts_them(pytester, run, option):
     pytester.makeini("[pytest]\nwaves = setup deploy\n")
     pytester.makepyfile(
         test_broken="""
@@ -472,8 +473,9 @@ def test_collection_errors_are_counted_as_pytest_xdist_counts_them(pytester, run
                 pass
         """,
     )
-    # The second worker collects a second later, so the report of its error reaches the
-    # controller only after the first worker has sent its test list.
+    # The second worker collects two seconds later, so the report of its error reaches the controller only
+    # after the first worker has sent its test list.  With the option, a worker that stopped the run by itself
+    # would have gone down by then.
     pytester.makeconftest(
         """
         import time
@@ -481,14 +483,14 @@ def test_collection_errors_are_counted_as_pytest_xdist_counts_them(pytester, run
 
         def pytest_collection(session):
             if getattr(session.config, "workerinput", {}).get("workerid") == "gw1":
-                time.sleep(1)
+                time.sleep(2)
         """
     )
 
-    plain = run("-n", "2", "-p", "no:waves")
-    result = run("-n", "2")
+    plain = run("-n", "2", "-p", "no:waves", *option)
+    result = run("-n", "2", *option)
 
-    # pytest-xdist reports an error once only when the reports of the workers are the same text, as for an
+    # pytest-xdist reports an error once only when the reports of the workers are the same string, as for an
     # ImportError.  Each worker reports this NameError, and pytest-waves stops the run once every worker has
     # sent its test list, so it gives the errors as pytest-xdist gives them.
     assert plain.collection_errors == ["test_broken.py", "test_broken.py"]

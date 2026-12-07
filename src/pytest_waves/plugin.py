@@ -302,8 +302,8 @@ class _Controller:
         pytest-xdist does not call this once it has begun to stop the run, as
         it does for -x after a collection error.  The run then ends as stopped,
         and the configuration error is not reported (open item 11).  A run
-        with collection errors is stopped later, by the scheduler, once
-        pytest-xdist has compared the test lists of all workers (open item 18).
+        with collection errors is stopped later, by the scheduler, once it
+        has compared the test lists of all workers (open item 18).
         """
         classification = self._channel.read_classification(node.workerinput[_WORKER])
         if self._scheduler is not None:
@@ -384,8 +384,8 @@ def pytest_runtestloop(session: pytest.Session) -> bool | None:
     runs no test when collection has errors (open item 18).  This hook is
     where pytest stops such a run itself, in its own implementation, which
     comes later, unless the option is given.  With the option, pytest-waves
-    stops it here, the same way.  --collect-only lists the tests and runs
-    none, and it is not stopped.  A parallel run is stopped by its scheduler
+    stops it here, the same way, but not --collect-only, which lists the
+    tests and runs none.  A parallel run is stopped by its scheduler
     (scheduler.py): the controller collects nothing, and a worker runs only
     the tests that the scheduler sends it.
     """

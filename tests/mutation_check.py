@@ -331,10 +331,40 @@ MUTATIONS = [
         '    if not config.getoption("waves_plan"):\n        if (\n',
     ),
     Mutation(
+        "collection errors stop a sequential run at the end of collection, before the other plugins see it "
+        "(the stop in collection_finish)",
+        "plugin.py",
+        "            _put_in_order(session.items, self.classification)\n",
+        "            _put_in_order(session.items, self.classification)\n"
+        "            config = session.config\n"
+        "            if (\n"
+        "                self.worker is None\n"
+        '                and config.getoption("continue_on_collection_errors")\n'
+        '                and not config.getoption("collectonly")\n'
+        '                and not config.getoption("waves_plan")\n'
+        "            ):\n"
+        "                _stop_after_collection_errors(session)\n",
+    ),
+    Mutation(
+        "collection errors: the workers stop themselves as well (run.sequential replaced by a classification)",
+        "plugin.py",
+        "            and run.sequential\n",
+        "            and run.classification is not None\n",
+    ),
+    Mutation(
         "collection errors: a parallel run goes on (the stop taken out of schedule)",
         "scheduler.py",
         "        self._stop_after_collection_errors()\n        self._plan()\n",
         "        self._plan()\n",
+    ),
+    Mutation(
+        "collection errors stop a parallel run only after the scheduler has sent the first tests "
+        "(the stop in schedule after _send)",
+        "scheduler.py",
+        "        self._stop_after_collection_errors()\n        self._plan()\n        self._give_verdict()\n"
+        "        self._pass_finished_waves()\n        self._send()\n",
+        "        self._plan()\n        self._give_verdict()\n        self._pass_finished_waves()\n        self._send()\n"
+        "        self._stop_after_collection_errors()\n",
     ),
     Mutation(
         "collection errors stop a parallel run before the last test list is compared (the stop in the hook "
