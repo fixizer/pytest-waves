@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-07)
 
 - `wave_group` takes `stop_on_failure=True`: once a test of the group fails or errors, setup and teardown included, the remaining tests of the group are reported as skipped, with a reason that names the failed test. The other groups and the waves go on as before. The keyword goes with a name or with `by=`, but not with `by="function"`, and the tests of a group must agree on it; otherwise the run stops with a configuration error. `--waves-plan` shows which groups stop, and `--no-waves` turns the stop off.
 - Fixed: a parallel run with a collection error, and a sequential run with `--continue-on-collection-errors`, ran the tests that could be collected, so a wave whose module failed to import could pass and the waves after it run. Such runs now run no test: pytest-waves stops them as pytest stops a sequential run with collection errors without the option. pytest-xdist by itself runs the remaining tests, with or without the option, and ends with exit code 1. A configuration error, and workers that collected different tests, still end the run with their own error. `--collect-only` and `--waves-plan` behave as before, and `--no-waves` turns the stop off.
