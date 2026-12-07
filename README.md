@@ -62,7 +62,7 @@ pytest --waves-plan  # print waves, groups and tests without running them
 ## Turning it off
 
 - pytest-waves does nothing in a project that uses none of its settings and markers. No option is needed there.
-- In a project that uses it, `--no-waves` turns it off. Markers and settings stay registered; ordering, distribution, blocking, stopping and configuration errors are off.
+- In a project that uses it, `--no-waves` turns it off. Markers and settings stay registered; ordering, distribution, blocking, stopping, `report.waves` and configuration errors are off.
 
 ## With pytest-xdist
 
@@ -70,6 +70,16 @@ pytest --waves-plan  # print waves, groups and tests without running them
 - All workers must collect the same tests, otherwise the run stops with an error. A collection error stops the run as well (see Behavior). Workers on other machines (`--tx`) are not supported.
 - Plugins that keep their state in the test process, such as pytest-dependency, see in a parallel run only the tests of their own worker. Only the tests of one group are certain to share a worker, so a dependency on a test of another group can skip the dependent test while the run still passes.
 - A worker crash ends the run. The running test is reported as failed, or an error is reported for the worker if no test was running. No later wave starts, even after a `waves_continue_on_failure` wave. A pytest-timeout `thread` timeout kills the worker, so it ends the run too.
+
+## Reports
+
+Every report of a test has the attribute `report.waves`: the reports of setup, call and teardown, and the report of a test that fails because its worker crashed. It is a dict:
+
+- `"wave"`: the name of the test's wave.
+- `"group"`: `{"kind": ..., "key": ...}`. The kind says how the group is formed: `"module"`, `"class"`, `"function"` or `"name"`. The key is the node id of the module or the class, that of the function without the parameters of its cases, or the group's name.
+- `"skip"`: `None`, except on the setup report of a test that pytest-waves skips: `{"kind": "blocked", "wave": ...}` with the failed wave that caused the block, or `{"kind": "stopped", "test": ...}` with the node id of the test that stopped the group.
+
+For example, `{"wave": "web", "group": {"kind": "module", "key": "tests/test_web.py"}, "skip": None}`. The values are the same with and without pytest-xdist, and later versions may add keys. Read the cause of a skip here, not from the reason, whose wording may change. Collection reports have no such attribute, and neither have the reports of a run in which pytest-waves does nothing or is turned off, so read it with `getattr(report, "waves", None)`. Nothing else in the reports changes: plugins that write every attribute of a report, such as pytest-reportlog, write this one as well, and JUnit XML stays the same.
 
 ## What it does not do
 

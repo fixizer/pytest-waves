@@ -175,7 +175,7 @@ To treat a failure as an expected outcome, use pytest's xfail.
 
 ### 5.4 Tests that do not run
 
-Tests that do not run are still reported. The report keeps the test's original node id and states why the test did not run.
+Tests that do not run are still reported. The report keeps the test's original node id and states why the test did not run, in the reason of the skip and in a form that tools can read (§7.1).
 
 * A test blocked by the failure policy is reported as skipped. The failure that caused the block has already made the exit code a failure, and reporting blocked tests as errors would bury that single cause under many errors.
 * A test that does not run because its group stopped at its first failure (§5.6) is reported as skipped as well, for the same reason. The reason given for the skip names the test that failed.
@@ -245,7 +245,7 @@ Sequential and parallel runs work differently but satisfy the same ordering cons
 * The tests of a group run one at a time, in the order pytest determined.
 * Within a wave, neither the order in which groups start nor the order in which they finish is guaranteed.
 
-Given the same test outcomes, the wave outcomes, the extent of blocking and the tests that a stopped group skips do not depend on the execution mode either, and a run with collection errors runs no test in either mode (§5.4). In other words, waves and groups mean the same thing in every execution environment.
+Given the same test outcomes, the wave outcomes, the extent of blocking, the tests that a stopped group skips and what the reports say about the waves, the groups and the skips of the tests (§7.1) do not depend on the execution mode either, and a run with collection errors runs no test in either mode (§5.4). In other words, waves and groups mean the same thing in every execution environment.
 
 ## 7. Relationship to pytest and scope of responsibility
 
@@ -257,6 +257,8 @@ pytest-waves keeps pytest's test identification and its standard result reportin
 * Passed, failed, error and skipped outcomes are reflected in pytest's results.
 * pytest's usual reporting and result gathering are kept.
 * The reporting hooks and result formats that other pytest plugins use are not changed.
+
+In a run that pytest-waves takes part in (§4, §8.3), the reports of each test also carry the wave and the group of the test, and the report of a test that pytest-waves skips (§5.4) says why it skips the test, so that tools need not read the reason. This is added to the reports, and nothing that exists in them changes: result formats built from chosen parts of a report stay as they are, and those that write every part of a report write the addition as well.
 
 Beyond this, compatibility with other options or plugins is not guaranteed.
 
@@ -315,7 +317,7 @@ pytest's test selection (`-k`, `-m`, node ids and so on) may be used to run only
 
 Users may turn off the run control of pytest-waves.
 
-When it is turned off, pytest-waves does not intervene in the order or the distribution of tests and leaves them to pytest's usual behavior. The rules of §4, wave order, barriers, the failure policy, the stop of groups and the stop of a run with collection errors (§5.4) do not apply.
+When it is turned off, pytest-waves does not intervene in the order or the distribution of tests and leaves them to pytest's usual behavior. The rules of §4, wave order, barriers, the failure policy, the stop of groups and the stop of a run with collection errors (§5.4) do not apply, and the reports carry nothing of pytest-waves (§7.1).
 
 This is for running tests regardless of their wave layout, or for finding out whether a problem comes from pytest-waves.
 
@@ -331,7 +333,7 @@ pytest-waves is built on the following principles:
 6. Consistent execution rules: sequential runs and parallel runs with pytest-xdist follow the same execution rules.
 7. Preserved failures: even when the next wave proceeds, test outcomes and the exit code are not changed.
 8. Complete outcomes: except when the run is cut short, every selected test has exactly one final outcome.
-9. Respect for pytest: test identification and result reporting stay as they are.
+9. Respect for pytest: test identification and result reporting stay as they are; the reports only gain the waves and groups of the tests and the causes of skips (§7.1).
 10. Clear boundaries of responsibility: data sharing between tests, management of external resources, retries and timeouts are outside pytest-waves.
 
 The value of pytest-waves does not lie in offering elaborate execution policies.

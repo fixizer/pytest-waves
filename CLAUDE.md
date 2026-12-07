@@ -4,7 +4,7 @@ These are the procedures for working in this repository. Claude Code and human c
 
 ## Documents
 
-* `README.md`: the public interface. Describe the setting keys, markers and options here and nowhere else.
+* `README.md`: the public interface. Describe the setting keys, markers, options and report attributes here and nowhere else.
 * `CHANGELOG.md`: the changes of each release (see "When implementing" and "When releasing").
 * `CONTRIBUTING.md`: for contributors; it points to this file and to the plan document.
 * `docs/design/pytest-waves-concept.md`: the rules that pytest-waves must follow.
@@ -19,7 +19,7 @@ These are the procedures for working in this repository. Claude Code and human c
 * Set up the test environment with the target versions in section 6 of the plan document: install with `pip install -e . pytest-xdist`, then run the tests with `python -m pytest`. Without pytest-xdist, the tests do not start.
 * Implement in the order given in section 7 of the architecture document. For each stage, first write the stage's tests from section 6 (see the table in section 7). A stage is finished only when those tests pass and the mutation check below has been run, with every undetected change handled.
 * A change to the public interface, or to behavior that users see, adds an entry to the unreleased section at the top of `CHANGELOG.md` in the same commit. "When releasing" moves these entries under the new version.
-* Do not add behavior that has no basis in the concept document or in a settled decision. If the implementation needs such behavior, the user decides. Until then, implement the simplest behavior, record it in the open items list as undecided together with the alternatives, and list it under the decisions in the stage report. Adding a public name (a setting, a marker or an option) or contradicting a settled rule is not done this way: stop and ask, as for a wrong assumption below.
+* Do not add behavior that has no basis in the concept document or in a settled decision. If the implementation needs such behavior, the user decides. Until then, implement the simplest behavior, record it in the open items list as undecided together with the alternatives, and list it under the decisions in the stage report. Adding a public name (a setting, a marker, an option, or a report attribute with its keys and values) or contradicting a settled rule is not done this way: stop and ask, as for a wrong assumption below.
 * Statements marked "verified from source" in the architecture document have not been confirmed by running the code. Confirm them with functional tests in an environment where pytest-xdist is installed.
 * If running shows that a "verified from source" assumption is wrong, stop the work that relies on it and report what was assumed, what the run showed, the places to fix, a proposed fix and why the rest of the work does not rely on it. Work that does not rely on it may be finished and committed, but do not change the wrong statements until the user decides. Then fix the documents, the tests and the code, in that order. A missed condition counts as wrong.
 * Use the mutation check to determine whether the tests detect changes in the implementation. `python tests/mutation_check.py` runs the tests against copies of the implementation, each of which breaks one rule. Run it after the stage's tests pass. Handle every change that goes undetected in one of three ways: if the behavior it breaks is in the documents, add a test; if it is not, remove the code; if the change does not change behavior, remove the entry. When you change the code, update the script's list to match. A full run takes about 430 minutes and can be split into parts with `--part` (section 6 of the plan document); pass words from the entry names to run only the matching entries. Run it on Linux or macOS: on Windows nothing interrupts a run that hangs, so the check would hang at the first change that makes a run hang.
@@ -35,7 +35,7 @@ These are the procedures for working in this repository. Claude Code and human c
 
 ## When releasing
 
-* Version numbers (open item 14): until 1.0.0, the public interface (the README's settings, markers and options) may still change. A release that fixes bugs raises the last number (0.1.1); one that changes the public interface raises the middle number (0.2.0). 1.0.0 follows once pytest-waves has been used in real projects, including parallel runs with pytest-xdist, without needing a change to the public interface.
+* Version numbers (open item 14): until 1.0.0, the public interface (the README's settings, markers, options and report attributes) may still change. A release that fixes bugs raises the last number (0.1.1); one that changes the public interface raises the middle number (0.2.0). 1.0.0 follows once pytest-waves has been used in real projects, including parallel runs with pytest-xdist, without needing a change to the public interface.
 * To prepare a release:
   1. Raise `version` in `pyproject.toml`.
   2. Move the changelog's unreleased entries under the new version with its date. The date of a release is its date in UTC, the time zone in which PyPI records uploads (open item 15).
@@ -59,7 +59,7 @@ Every step is required.
    * `python docs/design/verify_interface.py`: the README's public names and examples, and the names used in the design documents.
    * `python docs/design/verify_order_hook.py`: the rules of the sequential run.
    * `python -m pytest`, when the README changed: a test runs the README's example with the plugin.
-3. The README describes what pytest-waves does, the whole public interface (every setting, marker and option, with its rules), what it does not do, the supported versions and how to install it, and nothing internal. Write in it only what a user needs, and change an existing sentence rather than add one where that is enough. Neither the README nor the architecture document has a line limit (section 7 of the plan document); write in the architecture document only what has a basis (a concept section or an open item number).
+3. The README describes what pytest-waves does, the whole public interface (every setting, marker, option and report attribute, with its rules), what it does not do, the supported versions and how to install it, and nothing internal. Write in it only what a user needs, and change an existing sentence rather than add one where that is enough. Neither the README nor the architecture document has a line limit (section 7 of the plan document); write in the architecture document only what has a basis (a concept section or an open item number).
 4. Do not delete reversed decisions or rejected alternatives. Keep them in the open items list; those about how the documents are written and kept (such as line limits or the repository layout) are kept in the plan document.
 
 When a new procedure (an order of steps, a script, a verification method) comes up, document it and keep it in the repository.

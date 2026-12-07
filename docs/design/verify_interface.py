@@ -32,7 +32,7 @@ What it checks
        -p no:waves turns the markers and settings into warnings or errors
     4. --waves-plan can be made to end without running tests, using public
        hooks only
-    5. the README documents all seven public names, and its configuration
+    5. the README documents all eight public names, and its configuration
        and test examples are read as they are under the strict options
     6. the design documents (pytest-waves-*.md) in the directory of this script
        use only public names for settings, markers and options
@@ -118,7 +118,7 @@ CONFIG_FILES = [
 EXPECTED = "STUB waves=['install', 'web', 'cleanup'] default='web' continue=['web']"
 PUBLIC_NAMES = (
     "waves", "waves_default", "waves_continue_on_failure", "wave(", "wave_group(",
-    "--waves-plan", "--no-waves",
+    "--waves-plan", "--no-waves", "report.waves",
 )
 
 
@@ -197,7 +197,7 @@ def main(argv: list[str]) -> int:
         check(f"the README exists ({readme})", readme.is_file())
         if readme.is_file():
             text = readme.read_text(encoding="utf-8")
-            check("the README contains all seven public names", all(name in text for name in PUBLIC_NAMES))
+            check("the README contains all eight public names", all(name in text for name in PUBLIC_NAMES))
             blocks = dict(reversed(re.findall(r"```(toml|python)\n(.*?)```", text, flags=re.S)))
             example = project(blocks.get("python", ""), "pyproject.toml", blocks.get("toml", ""))
             code, out = run(installed, example, "--strict-markers", "--strict-config")
