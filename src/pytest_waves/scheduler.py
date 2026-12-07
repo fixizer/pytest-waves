@@ -245,11 +245,13 @@ class WaveScheduling:
 
         pytest-xdist never calls this.  A plugin may, in pytest_handlecrashitem,
         to have the test that a worker was running when it crashed run again,
-        as pytest-rerunfailures does.  No worker would run it, since no worker
-        takes the place of one that crashed, so taking it back would turn the
-        crash into a rerun that never happens, and the run could pass.  The
-        schedulers of pytest-xdist that cannot run a test again raise this
-        error too, and pytest-rerunfailures then leaves the test failed.
+        as pytest-rerunfailures does.  The scheduler does not run a crashed
+        test again, since a worker crash ends the run (open item 10).  If this
+        did not raise, such a plugin could report the crash as a rerun, and
+        unless the test then ran again and failed, the crash would disappear
+        and the run could pass.  The schedulers of pytest-xdist that cannot
+        run a test again raise this error too, and pytest-rerunfailures then
+        leaves the test failed.
         """
         raise NotImplementedError
 

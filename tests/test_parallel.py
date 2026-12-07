@@ -1278,10 +1278,10 @@ def test_worker_crash_ends_the_run_also_when_a_plugin_asks_for_a_rerun_of_the_cr
     result = run("-n", "2")
 
     # The plugin finds its state through the configuration of the scheduler.  The scheduler does not run a
-    # crashed test again, and tells a plugin that asks it to, so pytest-xdist reports the test as failed and
-    # ends the run, and wave b does not start.  Had the scheduler taken the test back, the crash would have
-    # become a rerun that no worker runs, since no worker takes the place of one that crashed, and the run
-    # would pass.
+    # crashed test again, since a worker crash ends the run, and tells a plugin that asks it to, so pytest-xdist
+    # reports the test as failed and ends the run, and wave b does not start.  A mark_test_pending that did not
+    # raise, whether or not it took the test back, would let the plugin report the crash as a rerun: the crash
+    # would disappear, and unless the test then ran again and failed, the run would pass.
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {"test_1.py::test_pass": "passed", "test_1.py::test_crash": "failed"}
     assert result.collection_errors == []

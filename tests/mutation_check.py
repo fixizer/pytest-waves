@@ -867,7 +867,7 @@ MUTATIONS = [
         "",
     ),
     Mutation(
-        "rerun of a crashed test taken back by the scheduler (mark_test_pending returns instead of raising)",
+        "rerun of a crashed test accepted without taking the test back (mark_test_pending returns instead of raising)",
         "scheduler.py",
         "    def mark_test_pending(self, item: str) -> None:\n",
         "    def mark_test_pending(self, item: str) -> None:\n        return\n",
