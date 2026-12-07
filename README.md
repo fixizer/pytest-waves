@@ -77,9 +77,11 @@ Every report of a test has the attribute `report.waves`: the reports of setup, c
 
 - `"wave"`: the name of the test's wave.
 - `"group"`: `{"kind": ..., "key": ...}`. The kind says how the group is formed: `"module"`, `"class"`, `"function"` or `"name"`. The key is the node id of the module or the class, that of the function without the parameters of its cases, or the group's name.
-- `"skip"`: `None`, except on the setup report of a test that pytest-waves skips: `{"kind": "blocked", "wave": ...}` with the failed wave that caused the block, or `{"kind": "stopped", "test": ...}` with the node id of the test that stopped the group.
+- `"skip"`: `None`, except on the setup report of a test that pytest-waves skips: `{"kind": "blocked", "cause": ...}` for a test of a blocked wave, or `{"kind": "stopped", "cause": ...}` for a test that the stop of its group skips.
 
-For example, `{"wave": "web", "group": {"kind": "module", "key": "tests/test_web.py"}, "skip": None}`. The values are the same with and without pytest-xdist, and later versions may add keys. Read the cause of a skip here, not from the reason, whose wording may change. Collection reports have no such attribute, and neither have the reports of a run in which pytest-waves does nothing or is turned off, so read it with `getattr(report, "waves", None)`. Nothing else in the reports changes: plugins that write every attribute of a report, such as pytest-reportlog, write this one as well, and JUnit XML stays the same.
+The cause of a skip is always a dict `{"wave": ..., "group": ..., "test": ...}`: a wave name, a group as above or `None`, and a node id or `None`. Read it in the order `"test"`, `"group"`, `"wave"`: the first that is not `None` names what caused the skip, and the ones after it say where that is. A block is caused by the wave that the skip reason names, the first failed wave among those not listed in `waves_continue_on_failure`, as in `{"wave": "install", "group": None, "test": None}`. A stop is caused by the test that stopped the group, given with its wave and group.
+
+For example, `{"wave": "web", "group": {"kind": "module", "key": "tests/test_web.py"}, "skip": None}`. Every key is always there, also in the cause, and later versions may add keys. The values are the same with and without pytest-xdist. Read the cause of a skip here, not from the reason, whose wording may change. Collection reports have no such attribute, and neither have the reports of a run in which pytest-waves does nothing or is turned off, so read it with `getattr(report, "waves", None)`. Nothing else in the reports changes: plugins that write every attribute of a report, such as pytest-reportlog, write this one as well, and JUnit XML stays the same.
 
 ## What it does not do
 

@@ -258,7 +258,7 @@ pytest-waves keeps pytest's test identification and its standard result reportin
 * pytest's usual reporting and result gathering are kept.
 * The reporting hooks and result formats that other pytest plugins use are not changed.
 
-In a run that pytest-waves takes part in (§4, §8.3), the reports of each test also carry the wave and the group of the test, and the report of a test that pytest-waves skips (§5.4) says why it skips the test, so that tools need not read the reason. This is added to the reports, and nothing that exists in them changes: result formats built from chosen parts of a report stay as they are, and those that write every part of a report write the addition as well.
+In a run that pytest-waves takes part in (§4, §8.3), the reports of each test also carry the wave and the group of the test, and the report of a test that pytest-waves skips (§5.4) says why it skips the test, so that tools need not read the reason. This is added to the reports, and nothing that exists in them changes: result formats built from chosen parts of a report, such as JUnit XML, stay as they are, and those that write every part of a report, such as the log of pytest-reportlog, write the addition as well.
 
 Beyond this, compatibility with other options or plugins is not guaranteed.
 
