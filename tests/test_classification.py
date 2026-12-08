@@ -143,10 +143,10 @@ def test_group_by_name_spans_modules(pytester, run):
     # The same name in a different wave is a different group.
     assert run("--waves-plan").plan == {
         "first": [
-            ("database", ["test_a.py::test_a1", "test_b.py::test_b1"]),
+            ("named group database", ["test_a.py::test_a1", "test_b.py::test_b1"]),
             ("test_a.py", ["test_a.py::test_a2"]),
         ],
-        "second": [("database", ["test_a.py::test_a3"])],
+        "second": [("named group database", ["test_a.py::test_a3"])],
     }
 
 
@@ -176,7 +176,7 @@ def test_group_named_like_a_module_is_not_the_group_of_the_module(pytester, run)
     assert run("--waves-plan").plan == {
         "main": [
             ("test_a.py", ["test_a.py::test_a1"]),
-            ("test_a.py", ["test_b.py::test_b1"]),
+            ("named group test_a.py", ["test_b.py::test_b1"]),
         ],
     }
 
@@ -272,7 +272,7 @@ def test_group_by_class_is_the_class_that_holds_the_test(pytester, run):
         "main": [
             ("test_a.py::TestOuter", ["test_a.py::TestOuter::test_1", "test_a.py::TestOuter::test_3"]),
             ("test_a.py::TestOuter::TestInner", ["test_a.py::TestOuter::TestInner::test_2"]),
-            ("named", ["test_a.py::TestNamed::test_4", "test_a.py::TestNamed::TestInner::test_5"]),
+            ("named group named", ["test_a.py::TestNamed::test_4", "test_a.py::TestNamed::TestInner::test_5"]),
         ],
     }
 
@@ -356,7 +356,7 @@ def test_group_is_set_by_the_closest_marker(pytester, run):
 
     assert run("--waves-plan").plan == {
         "main": [
-            ("module-wide", ["test_a.py::test_module"]),
+            ("named group module-wide", ["test_a.py::test_module"]),
             ("test_a.py::TestClass", ["test_a.py::TestClass::test_class"]),
             ("test_a.py::TestClass::test_method", ["test_a.py::TestClass::test_method"]),
         ],

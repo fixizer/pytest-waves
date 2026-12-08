@@ -12,13 +12,15 @@ import pytest
 
 
 class Group(NamedTuple):
-    """A group.  The same key in a different wave is a different group."""
+    """A group: its wave, its kind and its key.  The same key in another wave, or of another kind, is another group."""
 
     wave: str
-    #: What the key is: "module", "class", "function" or "name".  A group given a
-    #: name that equals the node id of a module is not the group of that module.
+    #: What the key is: "module", "class", "function", "name" or "file".  A group given a name that
+    #: equals the node id of a module is not the group of that module, and the group of a file is
+    #: not that of the module with the same path (open item 23).
     kind: str
-    #: The node id of the module, class or function, or the name of the group.
+    #: The node id of the module, class or function, the name of the group, or for a file group the
+    #: path part of the node id of its tests: a file, a directory, or "" directly under the session.
     key: str
 
 
@@ -30,7 +32,7 @@ class Classification(NamedTuple):
     #: The group of every selected test, by node id.
     groups: dict[str, Group]
     #: The groups that stop at their first failure.  The flag is kept beside the groups, not in
-    #: them: a group is its wave and its key, and tests that disagree on it are an error.
+    #: them: a group is its wave, its kind and its key, and tests that disagree on it are an error.
     stops: frozenset[Group]
 
 
@@ -94,7 +96,17 @@ def _wave(item: pytest.Item, waves: Sequence[str], default: str) -> str:
 
 
 def _group(item: pytest.Item) -> tuple[str, str]:
-    """The kind and the key of the group given by the closest ``wave_group`` marker, or of the module."""
+    """The kind and the key of the group given by the closest ``wave_group`` marker, or of the module or the file.
+
+    A test that no pytest.Module collected is grouped by its file, by the
+    path part of its node id (open item 23): a test that another plugin
+    collects from a file with a pytest.File of its own, as pytest-ruff and
+    pytest-mypy do, beside the module of the same path, and a test that a
+    hook adds with no file above it, whose key is the path that its node id
+    names: that of the directory it is added under, or "" directly under the
+    session.  pytest's doctest collectors are modules.  by="module" and by="class" give such a test its
+    file group.
+    """
     marker = item.get_closest_marker("wave_group")
     # Either form may have stop_on_failure as well; _stops checks its value.
     keywords = set(marker.kwargs) - {"stop_on_failure"} if marker is not None else set()
@@ -118,7 +130,8 @@ def _group(item: pytest.Item) -> tuple[str, str]:
         cls = item.getparent(pytest.Class)
         if cls is not None:
             return "class", cls.nodeid
-    return "module", item.nodeid.split("::", 1)[0]
+    kind = "module" if item.getparent(pytest.Module) is not None else "file"
+    return kind, item.nodeid.split("::", 1)[0]
 
 
 def _stops(item: pytest.Item) -> bool:

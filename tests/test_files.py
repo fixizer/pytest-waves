@@ -1,0 +1,448 @@
+"""Tests that another plugin collects from a file (architecture section 6, "File groups"; open item 23).
+
+A test that no pytest.Module collected is grouped by its file: a group of the
+kind "file" whose key is the path part of its node id, apart from the module
+of the same path.  That is a test that another plugin collects from a file
+with a pytest.File of its own, as pytest-ruff and pytest-mypy collect a check
+of each module and the example in pytest's documentation collects the tests
+of a YAML file, and a test that a hook adds with no file above it.  pytest's
+doctest collectors are modules, so doctests stay in the groups of their
+modules.
+
+The test environment has pytest-xdist only, so conftest files stand in for
+such plugins.  The tests here hold in both ways of running.
+"""
+from __future__ import annotations
+
+import textwrap
+
+import pytest
+
+pytestmark = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
+
+#: Stands in for pytest-ruff: one check of each test module, collected by a pytest.File of its own, beside the
+#: module that pytest collects from the same path.  The check fails if the module says so.
+CHECKS = textwrap.dedent(
+    """
+    import pytest
+
+
+    class CheckFile(pytest.File):
+        def collect(self):
+            yield CheckItem.from_parent(self, name="check")
+
+
+    class CheckItem(pytest.Item):
+        def runtest(self):
+            assert "# check: fail" not in self.path.read_text(), "the check failed"
+
+        def reportinfo(self):
+            return self.path, None, f"check of {self.path.name}"
+
+
+    def pytest_collect_file(file_path, parent):
+        if file_path.name.startswith("test_") and file_path.suffix == ".py":
+            return CheckFile.from_parent(parent, path=file_path)
+    """
+)
+
+#: Stands in for the YAML example of pytest's documentation: a test for each line "name: outcome" of a .data file.
+DATA = textwrap.dedent(
+    """
+    import pytest
+
+
+    class DataFile(pytest.File):
+        def collect(self):
+            for line in self.path.read_text().splitlines():
+                name, _, outcome = line.partition(":")
+                yield DataItem.from_parent(self, name=name.strip(), outcome=outcome.strip())
+
+
+    class DataItem(pytest.Item):
+        def __init__(self, *, outcome, **kwargs):
+            super().__init__(**kwargs)
+            self.outcome = outcome
+
+        def runtest(self):
+            assert self.outcome == "pass", self.outcome
+
+        def reportinfo(self):
+            return self.path, None, self.name
+
+
+    def pytest_collect_file(file_path, parent):
+        if file_path.name.startswith("test_") and file_path.suffix == ".data":
+            return DataFile.from_parent(parent, path=file_path)
+    """
+)
+
+INI = "[pytest]\nwaves = main\nwaves_default = main\n"
+
+
+def value(kind: str, key: str, skip: object = None) -> dict[str, object]:
+    """The attribute report.waves of a test of the wave main in this group."""
+    return {"wave": "main", "group": {"kind": kind, "key": key}, "skip": skip}
+
+
+def assert_groups(result, groups: dict[str, tuple[str, str]], skips: dict[str, dict] = {}) -> None:
+    """Every report of each test carries its group; the setup report of a test in ``skips`` its skip."""
+    assert {nodeid for nodeid, _ in result.attributes} == set(groups)
+    for (nodeid, when), attribute in result.attributes.items():
+        assert attribute == value(*groups[nodeid], skips.get(nodeid) if when == "setup" else None), (nodeid, when)
+
+
+def test_check_of_a_module_is_in_a_file_group_apart_from_the_module(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(CHECKS)
+    pytester.makepyfile(
+        test_m="""
+            def test_1():
+                pass
+
+
+            def test_2():
+                pass
+        """
+    )
+
+    result = run()
+
+    # The check of test_m.py comes from a pytest.File of the plugin, not from the module, so it is in the
+    # file group test_m.py, which is not the module group test_m.py.
+    assert result.outcomes == {"test_m.py::check": "passed", "test_m.py::test_1": "passed", "test_m.py::test_2": "passed"}
+    assert_groups(
+        result,
+        {
+            "test_m.py::check": ("file", "test_m.py"),
+            "test_m.py::test_1": ("module", "test_m.py"),
+            "test_m.py::test_2": ("module", "test_m.py"),
+        },
+    )
+
+
+def test_module_that_stops_on_failure_beside_the_check_of_a_plugin_is_no_error(pytester, run):
+    pytester.makeini(INI)
+    # The checks go last, so that the check of test_m.py comes after the failure that stops the module.
+    pytester.makeconftest(
+        CHECKS
+        + textwrap.dedent(
+            """
+
+            def pytest_collection_modifyitems(items):
+                items.sort(key=lambda item: isinstance(item, CheckItem))
+            """
+        )
+    )
+    pytester.makepyfile(
+        test_m="""
+            import pytest
+
+            pytestmark = pytest.mark.wave_group(by="module", stop_on_failure=True)
+
+
+            def test_1():
+                assert False
+
+
+            def test_2():
+                pass
+        """
+    )
+
+    result = run()
+
+    # The check has no wave_group marker, while the module's tests stop on failure.  In one group they
+    # would disagree, a configuration error.  In groups of their own, the module stops at the failure of
+    # test_1, and the stop does not reach the file group with the same key: the check runs after it in a
+    # sequential run, and in a parallel run on whichever worker takes its group.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_m.py::check": "passed", "test_m.py::test_1": "failed", "test_m.py::test_2": "skipped"}
+    assert result.skip_reasons == {"test_m.py::test_2": "group 'test_m.py' is stopped: test_m.py::test_1 failed"}
+    if not run.parallel:
+        assert result.order == ["test_m.py::test_1", "test_m.py::test_2", "test_m.py::check"]
+
+
+def test_tests_of_a_non_python_file_are_one_file_group_and_run_in_order(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DATA)
+    pytester.makefile(".data", test_data="a: pass\nb: pass\nc: pass\n")
+    pytester.makepyfile(
+        test_m="""
+            def test_1():
+                pass
+
+
+            def test_2():
+                pass
+        """
+    )
+
+    result = run()
+
+    # One file group, run in order by one process: on one worker in a parallel run.
+    assert result.outcomes == {
+        "test_data.data::a": "passed",
+        "test_data.data::b": "passed",
+        "test_data.data::c": "passed",
+        "test_m.py::test_1": "passed",
+        "test_m.py::test_2": "passed",
+    }
+    assert result.ran_together("test_data.data::a", "test_data.data::b", "test_data.data::c")
+    data = ("file", "test_data.data")
+    module = ("module", "test_m.py")
+    assert_groups(
+        result,
+        {
+            "test_data.data::a": data,
+            "test_data.data::b": data,
+            "test_data.data::c": data,
+            "test_m.py::test_1": module,
+            "test_m.py::test_2": module,
+        },
+    )
+
+
+def test_wave_group_marker_that_a_hook_adds_to_a_test_of_a_file(pytester, run):
+    pytester.makeini(INI)
+    # A hook gives the tests of each data file a wave_group marker of its own.
+    pytester.makeconftest(
+        DATA
+        + textwrap.dedent(
+            """
+
+            MARKERS = {
+                "test_module.data": pytest.mark.wave_group(by="module"),
+                "test_class.data": pytest.mark.wave_group(by="class"),
+                "test_name.data": pytest.mark.wave_group("shared"),
+                "test_function.data": pytest.mark.wave_group(by="function"),
+            }
+
+
+            def pytest_collection_modifyitems(items):
+                for item in items:
+                    if isinstance(item, DataItem):
+                        item.add_marker(MARKERS[item.path.name])
+            """
+        )
+    )
+    for name in ("module", "class", "name", "function"):
+        pytester.makefile(".data", **{f"test_{name}": "a: pass\nb: pass\n"})
+    pytester.makepyfile(
+        test_shared="""
+            import pytest
+
+
+            @pytest.mark.wave_group("shared")
+            def test_1():
+                pass
+        """
+    )
+
+    result = run()
+
+    # by="module" and by="class" give a test of a file its file group.  A name puts it in the named
+    # group, here with a test of a module, and by="function" gives it a group of its own, as for any
+    # test that is not a function of a module.
+    assert set(result.outcomes.values()) == {"passed"}
+    assert_groups(
+        result,
+        {
+            "test_module.data::a": ("file", "test_module.data"),
+            "test_module.data::b": ("file", "test_module.data"),
+            "test_class.data::a": ("file", "test_class.data"),
+            "test_class.data::b": ("file", "test_class.data"),
+            "test_name.data::a": ("name", "shared"),
+            "test_name.data::b": ("name", "shared"),
+            "test_shared.py::test_1": ("name", "shared"),
+            "test_function.data::a": ("function", "test_function.data::a"),
+            "test_function.data::b": ("function", "test_function.data::b"),
+        },
+    )
+
+
+def test_file_group_stops_at_its_first_failure(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(
+        DATA
+        + textwrap.dedent(
+            """
+
+            def pytest_collection_modifyitems(items):
+                for item in items:
+                    item.add_marker(pytest.mark.wave_group(by="module", stop_on_failure=True))
+            """
+        )
+    )
+    pytester.makefile(".data", test_data="first: pass\nsecond: fail\nthird: pass\n")
+
+    result = run()
+
+    # stop_on_failure, from a marker that a hook adds, stops the file group as it stops a module group.
+    # The reason tells the file group from the module group with the same key.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {
+        "test_data.data::first": "passed",
+        "test_data.data::second": "failed",
+        "test_data.data::third": "skipped",
+    }
+    assert result.skip_reasons == {"test_data.data::third": "file group 'test_data.data' is stopped: test_data.data::second failed"}
+    data = ("file", "test_data.data")
+    cause = {"wave": "main", "group": {"kind": "file", "key": "test_data.data"}, "test": "test_data.data::second"}
+    assert_groups(
+        result,
+        {"test_data.data::first": data, "test_data.data::second": data, "test_data.data::third": data},
+        {"test_data.data::third": {"kind": "stopped", "cause": cause}},
+    )
+
+
+def test_test_of_a_file_without_a_wave_needs_the_default_wave(pytester, run):
+    pytester.makeini("[pytest]\nwaves = main\n")
+    pytester.makeconftest(CHECKS)
+    pytester.makepyfile(
+        test_m="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("main")
+
+
+            def test_1():
+                pass
+        """
+    )
+
+    result = run()
+
+    # The tests of the module have a wave marker, and the check has none.
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert result.errors == ["ERROR: test_m.py::check: the test has no wave marker and waves_default is not set"]
+    assert result.outcomes == {}
+
+
+def test_doctests_stay_in_the_groups_of_their_modules(pytester, run):
+    pytester.makeini(INI)
+    pytester.makepyfile(
+        test_m='''
+            import pytest
+
+            pytestmark = pytest.mark.wave_group(by="module", stop_on_failure=True)
+
+
+            def one():
+                """
+                >>> one()
+                1
+                """
+                return 1
+
+
+            def test_1():
+                pass
+        '''
+    )
+    pytester.makefile(".txt", doc=">>> 1 + 1\n2\n")
+
+    result = run("--doctest-modules", "--doctest-glob=*.txt")
+
+    # pytest's doctest collectors are modules.  The doctest of test_m.py reads the module's marker and is
+    # in the module's group, so its tests agree on stop_on_failure, and the text file is a group as its module.
+    assert result.ret == pytest.ExitCode.OK
+    assert result.outcomes == {"doc.txt::doc.txt": "passed", "test_m.py::test_m.one": "passed", "test_m.py::test_1": "passed"}
+    assert_groups(
+        result,
+        {
+            "doc.txt::doc.txt": ("module", "doc.txt"),
+            "test_m.py::test_m.one": ("module", "test_m.py"),
+            "test_m.py::test_1": ("module", "test_m.py"),
+        },
+    )
+
+
+def test_test_that_a_hook_adds_without_a_file_is_grouped_by_the_path_in_its_node_id(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(
+        """
+        import pytest
+
+
+        class StatusItem(pytest.Item):
+            def runtest(self):
+                pass
+
+            def reportinfo(self):
+                return self.path, None, self.name
+
+
+        def pytest_collection_modifyitems(session, items):
+            directory = next(item.parent.parent for item in items if item.path.parent.name == "sub")
+            items.append(StatusItem.from_parent(session, name="status"))
+            items.append(StatusItem.from_parent(directory, name="status"))
+        """
+    )
+    pytester.makepyfile(
+        test_m="""
+            def test_1():
+                pass
+        """
+    )
+    (pytester.path / "sub").mkdir()
+    (pytester.path / "sub" / "test_s.py").write_text("def test_1():\n    pass\n")
+
+    result = run()
+
+    # Neither item has a file above it.  The one under the session has the node id "::status", whose path
+    # part, and so the key of its file group, is empty; the one under the directory sub has "sub::status".
+    assert result.outcomes == {
+        "::status": "passed",
+        "sub::status": "passed",
+        "sub/test_s.py::test_1": "passed",
+        "test_m.py::test_1": "passed",
+    }
+    assert_groups(
+        result,
+        {
+            "::status": ("file", ""),
+            "sub::status": ("file", "sub"),
+            "sub/test_s.py::test_1": ("module", "sub/test_s.py"),
+            "test_m.py::test_1": ("module", "test_m.py"),
+        },
+    )
+
+
+def test_plan_and_reason_tell_file_and_named_groups_from_the_module_group_of_the_same_key(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(CHECKS)
+    pytester.makepyfile(
+        test_m="""
+            def test_1():
+                pass
+        """,
+        test_n="""
+            import pytest
+
+            pytestmark = pytest.mark.wave_group("test_m.py", stop_on_failure=True)
+
+
+            def test_1():
+                assert False
+
+
+            def test_2():
+                pass
+        """,
+    )
+
+    plan = run("--waves-plan")
+    result = run()
+
+    # The module group test_m.py, the file group of its check and the group named "test_m.py" have the same
+    # key.  The plan and the skip reason of a stop say the kind of the last two.
+    assert plan.plan == {
+        "main": [
+            ("file group test_m.py", ["test_m.py::check"]),
+            ("test_m.py", ["test_m.py::test_1"]),
+            ("file group test_n.py", ["test_n.py::check"]),
+            ("named group test_m.py (stop on failure)", ["test_n.py::test_1", "test_n.py::test_2"]),
+        ],
+    }
+    assert result.skip_reasons == {"test_n.py::test_2": "named group 'test_m.py' is stopped: test_n.py::test_1 failed"}

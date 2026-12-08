@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Every report of a test has the attribute `report.waves`, so that tools need not read the skip reason: the wave and the group of the test and, on the setup report of a test that pytest-waves skips, the kind of the skip, blocked or stopped, and its cause, the wave that caused the block or the test that stopped the group, with its wave and group. The README's section "Reports" gives the keys and their values. Nothing else in the reports changes: pytest-reportlog writes the attribute as well, and JUnit XML stays the same. `--no-waves` turns it off.
+- A test that another plugin collects with a collector of its own that is not a module, such as the checks of pytest-ruff and pytest-mypy or the tests of a non-Python file, is grouped by its file, in a group of the new kind `"file"`, apart from the module of the same path; a test that a hook adds without a file is grouped by the path in its node id in the same way. The checks of a module were in the module's group: they now leave it and may run on another worker, and a module with `stop_on_failure=True` in `waves_default` no longer ends every run of such a plugin with a configuration error. The tests of a non-Python file and those that a hook adds keep their groups, which `report.waves` now gives with the kind `"file"`. In the plan and in the skip reason of a stop, a file group and a named group say their kind.
 
 ## 0.2.1 (2026-12-07)
 

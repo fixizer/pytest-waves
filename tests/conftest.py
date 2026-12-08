@@ -197,15 +197,19 @@ class Run:
 
     @property
     def plan(self) -> dict[str, list[tuple[str, list[str]]]]:
-        """The printed plan: for each wave its groups in order, each with its tests in order."""
+        """The printed plan: for each wave its groups in order, each with its tests in order.
+
+        A group is given as its line says it, without the leading "group ": the key, or for a named
+        group and a file group, which say their kind, "named group <key>" or "file group <key>".
+        """
         plan: dict[str, list[tuple[str, list[str]]]] = {}
         for line in self.stdout.lines:
             if line.startswith("wave "):
                 groups = plan.setdefault(line.split()[1], [])
             elif not plan:
                 continue
-            elif line.startswith("  group "):
-                groups.append((line.removeprefix("  group "), []))
+            elif line.startswith(("  group ", "  named group ", "  file group ")):
+                groups.append((line[2:].removeprefix("group "), []))
             elif line.startswith("    "):
                 groups[-1][1].append(line.strip())
             else:

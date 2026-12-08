@@ -21,9 +21,9 @@ pytestmark = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect
 STOPS = 'pytest.mark.wave_group(by="module", stop_on_failure=True)'
 
 
-def stopped(group: str, failed: str) -> str:
-    """The reason of a test that the stop of its group skips."""
-    return f"group {group!r} is stopped: {failed} failed"
+def stopped(group: str, failed: str, kind: str = "group") -> str:
+    """The reason of a test that the stop of its group skips.  A named group says that it is one (open item 23)."""
+    return f"{kind} {group!r} is stopped: {failed} failed"
 
 
 def test_group_stops_at_its_first_failure_and_the_others_go_on(pytester, run):
@@ -220,7 +220,7 @@ def test_reason_names_the_first_failure_of_the_group_also_after_a_later_one(pyte
     # test_1 stops the group.  The fixture of its module is torn down when the run leaves the
     # module, in the teardown of test_2, which the stop skipped, and that error is a failure of the
     # group as well.  The first failure stays the one that the reasons name.
-    first = stopped("chain", "test_m1.py::test_1")
+    first = stopped("chain", "test_m1.py::test_1", "named group")
     assert result.outcomes == {
         "test_m1.py::test_1": "failed",
         "test_m1.py::test_2": "skipped, error",
@@ -310,7 +310,7 @@ def test_stop_reaches_the_whole_group_and_no_group_of_another_wave(pytester, run
         "test_n3.py::test_5": "passed",
         "test_n3.py::test_6": "passed",
     }
-    assert set(result.skip_reasons.values()) == {stopped("chain", "test_n1.py::test_2")}
+    assert set(result.skip_reasons.values()) == {stopped("chain", "test_n1.py::test_2", "named group")}
 
 
 def test_test_of_a_blocked_wave_keeps_the_block_as_its_reason_when_its_group_has_stopped(pytester, run):
