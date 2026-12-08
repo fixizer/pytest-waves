@@ -411,20 +411,21 @@ def test_test_of_a_blocked_wave_whose_group_has_stopped_carries_the_block(pytest
     )
 
 
-def test_names_given_as_subclasses_of_str_are_plain_strings(pytester, run):
+@pytest.mark.parametrize("bases", ["enum.StrEnum", "str, enum.Enum"])
+def test_names_given_as_subclasses_of_str_are_plain_strings(pytester, run, bases):
     pytester.makeini("[pytest]\nwaves = a\n")
     pytester.makepyfile(
-        test_enum="""
+        test_enum=f"""
             import enum
 
             import pytest
 
 
-            class Wave(enum.StrEnum):
+            class Wave({bases}):
                 A = "a"
 
 
-            class Group(enum.StrEnum):
+            class Group({bases}):
                 G = "g"
 
 
@@ -442,9 +443,12 @@ def test_names_given_as_subclasses_of_str_are_plain_strings(pytester, run):
 
     result = run()
 
-    # The markers take members of an enum.StrEnum as the names of the wave and of the group.  In the
-    # attribute they are plain strings, also in the cause of the stop: a subclass of str would make a
-    # worker fail at its first report, since execnet cannot send it, and no test would be reported.
+    # The markers take members of such enums, subclasses of str, as the names of the wave and of the
+    # group.  In the attribute they are plain strings with the characters of the names, also in the
+    # cause of the stop: a subclass of str would make a worker fail at its first report, since execnet
+    # cannot send it, and no test would be reported.  For a member of an enum.Enum with str as its
+    # other base, str() gives "Wave.A", so the characters have to be taken from the str itself.  The
+    # failure of test_1 stops the group, so the run ends with exit code 1.
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {"test_enum.py::test_1": "failed", "test_enum.py::test_2": "skipped"}
     assert_attributes(
@@ -488,8 +492,10 @@ def test_wrapper_of_makereport_in_the_root_conftest_finds_the_attribute(pytester
 
     result = run()
 
-    # The wrapper of pytest-waves is trylast, so it resumes first, and the wrappers of other plugins
-    # find the attribute when they resume, also one registered before it.
+    # The wrapper of pytest-waves is trylast, so it resumes before every plain wrapper, also one
+    # registered before it, as this one is, which finds the attribute when it resumes.  A trylast
+    # wrapper registered after the plugin of pytest-waves would resume before it and find none: an
+    # accepted limit, which no test asserts (open item 19).
     assert result.outcomes == {"test_a.py::test_1": "passed"}
     for when in ("setup", "call", "teardown"):
         found = json.loads((pytester.path / f"found-test_1-{when}").read_text())

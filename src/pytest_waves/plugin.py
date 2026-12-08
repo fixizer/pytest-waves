@@ -228,11 +228,16 @@ class _Run:
         hook, so it takes the note.  pytest calls pytest_runtest_logreport
         with a report only once this hook has returned it, and a worker sends
         the report to the controller from its own implementation of that
-        hook, so every implementation of it sees the attribute.  The wrapper
-        is trylast, so it resumes first among the wrappers of this hook, and
-        the wrappers of other plugins find the attribute when they resume,
-        also those registered before this plugin, such as one in the conftest
-        of the root directory.
+        hook, so every implementation of it, and of the hooks after it, sees
+        the attribute, in the worker and in the controller.  The wrapper is
+        trylast, so it resumes before every plain and tryfirst wrapper of
+        this hook, also those registered before this plugin, such as one in
+        the conftest of the root directory, and they find the attribute when
+        they resume.  pluggy puts each new trylast wrapper first, so a
+        trylast wrapper registered after this plugin, which pytest-waves
+        registers in pytest_configure, resumes before it and finds none: one
+        in a conftest that pytest loads during collection, or one that a
+        plugin registers later.  That is an accepted limit (open item 19).
         """
         report = yield
         group = self.classification.groups.get(item.nodeid) if self.classification is not None else None
@@ -377,13 +382,18 @@ class _Controller:
 
         The report carries nothing from the worker.  pytest-xdist calls this
         hook with it before it reports the test, so the attribute comes from
-        the classification of the scheduler, and it is set before the other
-        implementations run.  The hook is firstresult: an implementation that
-        returns a value ends the call, also one that a plugin registers after
-        this one, which pluggy calls first.  A wrapper runs whatever they
-        return.  The crash item is never a test that pytest-waves skips, so
-        the skip is None.  In a run without the scheduler there is nothing to
-        do.
+        the classification of the scheduler.  It is set before the
+        implementations that are not wrappers run, and before the wrappers
+        that pluggy enters after this one: every trylast wrapper, and the
+        plain wrappers registered before this plugin.  A tryfirst wrapper,
+        and a plain wrapper registered after this plugin, find it only after
+        their yield, an accepted limit (open item 19); every implementation
+        of pytest_runtest_logreport finds it.  The hook is firstresult: an
+        implementation that returns a value ends the call, also one that a
+        plugin registers after this one, which pluggy calls first.  A wrapper
+        runs whatever they return.  The crash item is never a test that
+        pytest-waves skips, so the skip is None.  In a run without the
+        scheduler there is nothing to do.
         """
         if self._scheduler is not None:
             report.waves = _attribute(self._scheduler.classification.groups[crashitem], None)
@@ -438,7 +448,8 @@ def _plain(name: str) -> str:
     The markers accept a subclass of str as a name, such as a member of an
     enum.StrEnum, and execnet cannot send one: a worker would fail at its
     first report.  str.__str__ gives the same characters as a plain str,
-    whatever the subclass makes of str().
+    whatever the subclass makes of str(): for a member of an enum.Enum with
+    str as its other base, str() gives the name of its class and member.
     """
     return str.__str__(name)
 

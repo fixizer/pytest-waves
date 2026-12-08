@@ -296,7 +296,7 @@ MUTATIONS = [
         "_place(group.wave, None, self._stopped[group])",
     ),
     Mutation(
-        "wrappers of other plugins resume before the attribute is set (makereport wrapper without trylast)",
+        "plain wrappers registered before the plugin resume before the attribute is set (makereport wrapper without trylast)",
         "plugin.py",
         "    @pytest.hookimpl(wrapper=True, trylast=True)\n    def pytest_runtest_makereport",
         "    @pytest.hookimpl(wrapper=True)\n    def pytest_runtest_makereport",
@@ -346,13 +346,18 @@ MUTATIONS = [
         '\n'
         '        The report carries nothing from the worker.  pytest-xdist calls this\n'
         '        hook with it before it reports the test, so the attribute comes from\n'
-        '        the classification of the scheduler, and it is set before the other\n'
-        '        implementations run.  The hook is firstresult: an implementation that\n'
-        '        returns a value ends the call, also one that a plugin registers after\n'
-        '        this one, which pluggy calls first.  A wrapper runs whatever they\n'
-        '        return.  The crash item is never a test that pytest-waves skips, so\n'
-        '        the skip is None.  In a run without the scheduler there is nothing to\n'
-        '        do.\n'
+        '        the classification of the scheduler.  It is set before the\n'
+        '        implementations that are not wrappers run, and before the wrappers\n'
+        '        that pluggy enters after this one: every trylast wrapper, and the\n'
+        '        plain wrappers registered before this plugin.  A tryfirst wrapper,\n'
+        '        and a plain wrapper registered after this plugin, find it only after\n'
+        '        their yield, an accepted limit (open item 19); every implementation\n'
+        '        of pytest_runtest_logreport finds it.  The hook is firstresult: an\n'
+        '        implementation that returns a value ends the call, also one that a\n'
+        '        plugin registers after this one, which pluggy calls first.  A wrapper\n'
+        '        runs whatever they return.  The crash item is never a test that\n'
+        '        pytest-waves skips, so the skip is None.  In a run without the\n'
+        '        scheduler there is nothing to do.\n'
         '        """\n'
         '        if self._scheduler is not None:\n'
         '            report.waves = _attribute(self._scheduler.classification.groups[crashitem], None)\n'
@@ -363,13 +368,18 @@ MUTATIONS = [
         '\n'
         '        The report carries nothing from the worker.  pytest-xdist calls this\n'
         '        hook with it before it reports the test, so the attribute comes from\n'
-        '        the classification of the scheduler, and it is set before the other\n'
-        '        implementations run.  The hook is firstresult: an implementation that\n'
-        '        returns a value ends the call, also one that a plugin registers after\n'
-        '        this one, which pluggy calls first.  A wrapper runs whatever they\n'
-        '        return.  The crash item is never a test that pytest-waves skips, so\n'
-        '        the skip is None.  In a run without the scheduler there is nothing to\n'
-        '        do.\n'
+        '        the classification of the scheduler.  It is set before the\n'
+        '        implementations that are not wrappers run, and before the wrappers\n'
+        '        that pluggy enters after this one: every trylast wrapper, and the\n'
+        '        plain wrappers registered before this plugin.  A tryfirst wrapper,\n'
+        '        and a plain wrapper registered after this plugin, find it only after\n'
+        '        their yield, an accepted limit (open item 19); every implementation\n'
+        '        of pytest_runtest_logreport finds it.  The hook is firstresult: an\n'
+        '        implementation that returns a value ends the call, also one that a\n'
+        '        plugin registers after this one, which pluggy calls first.  A wrapper\n'
+        '        runs whatever they return.  The crash item is never a test that\n'
+        '        pytest-waves skips, so the skip is None.  In a run without the\n'
+        '        scheduler there is nothing to do.\n'
         '        """\n'
         '        if self._scheduler is not None:\n'
         '            report.waves = _attribute(self._scheduler.classification.groups[crashitem], None)\n'
@@ -404,6 +414,12 @@ MUTATIONS = [
         "plugin.py",
         '    return {"wave": _plain(wave), "group": None',
         '    return {"wave": wave, "group": None',
+    ),
+    Mutation(
+        "name made plain with str(), which a subclass of str may override",
+        "plugin.py",
+        "    return str.__str__(name)",
+        "    return str(name)",
     ),
     Mutation(
         "one dict for a group, shared by the reports and the causes (the group made once)",

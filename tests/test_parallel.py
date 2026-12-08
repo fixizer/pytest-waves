@@ -1387,8 +1387,9 @@ def test_report_of_a_worker_crash_carries_the_wave_and_the_group_of_its_test(pyt
 
     # pytest-xdist makes the report of the crash in the controller, which puts the wave and the group of
     # the crashed test on it, and no skip, in a wrapper of pytest_handlecrashitem: it runs whatever the
-    # other implementations return, and it sets the attribute before they run, so the stand-in for
-    # pytest-rerunfailures finds it there.  The scheduler refuses the rerun (open item 22).  The setup
+    # other implementations return, and it sets the attribute before the implementations that are not
+    # wrappers run, so the stand-in for pytest-rerunfailures finds it there.  The scheduler refuses the
+    # rerun (open item 22).  The setup
     # report of the crashed test came from its worker before the crash.
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {"test_1.py::test_pass": "passed", "test_1.py::test_crash": "failed"}
