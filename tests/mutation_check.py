@@ -108,8 +108,8 @@ MUTATIONS = [
     Mutation(
         "blocked tests not skipped",
         "plugin.py",
-        "        if cause is not None:\n            pytest.skip(",
-        "        if False:\n            pytest.skip(",
+        "        if cause is not None:\n            self._skips[item.nodeid] = {",
+        "        if False:\n            self._skips[item.nodeid] = {",
     ),
     Mutation(
         "reports not counted",
@@ -121,8 +121,8 @@ MUTATIONS = [
     Mutation(
         "tests of a stopped group not skipped",
         "plugin.py",
-        "        if group in self._stopped:\n            pytest.skip(",
-        "        if False:\n            pytest.skip(",
+        "        if group in self._stopped:\n            self._skips[item.nodeid] = {",
+        "        if False:\n            self._skips[item.nodeid] = {",
     ),
     Mutation(
         "stop of a group checked before the missing verdict and the block",
@@ -130,6 +130,7 @@ MUTATIONS = [
         "        if self._state is not None:\n            cause = self._state.blocked_by(wave)\n",
         "        group = self.classification.groups[item.nodeid]\n"
         "        if group in self._stopped:\n"
+        '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}\n'
         '            pytest.skip(f"group {group.key!r} is stopped: {self._stopped[group]} failed")\n'
         "        if self._state is not None:\n            cause = self._state.blocked_by(wave)\n",
     ),
@@ -137,21 +138,30 @@ MUTATIONS = [
         "stop of a group checked before the block",
         "plugin.py",
         "        if cause is not None:\n"
+        '            self._skips[item.nodeid] = {"kind": "blocked", "cause": _place(cause, None, None)}\n'
         '            pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")\n'
         "        group = self.classification.groups[item.nodeid]\n"
         "        if group in self._stopped:\n"
+        '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}\n'
         '            pytest.skip(f"group {group.key!r} is stopped: {self._stopped[group]} failed")\n',
         "        group = self.classification.groups[item.nodeid]\n"
         "        if group in self._stopped:\n"
+        '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}\n'
         '            pytest.skip(f"group {group.key!r} is stopped: {self._stopped[group]} failed")\n'
         "        if cause is not None:\n"
+        '            self._skips[item.nodeid] = {"kind": "blocked", "cause": _place(cause, None, None)}\n'
         '            pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")\n',
     ),
     Mutation(
         "one stopped group stops the later groups of its process as well",
         "plugin.py",
-        '        if group in self._stopped:\n            pytest.skip(f"group {group.key!r} is stopped: {self._stopped[group]} failed")',
-        '        if self._stopped:\n            pytest.skip(f"group {group.key!r} is stopped: {next(iter(self._stopped.values()))} failed")',
+        "        if group in self._stopped:\n"
+        '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}\n'
+        '            pytest.skip(f"group {group.key!r} is stopped: {self._stopped[group]} failed")',
+        "        if self._stopped:\n"
+        "            first = next(iter(self._stopped))\n"
+        '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(first.wave, first, self._stopped[first])}\n'
+        '            pytest.skip(f"group {group.key!r} is stopped: {self._stopped[first]} failed")',
     ),
     Mutation(
         "reason of a stopped test does not name the failed test",
@@ -241,6 +251,165 @@ MUTATIONS = [
         "plugin.py",
         "        first.setdefault(classification.groups[item.nodeid], position)",
         "        first[classification.groups[item.nodeid]] = position",
+    ),
+    # plugin.py: the report attribute (open item 19)
+    Mutation(
+        "skip of a blocked test not noted, so its setup report carries no skip",
+        "plugin.py",
+        '            self._skips[item.nodeid] = {"kind": "blocked", "cause": _place(cause, None, None)}\n',
+        "",
+    ),
+    Mutation(
+        "cause of a block is the wave of the test, not the wave that caused the block",
+        "plugin.py",
+        '{"kind": "blocked", "cause": _place(cause, None, None)}',
+        '{"kind": "blocked", "cause": _place(wave, None, None)}',
+    ),
+    Mutation(
+        "block noted as a stop",
+        "plugin.py",
+        '{"kind": "blocked", "cause"',
+        '{"kind": "stopped", "cause"',
+    ),
+    Mutation(
+        "skip of a test that the stop of its group skips not noted, so its setup report carries no skip",
+        "plugin.py",
+        '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}\n',
+        "",
+    ),
+    Mutation(
+        "stop noted as a block",
+        "plugin.py",
+        '{"kind": "stopped", "cause"',
+        '{"kind": "blocked", "cause"',
+    ),
+    Mutation(
+        "cause of a stop names the skipped test, not the first failed test",
+        "plugin.py",
+        "_place(group.wave, group, self._stopped[group])",
+        "_place(group.wave, group, item.nodeid)",
+    ),
+    Mutation(
+        "cause of a stop without its group",
+        "plugin.py",
+        "_place(group.wave, group, self._stopped[group])",
+        "_place(group.wave, None, self._stopped[group])",
+    ),
+    Mutation(
+        "wrappers of other plugins resume before the attribute is set (makereport wrapper without trylast)",
+        "plugin.py",
+        "    @pytest.hookimpl(wrapper=True, trylast=True)\n    def pytest_runtest_makereport",
+        "    @pytest.hookimpl(wrapper=True)\n    def pytest_runtest_makereport",
+    ),
+    Mutation(
+        "reports of the tests carry no attribute",
+        "plugin.py",
+        "            report.waves = _attribute(group, self._skips.pop(item.nodeid, None))",
+        "            pass",
+    ),
+    Mutation(
+        "skip on every report of a skipped test, not only on its setup report (the note read, not taken)",
+        "plugin.py",
+        "self._skips.pop(item.nodeid, None)",
+        "self._skips.get(item.nodeid)",
+    ),
+    Mutation(
+        "attribute looked for in a run that pytest-waves leaves alone",
+        "plugin.py",
+        "        group = self.classification.groups.get(item.nodeid) if self.classification is not None else None\n"
+        "        if group is not None:\n            report.waves",
+        "        group = self.classification.groups.get(item.nodeid)\n        if group is not None:\n            report.waves",
+    ),
+    Mutation(
+        "report of a worker crash carries no attribute",
+        "plugin.py",
+        "            report.waves = _attribute(self._scheduler.classification.groups[crashitem], None)",
+        "            pass",
+    ),
+    Mutation(
+        "attribute of a worker crash set after the other implementations of the hook",
+        "plugin.py",
+        "        if self._scheduler is not None:\n"
+        "            report.waves = _attribute(self._scheduler.classification.groups[crashitem], None)\n"
+        "        return (yield)",
+        "        result = yield\n"
+        "        if self._scheduler is not None:\n"
+        "            report.waves = _attribute(self._scheduler.classification.groups[crashitem], None)\n"
+        "        return result",
+    ),
+    Mutation(
+        "attribute of a worker crash set by a tryfirst implementation, not a wrapper",
+        "plugin.py",
+        '    @pytest.hookimpl(optionalhook=True, wrapper=True)\n'
+        '    def pytest_handlecrashitem(self, crashitem: str, report: pytest.TestReport) -> Generator[None, object, object]:\n'
+        '        """Put the attribute waves on the report of a worker crash, which pytest-xdist makes here (open item 19).\n'
+        '\n'
+        '        The report carries nothing from the worker.  pytest-xdist calls this\n'
+        '        hook with it before it reports the test, so the attribute comes from\n'
+        '        the classification of the scheduler, and it is set before the other\n'
+        '        implementations run.  The hook is firstresult: an implementation that\n'
+        '        returns a value ends the call, also one that a plugin registers after\n'
+        '        this one, which pluggy calls first.  A wrapper runs whatever they\n'
+        '        return.  The crash item is never a test that pytest-waves skips, so\n'
+        '        the skip is None.  In a run without the scheduler there is nothing to\n'
+        '        do.\n'
+        '        """\n'
+        '        if self._scheduler is not None:\n'
+        '            report.waves = _attribute(self._scheduler.classification.groups[crashitem], None)\n'
+        '        return (yield)\n',
+        '    @pytest.hookimpl(optionalhook=True, tryfirst=True)\n'
+        '    def pytest_handlecrashitem(self, crashitem: str, report: pytest.TestReport) -> Generator[None, object, object]:\n'
+        '        """Put the attribute waves on the report of a worker crash, which pytest-xdist makes here (open item 19).\n'
+        '\n'
+        '        The report carries nothing from the worker.  pytest-xdist calls this\n'
+        '        hook with it before it reports the test, so the attribute comes from\n'
+        '        the classification of the scheduler, and it is set before the other\n'
+        '        implementations run.  The hook is firstresult: an implementation that\n'
+        '        returns a value ends the call, also one that a plugin registers after\n'
+        '        this one, which pluggy calls first.  A wrapper runs whatever they\n'
+        '        return.  The crash item is never a test that pytest-waves skips, so\n'
+        '        the skip is None.  In a run without the scheduler there is nothing to\n'
+        '        do.\n'
+        '        """\n'
+        '        if self._scheduler is not None:\n'
+        '            report.waves = _attribute(self._scheduler.classification.groups[crashitem], None)\n'
+        '        return None\n',
+    ),
+    Mutation(
+        "attribute put on the report of a crash in a run that pytest-waves does not distribute",
+        "plugin.py",
+        "        if self._scheduler is not None:\n            report.waves = _attribute(self._scheduler",
+        "        if True:\n            report.waves = _attribute(self._scheduler",
+    ),
+    Mutation(
+        "hook of pytest-xdist not optional (pytest_handlecrashitem)",
+        "plugin.py",
+        "    @pytest.hookimpl(optionalhook=True, wrapper=True)\n    def pytest_handlecrashitem",
+        "    @pytest.hookimpl(wrapper=True)\n    def pytest_handlecrashitem",
+    ),
+    Mutation(
+        "name of a wave in the attribute as the marker gives it, not as a plain str",
+        "plugin.py",
+        '    return {"wave": _plain(group.wave), "group": _group(group), "skip": skip}',
+        '    return {"wave": group.wave, "group": _group(group), "skip": skip}',
+    ),
+    Mutation(
+        "key of a group in the attribute as the marker gives it, not as a plain str",
+        "plugin.py",
+        '    return {"kind": group.kind, "key": _plain(group.key)}',
+        '    return {"kind": group.kind, "key": group.key}',
+    ),
+    Mutation(
+        "wave of a cause as the marker gives it, not as a plain str",
+        "plugin.py",
+        '    return {"wave": _plain(wave), "group": None',
+        '    return {"wave": wave, "group": None',
+    ),
+    Mutation(
+        "one dict for a group, shared by the reports and the causes (the group made once)",
+        "plugin.py",
+        "\ndef _group(group: Group) -> dict[str, str]:",
+        '\n@__import__("functools").cache\ndef _group(group: Group) -> dict[str, str]:',
     ),
     # plugin.py: the plan
     Mutation(

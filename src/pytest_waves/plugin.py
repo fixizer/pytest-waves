@@ -21,10 +21,16 @@ errors runs no test, also with --continue-on-collection-errors (open item
 18).  pytest stops a sequential run without the option itself; with the
 option, pytest-waves stops it the same way at the start of the run phase.
 In a parallel run, the scheduler stops it before it hands out any test.
+
+Every report of a test carries the attribute waves (stage 7, open item 19):
+the wave and the group of the test and, on the setup report of a test that
+pytest-waves skips, the skip with its cause.  The process that runs the test
+sets it, and the controller sets it on the report of a worker crash, which
+pytest-xdist makes there.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Generator, Iterable, Iterator, Sequence
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -56,7 +62,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--no-waves",
         action="store_true",
         default=False,
-        help="Turn pytest-waves off: no ordering, distribution, blocking, stopping or configuration errors.",
+        help="Turn pytest-waves off: no ordering, distribution, blocking, stopping, report.waves or configuration errors.",
     )
     parser.addini("waves", "Wave names in run order.", type="args", default=[])
     parser.addini("waves_default", "Wave of the tests without a wave marker.", type="string", default="")
@@ -116,6 +122,8 @@ class _Run:
         self._channel = None if workerinput is None else Channel(workerinput[_CHANNEL])
         #: The groups of this process that have stopped, each with the node id of its first failed test.
         self._stopped: dict[Group, str] = {}
+        #: The skip of each test that this process skipped, with its cause, until the setup report takes it.
+        self._skips: dict[str, dict[str, object]] = {}
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_collection_finish(self, session: pytest.Session) -> None:
@@ -185,6 +193,11 @@ class _Run:
         broken, and the test is reported as an error instead of being run.
         Only then comes the stop of the group, so that it hides neither that
         error nor the reason of a block.
+
+        A skip is noted with its cause, for the setup report (see
+        pytest_runtest_makereport): the wave that caused the block, as the
+        reason names it, or the first failed test of the group, with its wave
+        and its group, which are those of this test.
         """
         wave = self._wave(item.nodeid)
         if wave is None:
@@ -198,10 +211,34 @@ class _Run:
                 pytest.fail(message, pytrace=False)
             cause = verdict.blocked_by
         if cause is not None:
+            self._skips[item.nodeid] = {"kind": "blocked", "cause": _place(cause, None, None)}
             pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")
         group = self.classification.groups[item.nodeid]
         if group in self._stopped:
+            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}
             pytest.skip(f"group {group.key!r} is stopped: {self._stopped[group]} failed")
+
+    @pytest.hookimpl(wrapper=True, trylast=True)
+    def pytest_runtest_makereport(self, item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+        """Put the attribute waves on each report of a test that pytest-waves classified (open item 19).
+
+        It holds the wave and the group of the test and, on the setup report
+        of a test that pytest_runtest_setup skipped, the skip that it noted:
+        the setup report is the first report that pytest makes after that
+        hook, so it takes the note.  pytest calls pytest_runtest_logreport
+        with a report only once this hook has returned it, and a worker sends
+        the report to the controller from its own implementation of that
+        hook, so every implementation of it sees the attribute.  The wrapper
+        is trylast, so it resumes first among the wrappers of this hook, and
+        the wrappers of other plugins find the attribute when they resume,
+        also those registered before this plugin, such as one in the conftest
+        of the root directory.
+        """
+        report = yield
+        group = self.classification.groups.get(item.nodeid) if self.classification is not None else None
+        if group is not None:
+            report.waves = _attribute(group, self._skips.pop(item.nodeid, None))
+        return report
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         """Take a report of a test that this process runs, for the wave state and for the stop of its group.
@@ -334,6 +371,24 @@ class _Controller:
         if self._scheduler is not None:
             self._scheduler.add_start(nodeid)
 
+    @pytest.hookimpl(optionalhook=True, wrapper=True)
+    def pytest_handlecrashitem(self, crashitem: str, report: pytest.TestReport) -> Generator[None, object, object]:
+        """Put the attribute waves on the report of a worker crash, which pytest-xdist makes here (open item 19).
+
+        The report carries nothing from the worker.  pytest-xdist calls this
+        hook with it before it reports the test, so the attribute comes from
+        the classification of the scheduler, and it is set before the other
+        implementations run.  The hook is firstresult: an implementation that
+        returns a value ends the call, also one that a plugin registers after
+        this one, which pluggy calls first.  A wrapper runs whatever they
+        return.  The crash item is never a test that pytest-waves skips, so
+        the skip is None.  In a run without the scheduler there is nothing to
+        do.
+        """
+        if self._scheduler is not None:
+            report.waves = _attribute(self._scheduler.classification.groups[crashitem], None)
+        return (yield)
+
     @pytest.hookimpl(optionalhook=True)
     def pytest_testnodedown(self, node: WorkerController, error: object | None) -> None:
         """Report an error for a worker that went down with an error and has no crash item.
@@ -353,6 +408,39 @@ class _Controller:
         worker = node.workerinput["workerid"]
         message = f"worker {worker} went down with no test running on it: {error}"
         self._config.hook.pytest_collectreport(report=pytest.CollectReport(worker, "failed", message, []))
+
+
+def _attribute(group: Group, skip: dict[str, object] | None) -> dict[str, object]:
+    """The value of the attribute waves for a report of a test of ``group``, a new dict (open item 19).
+
+    It is built of dict, str and None only: a worker sends the report to the
+    controller through execnet, which sends nothing else.
+    """
+    return {"wave": _plain(group.wave), "group": _group(group), "skip": skip}
+
+
+def _group(group: Group) -> dict[str, str]:
+    """The group as the attribute gives it, in a new dict: its kind and its key."""
+    return {"kind": group.kind, "key": _plain(group.key)}
+
+
+def _place(wave: str, group: Group | None, test: str | None) -> dict[str, object]:
+    """The cause of a skip, as a place in the terms of the attribute: a wave, a group or None, a test or None.
+
+    The most specific of them that is not None names what caused the skip.
+    """
+    return {"wave": _plain(wave), "group": None if group is None else _group(group), "test": test}
+
+
+def _plain(name: str) -> str:
+    """The name of a wave or a group as a plain str.
+
+    The markers accept a subclass of str as a name, such as a member of an
+    enum.StrEnum, and execnet cannot send one: a worker would fail at its
+    first report.  str.__str__ gives the same characters as a plain str,
+    whatever the subclass makes of str().
+    """
+    return str.__str__(name)
 
 
 def _put_in_order(items: list[pytest.Item], classification: Classification) -> None:

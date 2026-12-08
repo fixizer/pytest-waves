@@ -5,6 +5,7 @@ Section 7 of the architecture says which stage each of them comes with.
 """
 from __future__ import annotations
 
+import json
 import os
 import signal
 import time
@@ -569,6 +570,11 @@ def test_test_that_has_a_next_item_but_no_verdict_is_an_error(pytester, run, ver
     assert result.outcomes == {"test_a.py::test_a": "passed", "test_b.py::test_b1": "error", "test_b.py::test_b2": "error"}
     assert [note.name for note in pytester.path.glob("ran-*")] == ["ran-test_a"]
     result.stdout.fnmatch_lines(["ERROR test_b.py::test_b1 - *wave 'b' has no verdict*"])
+    # The reports of the errors carry the wave and the group of their tests, and no skip (open item 19).
+    in_b = {"wave": "b", "group": {"kind": "module", "key": "test_b.py"}, "skip": None}
+    for nodeid in ("test_b.py::test_b1", "test_b.py::test_b2"):
+        assert result.attributes[(nodeid, "setup")] == in_b
+        assert result.attributes[(nodeid, "teardown")] == in_b
 
 
 def test_missing_verdict_is_an_error_before_the_stop_of_the_group(pytester, run, verdict_for_b_lost):
@@ -1125,6 +1131,8 @@ def test_worker_that_goes_down_without_a_crash_item_gets_an_error(pytester, run,
     assert result.outcomes == outcomes
     assert result.collection_errors == [result.worker_of(down)]
     assert len(result.workers) == 2
+    # The error for the worker is a collection report, which carries no attribute (open item 19).
+    assert result.collection_attributes == [None]
 
 
 #: Groups in which test_fail fails and the worker then goes down in a test of the same group.
@@ -1288,6 +1296,216 @@ def test_worker_crash_ends_the_run_also_when_a_plugin_asks_for_a_rerun_of_the_cr
     assert (pytester.path / "handled").read_text() == "test_1.py::test_crash"
     result.stdout.fnmatch_lines(["*worker 'gw*' crashed while running 'test_1.py::test_crash'*"])
     result.stdout.no_fnmatch_line("*INTERNALERROR*")
+
+
+#: A wave whose second test, in a group of its own, ends its worker, and a later wave.
+CRASHING_PROJECT = {
+    "test_1": """
+        import os
+
+        import pytest
+
+        pytestmark = pytest.mark.wave("a")
+
+
+        def test_pass():
+            pass
+
+
+        @pytest.mark.wave_group("crashing")
+        def test_crash():
+            os._exit(1)
+    """,
+    "test_2": """
+        import pytest
+
+
+        @pytest.mark.wave("b")
+        def test_later():
+            pass
+    """,
+}
+
+#: What the reports of CRASHING_PROJECT carry: those of test_pass, and the report of the crash of test_crash.
+CRASHED = {"wave": "a", "group": {"kind": "name", "key": "crashing"}, "skip": None}
+PASSED = {"wave": "a", "group": {"kind": "module", "key": "test_1.py"}, "skip": None}
+
+#: Conftests that handle the crash of a worker as well (open item 19).  The first returns a value from a tryfirst
+#: implementation of the hook that it registers after the plugin of the controller, which pytest-waves registers in
+#: its pytest_configure: from its own pytest_configure, made trylast so that pytest calls it after that of
+#: pytest-waves.  pluggy calls an implementation registered later first, so a tryfirst implementation of the
+#: controller would not be called; a conftest's own implementation, registered before the controller, could not
+#: show that.  The second stands in for pytest-rerunfailures (open item 22) and writes down what it finds on the
+#: report.  A plugin given with -p is the subject of the next test.
+CRASH_HANDLERS = {
+    "returns a value": """
+        import pytest
+
+
+        class EndsTheCall:
+            @pytest.hookimpl(optionalhook=True, tryfirst=True)
+            def pytest_handlecrashitem(self, crashitem, report, sched):
+                return True
+
+
+        @pytest.hookimpl(trylast=True)
+        def pytest_configure(config):
+            config.pluginmanager.register(EndsTheCall(), "ends-the-call")
+    """,
+    "asks for a rerun": """
+        import json
+        import pathlib
+
+        import pytest
+
+
+        def pytest_configure(config):
+            config.crashed_tests = []
+
+
+        @pytest.hookimpl(optionalhook=True)
+        def pytest_handlecrashitem(crashitem, report, sched):
+            sched.config.crashed_tests.append(crashitem)
+            found = pathlib.Path(__file__).with_name("found")
+            found.write_text(json.dumps(getattr(report, "waves", None)))
+            try:
+                sched.mark_test_pending(crashitem)
+                report.outcome = "rerun"
+            except NotImplementedError:
+                report.outcome = "failed"
+    """,
+}
+
+
+@pytest.mark.parametrize("handler", list(CRASH_HANDLERS))
+def test_report_of_a_worker_crash_carries_the_wave_and_the_group_of_its_test(pytester, run, handler):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makeconftest(CRASH_HANDLERS[handler])
+    pytester.makepyfile(**CRASHING_PROJECT)
+
+    result = run("-n", "2")
+
+    # pytest-xdist makes the report of the crash in the controller, which puts the wave and the group of
+    # the crashed test on it, and no skip, in a wrapper of pytest_handlecrashitem: it runs whatever the
+    # other implementations return, and it sets the attribute before they run, so the stand-in for
+    # pytest-rerunfailures finds it there.  The scheduler refuses the rerun (open item 22).  The setup
+    # report of the crashed test came from its worker before the crash.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_1.py::test_pass": "passed", "test_1.py::test_crash": "failed"}
+    assert result.attributes == {("test_1.py::test_pass", when): PASSED for when in ("setup", "call", "teardown")} | {
+        ("test_1.py::test_crash", "setup"): CRASHED,
+        ("test_1.py::test_crash", "???"): CRASHED,
+    }
+    if handler == "asks for a rerun":
+        assert json.loads((pytester.path / "found").read_text()) == CRASHED
+    result.stdout.no_fnmatch_line("*INTERNALERROR*")
+
+
+def test_report_of_a_worker_crash_carries_the_attribute_when_a_plugin_given_with_p_ends_the_call(pytester):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    # A plugin given with -p is loaded before the plugins of entry points, so pytest calls its pytest_configure
+    # after that of pytest-waves, which registers the plugin of the controller.  It registers there a tryfirst
+    # implementation that returns a value, and it writes down what the report of the crash carries when the
+    # controller logs it.
+    pytester.makepyfile(
+        ends_the_call="""
+            import json
+
+            import pytest
+
+
+            class EndsTheCall:
+                def __init__(self, found):
+                    self.found = found
+
+                @pytest.hookimpl(optionalhook=True, tryfirst=True)
+                def pytest_handlecrashitem(self, crashitem, report, sched):
+                    return True
+
+                def pytest_runtest_logreport(self, report):
+                    if report.when == "???":
+                        self.found.write_text(json.dumps(getattr(report, "waves", None)))
+
+
+            def pytest_configure(config):
+                if not hasattr(config, "workerinput"):
+                    config.pluginmanager.register(EndsTheCall(config.rootpath / "found"), "ends-the-call")
+        """,
+        **CRASHING_PROJECT,
+    )
+
+    # pytest-xdist gives its workers the search path that the controller had when it started.  Run in this
+    # process, the controller could not give them this directory, so the run is a process of its own, whose
+    # search path pytester begins with this directory.
+    result = pytester.runpytest_subprocess("-n", "2", "-p", "ends_the_call", timeout=60)
+
+    # The wrapper of the controller runs whatever the other implementations return.
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines(["*worker 'gw*' crashed while running 'test_1.py::test_crash'*"])
+    result.stdout.no_fnmatch_line("*INTERNALERROR*")
+    assert json.loads((pytester.path / "found").read_text()) == CRASHED
+
+
+def assert_plain(value: object) -> None:
+    """``value`` is built of dict, str and None only, with keys of str, and no subclass of them."""
+    if value is None or type(value) is str:
+        return
+    assert type(value) is dict, repr(value)
+    for key, item in value.items():
+        assert type(key) is str, repr(key)
+        assert_plain(item)
+
+
+def test_values_reach_the_controller_as_in_a_sequential_run_and_are_plain_json(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            @pytest.mark.wave_group(by="class", stop_on_failure=True)
+            class TestStops:
+                def test_1(self):
+                    assert False
+
+                def test_2(self):
+                    pass
+        """,
+        test_b="""
+            import pytest
+
+
+            @pytest.mark.wave("b")
+            def test_b():
+                pass
+        """,
+    )
+
+    sequential = run()
+    parallel = run("-n", "2")
+
+    # A worker sends the reports to the controller through execnet, which sends dict, str and None
+    # alone, and the controller rebuilds them with the attribute.  The values that the controller sees
+    # are those of a sequential run, and in JSON, as pytest-reportlog writes it, None is null.
+    assert parallel.outcomes == sequential.outcomes == {
+        "test_a.py::TestStops::test_1": "failed",
+        "test_a.py::TestStops::test_2": "skipped",
+        "test_b.py::test_b": "skipped",
+    }
+    assert parallel.attributes == sequential.attributes
+    for attribute in parallel.attributes.values():
+        assert_plain(attribute)
+        assert json.loads(json.dumps(attribute)) == attribute
+    assert json.dumps(parallel.attributes[("test_b.py::test_b", "setup")]) == (
+        '{"wave": "b", "group": {"kind": "module", "key": "test_b.py"}, '
+        '"skip": {"kind": "blocked", "cause": {"wave": "a", "group": null, "test": null}}}'
+    )
+    assert json.dumps(parallel.attributes[("test_a.py::TestStops::test_2", "setup")]) == (
+        '{"wave": "a", "group": {"kind": "class", "key": "test_a.py::TestStops"}, '
+        '"skip": {"kind": "stopped", "cause": {"wave": "a", "group": {"kind": "class", '
+        '"key": "test_a.py::TestStops"}, "test": "test_a.py::TestStops::test_1"}}}'
+    )
 
 
 #: A conftest file in which each worker notes its process id when it starts and each test leaves a file when it runs.
@@ -1589,3 +1807,6 @@ def test_run_that_is_left_alone_keeps_pytest_xdist_replacing_crashed_workers(pyt
     # pytest-xdist reports the test as failed and starts a worker in place of the one that crashed.
     assert result.outcomes == {"test_a.py::test_1": "failed", "test_a.py::test_2": "passed"}
     assert len(result.workers) == 3
+    # No report of a run that is left alone carries the attribute, that of the crash included (open item 19).
+    assert ("test_a.py::test_1", "???") in result.attributes
+    assert list(result.attributes.values()) == [None] * len(result.attributes)

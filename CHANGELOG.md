@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Every report of a test has the attribute `report.waves`, so that tools need not read the skip reason: the wave and the group of the test and, on the setup report of a test that pytest-waves skips, the kind of the skip, blocked or stopped, and its cause, the wave that caused the block or the test that stopped the group, with its wave and group. The README's section "Reports" gives the keys and their values. Nothing else in the reports changes: pytest-reportlog writes the attribute as well, and JUnit XML stays the same. `--no-waves` turns it off.
+
 ## 0.2.1 (2026-12-07)
 
 - Fixed: with pytest-rerunfailures installed, any worker crash in a parallel run of a project that uses pytest-waves ended the run with an internal error, "AttributeError: 'WaveScheduling' object has no attribute 'config'" (exit code 3), and the test that was running was not reported. No option was needed for it: pytest-rerunfailures hooks into pytest-xdist whenever both are installed. Now the test is reported as failed and the run ends, as without that plugin. A crashed test is not run again, also with `--reruns`.

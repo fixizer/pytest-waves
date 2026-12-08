@@ -59,6 +59,7 @@ class _Recorder:
         self.reports: list[tuple[pytest.TestReport, str]] = []
         self.workers: list[str] = []
         self.collection_errors: list[str] = []
+        self.collection_reports: list[pytest.CollectReport] = []
 
     def pytest_configure(self, config: pytest.Config) -> None:
         self._config = config
@@ -68,6 +69,7 @@ class _Recorder:
         self.reports.append((report, status))
 
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        self.collection_reports.append(report)
         if report.failed:
             self.collection_errors.append(report.nodeid)
 
@@ -91,6 +93,7 @@ class Run:
         #: The node ids of the failed collection reports.  Besides the files that could not be
         #: collected, they name the workers that pytest-waves reports an error for.
         self.collection_errors = recorder.collection_errors
+        self._collection_reports = recorder.collection_reports
 
     @property
     def order(self) -> list[str]:
@@ -157,6 +160,26 @@ class Run:
             if status:
                 statuses.append(status)
         return {nodeid: ", ".join(statuses) for nodeid, statuses in outcomes.items()}
+
+    @property
+    def attributes(self) -> dict[tuple[str, str], object]:
+        """The attribute ``waves`` of each test report, by node id and phase, or None for a report without it.
+
+        The phase is that of the report: ``setup``, ``call`` or ``teardown``, or ``???`` for the report
+        that pytest-xdist makes in the controller for the test of a worker that crashed.  In a parallel
+        run these are the reports as the controller rebuilt them from what the workers sent.
+        """
+        return {(report.nodeid, report.when): getattr(report, "waves", None) for report, _ in self._reports}
+
+    @property
+    def collection_attributes(self) -> list[object]:
+        """The attribute ``waves`` of each collection report that the process of the run saw, or None.
+
+        A sequential run sees every collection report.  In a parallel run, the workers pass on to the
+        controller only the collection reports that failed; the error that pytest-waves reports for a
+        worker is one of them as well.
+        """
+        return [getattr(report, "waves", None) for report in self._collection_reports]
 
     @property
     def skip_reasons(self) -> dict[str, str]:
