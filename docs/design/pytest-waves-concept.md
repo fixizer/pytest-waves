@@ -137,7 +137,7 @@ Some tests are not collected from a module. Another plugin may collect them from
 
 A group is identified by its wave, its kind and its key. The kind says how the group is formed: by module, by class, by function, by name or by file; the key is the module, the class, the function, the given name or the file, or, for a test that no file holds, the path that its node id names. The same key in different waves, or with another kind, identifies different groups: a group named like a module is not the group of that module, and the group of a file is not that of the module with the same path.
 
-Forming groups determines the execution order, the scope of parallel execution and how far the stop of a group reaches: a test author may have a group stop at its first failure, except a group formed by function (§5.6). It does not automatically provide data sharing between tests or resource management. Belonging to the same group does not by itself guarantee that fixture instances or test data are shared.
+Forming groups determines the execution order, the scope of parallel execution and how far the stop of a group reaches: a test author may have a group stop at its first failure, except a group formed by function (§5.6), and may have a group formed by module or by class be selected only whole (§8.2). It does not automatically provide data sharing between tests or resource management. Belonging to the same group does not by itself guarantee that fixture instances or test data are shared.
 
 ## 5. Failure handling
 
@@ -309,11 +309,15 @@ pytest-waves provides a way to print the plan of waves and groups without runnin
 The plan shows:
 
 * The waves in run order, and for each wave whether continue on failure is enabled
-* The groups of each wave, whether each group stops at its first failure (§5.6), and the tests of each group
+* The groups of each wave, whether each group stops at its first failure (§5.6) and whether it may be selected only whole (§8.2), and the tests of each group
 
 ### 8.2 Partial runs
 
 pytest's test selection (`-k`, `-m`, node ids and so on) may be used to run only some of the tests. The wave order and the failure policy still apply, and the stop of a group follows its selected tests (§5.6). A wave with no selected tests counts as passed unless it is blocked (§5.1).
+
+Test authors may have a group formed by module or by class be selected only whole. A selection that includes some of its tests but not all of them is then a configuration error, reported during collection, whatever made the selection; the error names the tests left out and how to run the whole group. A selection that leaves out the whole group is not an error. Asking for it on a group formed by name, by function or by file is a configuration error as well: the other modules of a named group may not be collected at all, so its partial selection could not be seen, and a group formed by function holds a single test or separate parametrized cases (§5.6).
+
+All tests of such a group must agree on it, those that are not selected included; otherwise a test whose own assignment does not ask for it could be selected and run alone. To know the tests of such a group, pytest-waves looks at the tests that are not selected where such a group may have them, and there their configuration errors count as well, except the agreement on whether a group stops, which follows the selected tests (§5.6).
 
 ### 8.3 Turning pytest-waves off
 
