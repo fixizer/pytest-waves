@@ -1,14 +1,19 @@
 """Classification: the wave and the group of every selected test, and which groups stop at their first failure.
 
-It also finds the configuration errors and identifies the runs that
-pytest-waves leaves alone (section 2 of docs/design/pytest-waves-architecture.md).
+It also finds the configuration errors, among them a partial selection of a
+group that allows none, and identifies the runs that pytest-waves leaves
+alone (section 2 of docs/design/pytest-waves-architecture.md).
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import NamedTuple
+import os
+from collections.abc import Iterator, Sequence
+from typing import NamedTuple, Protocol
 
 import pytest
+
+#: The keyword of wave_group by which a group allows no partial selection (open item 21).
+_KEYWORD = "no_partial_selection"
 
 
 class Group(NamedTuple):
@@ -47,14 +52,35 @@ class Classification(NamedTuple):
     #: The groups that stop at their first failure.  The flag is kept beside the groups, not in
     #: them: a group is its wave, its kind and its key, and tests that disagree on it are an error.
     stops: frozenset[Group]
+    #: The groups that allow no partial selection, kept beside the groups as the stops are, for the
+    #: plan.  The channel does not carry them: the plan comes from a sequential run, and each worker
+    #: checks the selection of its own collection.
+    wholes: frozenset[Group] = frozenset()
 
 
-def classify(config: pytest.Config, items: Sequence[pytest.Item]) -> Classification | None:
+class Collection(Protocol):
+    """The collection as the check of whole-group selection reads it; plugin.py keeps it (open item 21)."""
+
+    def modules(self, nodeid: str) -> list[pytest.Module]:
+        """The module collectors of the file whose node id this is, as they reported."""
+
+    def children(self, collector: pytest.Collector) -> list[pytest.Item | pytest.Collector]:
+        """The children of a collector as its report listed them, collected first if its node id has no report."""
+
+
+def classify(
+    config: pytest.Config, items: Sequence[pytest.Item], collection: Collection | None = None
+) -> Classification | None:
     """Determine the wave and the group of every selected test.
 
     Returns None for a run that pytest-waves leaves alone: no setting is used
     and no selected test has a marker.  Raises ``pytest.UsageError`` for a
     configuration error.
+
+    ``collection`` is given on a whole collection only (open item 21,
+    decision 15).  Then the tests that are not selected are classified where
+    a group of a selected test's kind asks for no partial selection, and a
+    group that allows none must be selected whole.
     """
     waves = tuple(config.getini("waves"))
     default = config.getini("waves_default")
@@ -73,21 +99,44 @@ def classify(config: pytest.Config, items: Sequence[pytest.Item]) -> Classificat
                 raise pytest.UsageError(f"{setting}: wave {name!r} is not declared in the waves setting")
 
     groups = {}
-    # For each group, the first selected test with each value of stop_on_failure.
+    # For each group, the first selected test with each value of stop_on_failure, and the first
+    # classified test with each value of no_partial_selection, the selected tests first.
     stop_values: dict[Group, dict[bool, str]] = {}
+    whole_values: dict[Group, dict[bool, str]] = {}
     for item in items:
         wave = _wave(item, waves, default)
         group = groups[item.nodeid] = Group(wave, *_group(item))
         stop_values.setdefault(group, {}).setdefault(_stops(item), item.nodeid)
+        whole_values.setdefault(group, {}).setdefault(_whole(item, group.kind), item.nodeid)
     # Picking one of two values would be a silent guess, as with a wave declared twice.
     for group, tests in stop_values.items():
         if len(tests) > 1:
-            raise pytest.UsageError(
-                f"{tests[True]} and {tests[False]} are in one {title(group)}, {group.key!r} of wave {group.wave!r}, "
-                "but only the first has stop_on_failure=True: the tests of a group must agree on it"
-            )
+            raise _disagree(group, tests, "stop_on_failure")
+    # The tests that are not selected, where they are classified: every error of their own markers
+    # counts, and their agreement on no_partial_selection, but not on stop_on_failure (decision 18).
+    left_out: dict[Group, list[pytest.Item]] = {}
+    if collection is not None:
+        for item in _not_selected(items, groups, collection):
+            group = Group(_wave(item, waves, default), *_group(item))
+            _stops(item)
+            whole_values.setdefault(group, {}).setdefault(_whole(item, group.kind), item.nodeid)
+            left_out.setdefault(group, []).append(item)
+    for group, tests in whole_values.items():
+        if len(tests) > 1:
+            raise _disagree(group, tests, _KEYWORD)
+    wholes = frozenset(group for group in groups.values() if True in whole_values[group])
+    for group, tests in left_out.items():
+        if group in wholes:
+            raise pytest.UsageError(_partial(config, group, tests))
     stops = frozenset(group for group, tests in stop_values.items() if True in tests)
-    return Classification(waves, frozenset(continue_on_failure), groups, stops)
+    return Classification(waves, frozenset(continue_on_failure), groups, stops, wholes)
+
+
+def _disagree(group: Group, tests: dict[bool, str], keyword: str) -> pytest.UsageError:
+    return pytest.UsageError(
+        f"{tests[True]} and {tests[False]} are in one {title(group)}, {group.key!r} of wave {group.wave!r}, "
+        f"but only the first has {keyword}=True: the tests of a group must agree on it"
+    )
 
 
 def _has_marker(item: pytest.Item) -> bool:
@@ -121,8 +170,8 @@ def _group(item: pytest.Item) -> tuple[str, str]:
     file group.
     """
     marker = item.get_closest_marker("wave_group")
-    # Either form may have stop_on_failure as well; _stops checks its value.
-    keywords = set(marker.kwargs) - {"stop_on_failure"} if marker is not None else set()
+    # Either form may have stop_on_failure and no_partial_selection as well; _stops and _whole check them.
+    keywords = set(marker.kwargs) - {"stop_on_failure", _KEYWORD} if marker is not None else set()
     if marker is None:
         by = "module"
     elif len(marker.args) == 1 and not keywords and isinstance(marker.args[0], str):
@@ -169,11 +218,156 @@ def _stops(item: pytest.Item) -> bool:
     return stop
 
 
+def _whole(item: pytest.Item, kind: str) -> bool:
+    """Whether the closest ``wave_group`` marker gives the group of the test no partial selection (open item 21).
+
+    A marker without the keyword, and a test without a ``wave_group``
+    marker, count as False.  The keyword takes True or False only, and goes
+    with a group by module or by class (decisions 1, 5 and 9; a file group,
+    open item 23, decision 4).  For a group keyed by the module, the node
+    that holds the marker must be the module collector of the file, a test
+    directly under it or a class directly under it, where the check can see
+    it without collecting (decisions 3 and 16).  These are errors whatever
+    the value.
+    """
+    marker = item.get_closest_marker("wave_group")
+    if marker is None or _KEYWORD not in marker.kwargs:
+        return False
+    whole = marker.kwargs[_KEYWORD]
+    if not isinstance(whole, bool):
+        raise _wrong_form(item, marker)
+    if kind in _NO_KEYWORD:
+        raise pytest.UsageError(
+            f"{item.nodeid}: no_partial_selection goes with a group by module or by class, "
+            f"not with {_NO_KEYWORD[kind]}: {_written(marker)}"
+        )
+    if kind == "module":
+        holder, _ = next(item.iter_markers_with_node("wave_group"))
+        module = _module(item)
+        if not (holder is module or (holder.parent is module and isinstance(holder, (pytest.Item, pytest.Class)))):
+            note = " (the marker may come from a base class of it)" if isinstance(holder, pytest.Class) else ""
+            raise pytest.UsageError(
+                f"{item.nodeid}: no_partial_selection of a group keyed by the module goes in the module's "
+                f"pytestmark or on a test or a class directly in the module, not on {holder.nodeid}{note}: "
+                f"{_written(marker)}"
+            )
+    return whole
+
+
+#: The kinds of group that take no no_partial_selection, and how its error names them.
+_NO_KEYWORD = {"name": "a named group", "function": 'a group by="function"', "file": "a file group"}
+
+
+def _module(item: pytest.Item) -> pytest.Module:
+    """The module collector of the file of a test in a group keyed by the module: the pytest.Module with none above it."""
+    return next(node for node in item.listchain() if isinstance(node, pytest.Module))
+
+
+def _not_selected(
+    items: Sequence[pytest.Item], groups: dict[str, Group], collection: Collection
+) -> Iterator[pytest.Item]:
+    """The tests that are not selected and are classified all the same, each once, in the order of the collection.
+
+    They are classified (open item 21, decisions 13, 14 and 16) in the
+    module collectors of a file where a selected test is in a group keyed by
+    the module and a wave_group marker at a place of decision 16 asks for no
+    partial selection for such a group, whatever its wave; and directly in
+    the class of a selected test in a group by class, when the closest marker
+    of one of the tests directly in that class asks for it for its group by
+    class.  Only True itself asks.
+    """
+    seen = {item.nodeid for item in items}
+    tests: list[pytest.Item] = []
+    for key in dict.fromkeys(group.key for group in groups.values() if group.kind == "module"):
+        modules = collection.modules(key)
+        if any(_module_asks(module, collection) for module in modules):
+            for module in modules:
+                tests += _tests(module, collection)
+    classes = dict.fromkeys(item.getparent(pytest.Class) for item in items if groups[item.nodeid].kind == "class")
+    for cls in classes:
+        in_class = [child for child in collection.children(cls) if isinstance(child, pytest.Item)]
+        if any(_asks(test, ("class",)) for test in in_class):
+            tests += in_class
+    for test in tests:
+        if test.nodeid not in seen:
+            seen.add(test.nodeid)
+            yield test
+
+
+def _module_asks(module: pytest.Module, collection: Collection) -> bool:
+    """Whether the module, a test directly in it or a class directly in it asks for a group keyed by the module.
+
+    That is read without collecting: a class shows its markers, its bases'
+    included, once its node's object is read, which runs no hook.
+    """
+    if _asks(module, ("module", "class")):
+        return True
+    for child in collection.children(module):
+        if isinstance(child, pytest.Item) and _asks(child, ("module", "class")):
+            return True
+        if isinstance(child, pytest.Class):
+            _ = child.obj
+            if _asks(child, ("module",)):
+                return True
+    return False
+
+
+def _asks(node: pytest.Item | pytest.Collector, by: tuple[str, ...]) -> bool:
+    """Whether the closest ``wave_group`` marker of the node has no_partial_selection=True with one of these ``by=``.
+
+    Only those two keywords are read: a marker in a form not shown asks as
+    they say, and is an error where its test is classified.
+    """
+    marker = node.get_closest_marker("wave_group")
+    return marker is not None and marker.kwargs.get("by") in by and marker.kwargs.get(_KEYWORD) is True
+
+
+def _tests(collector: pytest.Collector, collection: Collection) -> list[pytest.Item]:
+    """Every test below the collector, as the reports list them."""
+    tests = []
+    for child in collection.children(collector):
+        if isinstance(child, pytest.Item):
+            tests.append(child)
+        else:
+            tests += _tests(child, collection)
+    return tests
+
+
+def _partial(config: pytest.Config, group: Group, tests: list[pytest.Item]) -> str:
+    """The error of a partial selection: the group, up to five of the tests left out, and how to run the whole group."""
+    names = ", ".join(test.nodeid for test in tests[:5])
+    if len(tests) > 5:
+        others = len(tests) - 5
+        names += f" and {others} other{'s' if others > 1 else ''}"
+    return (
+        f"{title(group)} {group.key!r} of wave {group.wave!r} allows no partial selection ({_KEYWORD}=True), "
+        f"but the run leaves out {names}: select the whole group, as with: pytest {_argument(config, group, tests[0])}"
+    )
+
+
+def _argument(config: pytest.Config, group: Group, test: pytest.Item) -> str:
+    """The group as the user would give it to a run from the directory of this run.
+
+    That is the path of the module, and for a group by class the rest of the
+    node id of the class, with "/" between the parts of the path as in node
+    ids.  The path is that of the file of the test, made relative to the
+    directory of the run: a node id is relative to the root directory.  A
+    file on another drive than that directory (Windows) has no relative path,
+    and the absolute one is given.
+    """
+    try:
+        path = os.path.relpath(test.path, config.invocation_params.dir)
+    except ValueError:
+        path = str(test.path)
+    rest = group.key.partition("::")[2]
+    return path.replace(os.sep, "/") + (f"::{rest}" if rest else "")
+
+
 def _wrong_form(item: pytest.Item, marker: pytest.Mark) -> pytest.UsageError:
     return pytest.UsageError(
         f'{item.nodeid}: wave_group marker must have the form wave_group("name") or '
         f'wave_group(by="module" | "class" | "function"), with stop_on_failure=True or False if wanted, '
-        f"not {_written(marker)}"
+        f'and with by="module" | "class" no_partial_selection=True or False if wanted, not {_written(marker)}'
     )
 
 

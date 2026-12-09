@@ -74,7 +74,8 @@ class Channel:
     def read_classification(self, worker: int) -> Classification | None:
         """Give the result of the collection of ``worker``, as ``classify`` produced it there.
 
-        That is the worker's classification, or None if the worker wrote
+        That is the worker's classification, without the groups that allow no
+        partial selection, which only the plan shows, or None if the worker wrote
         nothing, as in a run that pytest-waves leaves alone.  If the worker
         found a configuration error, this raises it as ``pytest.UsageError``.
         """

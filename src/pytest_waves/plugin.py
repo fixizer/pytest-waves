@@ -27,14 +27,23 @@ the wave and the group of the test and, on the setup report of a test that
 pytest-waves skips, the skip with its cause.  The process that runs the test
 sets it, and the controller sets it on the report of a worker crash, which
 pytest-xdist makes there.
+
+A group that allows no partial selection (stage 8, open item 21) is checked
+by the process that collects the tests, a worker as well as a sequential
+run, at the end of a whole collection: the tests of such a group come from
+a copy of the children of every collector's report, and the collectors of a
+module that is checked that node ids left uncollected are collected for the
+check.
 """
 from __future__ import annotations
 
+import sys
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
+from _pytest.runner import collect_one_node
 
 from pytest_waves.channel import Channel, Verdict
 from pytest_waves.classify import Classification, Group, classify, title
@@ -78,9 +87,10 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "wave(name): put the test in the wave of this name.")
     config.addinivalue_line(
         "markers",
-        "wave_group(name=None, *, by=None, stop_on_failure=False): put the test in the group of this name, "
-        'or group the tests by="module" (the default), "class" or "function"; '
-        "with stop_on_failure=True, the rest of the group is skipped after its first failure.",
+        "wave_group(name=None, *, by=None, stop_on_failure=False, no_partial_selection=False): "
+        'put the test in the group of this name, or group the tests by="module" (the default), "class" or "function"; '
+        "with stop_on_failure=True, the rest of the group is skipped after its first failure; "
+        "with no_partial_selection=True, a group by module or by class may be selected only whole.",
     )
     # The plan comes from a sequential run, even when pytest-xdist is asked to
     # distribute the tests.  pytest-xdist creates its distributed session in a
@@ -124,6 +134,52 @@ class _Run:
         self._stopped: dict[Group, str] = {}
         #: The skip of each test that this process skipped, with its cause, until the setup report takes it.
         self._skips: dict[str, dict[str, object]] = {}
+        #: The children of the collectors' reports, for whole-group selection (open item 21).
+        self._collection = _Collection()
+        #: Whether pytest_collection_modifyitems was called, and the exception pending then (decision 15).
+        self._modifyitems = False
+        self._pending: BaseException | None = None
+
+    @pytest.hookimpl(wrapper=True, trylast=True)
+    def pytest_make_collect_report(self, collector: pytest.Collector) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
+        """Copy the children of every collector's report, for whole-group selection (open item 21).
+
+        The copy is kept with the collector, not under its node id: a
+        module's DoctestModule has the module's node id.  The wrapper is
+        trylast, so it resumes before the plain wrapper of --lf, which drops
+        tests from a module's report, in place: a copy keeps them.
+        """
+        report = yield
+        self._collection.add(collector, report.result)
+        return report
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_collection_modifyitems(self) -> Generator[None, None, None]:
+        """Note that pytest called this hook, and the exception that was pending then (open item 21, decision 15).
+
+        Whole-group selection is checked on a whole collection only (see
+        _whole).  pytest calls this hook only at the end of a collection that
+        no exception ended, and pytest_collection_finish in every case, with
+        the exception that ended the collection pending.  The exception
+        pending when this wrapper is entered, if any, is one that an outer
+        frame is handling, as when pytest.main() is called in an except
+        clause.  The note is made on entry: an implementation inside the
+        wrapper may raise an exception that a wrapper outside it catches,
+        and the collection is whole all the same.
+        """
+        self._modifyitems = True
+        self._pending = sys.exc_info()[1]
+        return (yield)
+
+    def _whole(self, session: pytest.Session) -> bool:
+        """Whether the collection is whole, at its very end (pytest_collection_finish; decision 15)."""
+        pending = sys.exc_info()[1]
+        return (
+            self._modifyitems
+            and (pending is None or pending is self._pending)
+            and not session.shouldfail
+            and not session.shouldstop
+        )
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_collection_finish(self, session: pytest.Session) -> None:
@@ -135,9 +191,15 @@ class _Run:
         its collection: pytest-xdist does that in a later implementation of
         this hook.  So when the controller reads the channel, it finds what the
         worker writes there now.
+
+        Whole-group selection is checked on a whole collection only (open
+        item 21, decision 15): once -x or --maxfail is reached, or pytest
+        stops the run otherwise, session.shouldfail or session.shouldstop is
+        set, and pytest would stop the collection for the check.
         """
         try:
-            self.classification = classify(session.config, session.items)
+            collection = self._collection if self._whole(session) else None
+            self.classification = classify(session.config, session.items, collection)
         except pytest.UsageError as error:
             if self.worker is None:
                 raise
@@ -233,8 +295,9 @@ class _Run:
         the attribute, in the worker and in the controller.  The wrapper is
         trylast, so it resumes before every plain and tryfirst wrapper of
         this hook, also those registered before this plugin, such as one in
-        the conftest of the root directory, and they find the attribute when
-        they resume.  pluggy puts each new trylast wrapper first, so a
+        the conftest of the root directory, and before the trylast wrappers
+        registered before this plugin, and they find the attribute when they
+        resume.  pluggy puts each new trylast wrapper first, so a
         trylast wrapper registered after this plugin, which pytest-waves
         registers in pytest_configure, resumes before it and finds none: one
         in a conftest that pytest loads during collection, or one that a
@@ -276,6 +339,60 @@ class _Run:
 
 
 _run_key = pytest.StashKey[_Run]()
+
+
+class _Collection:
+    """The collection as the check of whole-group selection reads it (open item 21; classify.Collection).
+
+    It keeps a copy of the children of each collector's report with the
+    collector itself, from its last report.  Node ids do not tell collectors
+    apart: a module's DoctestModule has the module's node id, and with
+    --keep-duplicates pytest can make two Module objects of one file, or
+    collect one twice, with new children each time.
+    """
+
+    def __init__(self) -> None:
+        self._children: dict[pytest.Collector, list[pytest.Item | pytest.Collector]] = {}
+        #: The collectors that reported, by node id.
+        self._reported: dict[str, list[pytest.Collector]] = {}
+
+    def add(self, collector: pytest.Collector, children: Sequence[pytest.Item | pytest.Collector]) -> None:
+        """Take a copy of the children of a collector's report."""
+        self._children[collector] = list(children)
+        self._reported.setdefault(collector.nodeid, []).append(collector)
+
+    def modules(self, nodeid: str) -> list[pytest.Module]:
+        """The module collectors of the file whose node id this is, in the order of their reports.
+
+        That is the Module, with --doctest-modules its DoctestModule, and
+        the module collectors of other plugins, which all have the node id of
+        the file.
+        """
+        return [node for node in self._reported.get(nodeid, []) if isinstance(node, pytest.Module)]
+
+    def children(self, collector: pytest.Collector) -> list[pytest.Item | pytest.Collector]:
+        """The children of a collector as its report listed them.
+
+        A collector whose node id has no report is collected now, for the
+        check: its tests are not added to the session, so they are neither
+        run nor counted.  One whose node id has a report is not collected
+        again, since its hooks and warnings would come twice: another object
+        of the node id reported (--keep-duplicates).  A collector that fails
+        to collect leaves the tests of the group unknown, a configuration
+        error (decision 4); one whose collection is skipped has no children.
+        """
+        if collector in self._children:
+            return self._children[collector]
+        if collector.nodeid in self._reported:
+            return []
+        report = collect_one_node(collector)
+        if report.failed:
+            error = str(report.longrepr).strip().splitlines()[-1]
+            raise pytest.UsageError(
+                f"{collector.nodeid}: collected to find the tests of a group that allows no partial selection, "
+                f"and it failed to collect: {error}"
+            )
+        return self._children[collector]
 
 
 class _Controller:
@@ -542,7 +659,12 @@ def _stop_after_collection_errors(session: pytest.Session) -> None:
 
 
 def _plan(classification: Classification, items: Sequence[pytest.Item]) -> Iterator[str]:
-    """The lines of the plan: every wave with its groups, every group with its tests."""
+    """The lines of the plan: every wave with its groups, every group with its tests.
+
+    A group that stops at its first failure, and one that allows no partial
+    selection, say so after their key (open items 17 and 21).
+    """
+    stops, wholes = classification.stops, classification.wholes
     for wave in classification.waves:
         yield f"wave {wave} (continue on failure)" if wave in classification.continue_on_failure else f"wave {wave}"
         tests: dict[Group, list[str]] = {}
@@ -552,5 +674,6 @@ def _plan(classification: Classification, items: Sequence[pytest.Item]) -> Itera
                 tests.setdefault(group, []).append(item.nodeid)
         for group, nodeids in tests.items():
             line = f"  {title(group)} {group.key}"
-            yield f"{line} (stop on failure)" if group in classification.stops else line
+            flags = [flag for flag, groups in [("stop on failure", stops), ("no partial selection", wholes)] if group in groups]
+            yield f"{line} ({', '.join(flags)})" if flags else line
             yield from (f"    {nodeid}" for nodeid in nodeids)

@@ -230,13 +230,19 @@ class Runner:
         #: Whether the runs are parallel, for the few things that a test expects to differ.
         self.parallel = parallel
 
-    def __call__(self, *args: str, plugins: Sequence[object] = ()) -> Run:
-        """Run pytest with these arguments.  ``plugins`` are additional plugins of the inner run."""
+    def __call__(self, *args: str, plugins: Sequence[object] = (), no_reraise_ctrlc: bool = False) -> Run:
+        """Run pytest with these arguments.  ``plugins`` are additional plugins of the inner run.
+
+        A run that ends with an interrupt raises KeyboardInterrupt again in the test, as pytester does,
+        unless ``no_reraise_ctrlc`` is true: then it is a run that ended with exit code 2.
+        """
         if self.parallel:
             args = ("-n", str(WORKERS), *args)
         recorder = _Recorder()
         with _time_limit(TIME_LIMIT):
-            result = self._pytester.runpytest_inprocess(*args, plugins=[recorder, *plugins])
+            result = self._pytester.runpytest_inprocess(
+                *args, plugins=[recorder, *plugins], no_reraise_ctrlc=no_reraise_ctrlc
+            )
         return Run(result, recorder)
 
 

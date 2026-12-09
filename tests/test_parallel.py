@@ -101,6 +101,50 @@ def test_configuration_error_is_told_once(pytester, run, ini, error):
     assert "INTERNALERROR" not in output and "crashed" not in output
 
 
+#: A module whose group allows no partial selection (stage 8), with a test that only the worker WORKER_ID has.
+ONE_WORKERS_TEST = """
+    import os
+
+    import pytest
+
+    pytestmark = pytest.mark.wave_group(by="module", no_partial_selection=True)
+
+
+    def test_a():
+        pass
+
+
+    def test_b():
+        pass
+
+
+    if os.environ.get("PYTEST_XDIST_WORKER") == "WORKER_ID":
+
+        def test_only_here():
+            pass
+"""
+
+
+@pytest.mark.parametrize("worker", ["gw0", "gw1"])
+def test_partial_selection_is_told_once_also_when_one_worker_alone_finds_it(pytester, run, worker):
+    pytester.makeini("[pytest]\nwaves = main\nwaves_default = main\n")
+    pytester.makepyfile(test_m=ONE_WORKERS_TEST.replace("WORKER_ID", worker))
+
+    # -k leaves out the test that only one worker has, so both select the same tests, and only that worker
+    # finds its group selected in part.  Whichever worker that is, the run ends with its error, once.
+    result = run("-n", "2", "-k", "not test_only_here")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert result.errors == [
+        "ERROR: group 'test_m.py' of wave 'main' allows no partial selection (no_partial_selection=True), "
+        "but the run leaves out test_m.py::test_only_here: select the whole group, as with: pytest test_m.py"
+    ]
+    assert result.order == []
+    # A partial selection that every worker finds is told once as well.
+    result = run("-n", "2", "test_m.py::test_a")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert len(result.errors) == 1 and "test_m.py::test_b" in result.errors[0], result.errors
+
+
 #: Three waves.  Wave a has two groups of one test each.  Wave b has a group of two tests and a
 #: named group spread over two modules.  The last test to finish in waves a and b sleeps, so
 #: that a test of the next wave that started too early would start before it ends.  A test's
