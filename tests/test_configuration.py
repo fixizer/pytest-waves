@@ -240,7 +240,7 @@ def test_groups_of_one_name_in_two_waves_need_not_agree(pytester, run):
 
     result = run()
 
-    # A group is a wave and a key, so the name stands for a group in each wave, and only the tests
+    # A group is its wave, its kind and its key, so the name stands for a group in each wave, and only the tests
     # of one group must agree.  The group of wave a stops at its failure, and that of wave b does not.
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.errors == []

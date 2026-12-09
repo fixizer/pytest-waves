@@ -131,7 +131,7 @@ MUTATIONS = [
         "        group = self.classification.groups[item.nodeid]\n"
         "        if group in self._stopped:\n"
         '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}\n'
-        '            pytest.skip(f"{_title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")\n'
+        '            pytest.skip(f"{title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")\n'
         "        if self._state is not None:\n            cause = self._state.blocked_by(wave)\n",
     ),
     Mutation(
@@ -143,11 +143,11 @@ MUTATIONS = [
         "        group = self.classification.groups[item.nodeid]\n"
         "        if group in self._stopped:\n"
         '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}\n'
-        '            pytest.skip(f"{_title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")\n',
+        '            pytest.skip(f"{title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")\n',
         "        group = self.classification.groups[item.nodeid]\n"
         "        if group in self._stopped:\n"
         '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}\n'
-        '            pytest.skip(f"{_title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")\n'
+        '            pytest.skip(f"{title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")\n'
         "        if cause is not None:\n"
         '            self._skips[item.nodeid] = {"kind": "blocked", "cause": _place(cause, None, None)}\n'
         '            pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")\n',
@@ -157,22 +157,22 @@ MUTATIONS = [
         "plugin.py",
         "        if group in self._stopped:\n"
         '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}\n'
-        '            pytest.skip(f"{_title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")',
+        '            pytest.skip(f"{title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")',
         "        if self._stopped:\n"
         "            first = next(iter(self._stopped))\n"
         '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(first.wave, first, self._stopped[first])}\n'
-        '            pytest.skip(f"{_title(group)} {group.key!r} is stopped: {self._stopped[first]} failed")',
+        '            pytest.skip(f"{title(group)} {group.key!r} is stopped: {self._stopped[first]} failed")',
     ),
     Mutation(
         "reason of a stopped test does not name the failed test",
         "plugin.py",
-        'pytest.skip(f"{_title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")',
-        'pytest.skip(f"{_title(group)} {group.key!r} is stopped")',
+        'pytest.skip(f"{title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")',
+        'pytest.skip(f"{title(group)} {group.key!r} is stopped")',
     ),
     Mutation(
         "reason of a stop calls every group a group, so a named or a file group reads as the module group (open item 23)",
         "plugin.py",
-        'pytest.skip(f"{_title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")',
+        'pytest.skip(f"{title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")',
         'pytest.skip(f"group {group.key!r} is stopped: {self._stopped[group]} failed")',
     ),
     Mutation(
@@ -494,22 +494,16 @@ MUTATIONS = [
         "",
     ),
     Mutation(
+        "plan does not say that a file group stops (open item 23)",
+        "plugin.py",
+        '            yield f"{line} (stop on failure)" if group in classification.stops else line',
+        '            yield f"{line} (stop on failure)" if group in classification.stops and group.kind != "file" else line',
+    ),
+    Mutation(
         "plan calls every group a group, so a named or a file group reads as the module group (open item 23)",
         "plugin.py",
-        '            line = f"  {_title(group)} {group.key}"',
+        '            line = f"  {title(group)} {group.key}"',
         '            line = f"  group {group.key}"',
-    ),
-    Mutation(
-        "plan and reason do not tell a file group from the module group of the same key (open item 23)",
-        "plugin.py",
-        '_TITLES = {"name": "named group", "file": "file group"}',
-        '_TITLES = {"name": "named group"}',
-    ),
-    Mutation(
-        "plan and reason do not tell a named group from the module group of the same key (open item 23)",
-        "plugin.py",
-        '_TITLES = {"name": "named group", "file": "file group"}',
-        '_TITLES = {"file": "file group"}',
     ),
     # plugin.py and scheduler.py: collection errors (open item 18)
     Mutation(
@@ -877,6 +871,12 @@ MUTATIONS = [
         '            groups.setdefault(self.classification.groups[nodeid]._replace(kind="", key=""), []).append(index)\n',
     ),
     Mutation(
+        "scheduler takes groups of one wave and key as one unit, whatever their kind (open item 23)",
+        "scheduler.py",
+        "            groups.setdefault(self.classification.groups[nodeid], []).append(index)\n",
+        '            groups.setdefault(self.classification.groups[nodeid]._replace(kind=""), []).append(index)\n',
+    ),
+    Mutation(
         "groups of a wave taken from the last",
         "scheduler.py",
         "                return groups.pop(0)\n",
@@ -1011,6 +1011,14 @@ MUTATIONS = [
         "        if group in self.classification.stops:",
     ),
     Mutation(
+        "scheduler notes a stop for every group of the same wave and key, such as the file group of a module's check (open item 23)",
+        "scheduler.py",
+        "            self._stopped.setdefault(group, report.nodeid)",
+        "            for other in set(self.classification.groups.values()):\n"
+        "                if (other.wave, other.key) == (group.wave, group.key):\n"
+        "                    self._stopped.setdefault(other, report.nodeid)",
+    ),
+    Mutation(
         "scheduler notes the last failure of a stopping group, not the first",
         "scheduler.py",
         "            self._stopped.setdefault(group, report.nodeid)",
@@ -1075,6 +1083,13 @@ MUTATIONS = [
         "scheduler.py",
         "        if self._stopped.get(self.classification.groups[test], test) != test:\n",
         "        if self.classification.groups[test] in self._stopped:\n",
+    ),
+    Mutation(
+        "crash item looked up among the stops of any group of the same wave and key (open item 23)",
+        "scheduler.py",
+        "        if self._stopped.get(self.classification.groups[test], test) != test:",
+        "        same = self.classification.groups[test]\n"
+        "        if next((first for g, first in self._stopped.items() if (g.wave, g.key) == (same.wave, same.key)), test) != test:",
     ),
     # scheduler.py: what a plugin that asks for a rerun of a crashed test reaches in pytest_handlecrashitem (open item 22)
     Mutation(
@@ -1165,6 +1180,19 @@ MUTATIONS = [
         "channel.py",
         "        shutil.rmtree(self.directory, ignore_errors=True)\n",
         "        pass\n",
+    ),
+    # classify.py: what the plan, the reason of a stop and the error for a group that disagrees call a group (open item 23)
+    Mutation(
+        "plan, reason and error do not tell a file group from the module group of the same key (open item 23)",
+        "classify.py",
+        '_TITLES = {"name": "named group", "file": "file group"}',
+        '_TITLES = {"name": "named group"}',
+    ),
+    Mutation(
+        "plan, reason and error do not tell a named group from the module group of the same key (open item 23)",
+        "classify.py",
+        '_TITLES = {"name": "named group", "file": "file group"}',
+        '_TITLES = {"file": "file group"}',
     ),
     # classify.py: the run that is left alone, the configuration errors
     Mutation(
@@ -1278,6 +1306,36 @@ MUTATIONS = [
         '    kind = "module" if item.getparent(pytest.Module) is not None else "file"',
         '    kind = "module" if isinstance(item.parent, pytest.Module) else "file"',
     ),
+    Mutation(
+        "kind decided by the type of the test, not the collector above it (open item 23)",
+        "classify.py",
+        '    kind = "module" if item.getparent(pytest.Module) is not None else "file"',
+        '    kind = "module" if isinstance(item, pytest.Function) or type(item).__module__ == "_pytest.doctest" else "file"',
+    ),
+    Mutation(
+        "a package above the test taken for a module, so the check of a module in a package joins its group (open item 23)",
+        "classify.py",
+        "item.getparent(pytest.Module)",
+        "item.getparent((pytest.Module, pytest.Package))",
+    ),
+    Mutation(
+        "file group keyed by the collector right above its test, so the collectors of a file split it (open item 23)",
+        "classify.py",
+        '    return kind, item.nodeid.split("::", 1)[0]',
+        '    return kind, item.nodeid.split("::", 1)[0] if kind == "module" else item.parent.nodeid',
+    ),
+    Mutation(
+        "file group key cut at the last '::', so a test named like ruff::format leaves its file group (open item 23)",
+        "classify.py",
+        '    return kind, item.nodeid.split("::", 1)[0]',
+        '    return kind, item.nodeid.split("::", 1)[0] if kind == "module" else item.nodeid.rsplit("::", 1)[0]',
+    ),
+    Mutation(
+        "an item under the root directory joins the items under the session (open item 23)",
+        "classify.py",
+        '    return kind, item.nodeid.split("::", 1)[0]',
+        '    return kind, item.nodeid.split("::", 1)[0].removeprefix(".")',
+    ),
     # classify.py: the stop of a group
     Mutation(
         "stop_on_failure accepted on its own, without a name or by",
@@ -1325,6 +1383,12 @@ MUTATIONS = [
         "        tests = {stop: test for other, values in stop_values.items() if other[1:] == group[1:]"
         " for stop, test in values.items()}\n"
         "        if len(tests) > 1:\n",
+    ),
+    Mutation(
+        "error for the tests of a group that disagree calls every group a group, so a named or a file group reads as the module group (open item 23)",
+        "classify.py",
+        'are in one {title(group)}, ',
+        'are in one group, ',
     ),
     Mutation(
         "groups that stop not kept in the classification",

@@ -24,6 +24,19 @@ class Group(NamedTuple):
     key: str
 
 
+def title(group: Group) -> str:
+    """What the plan, the skip reason of a stop and the error for the tests of a group that disagree call the group.
+
+    A named group and a file group say their kind, so that they are told from
+    the module group with the same key (open item 23); module, class and
+    function groups read as before.
+    """
+    return _TITLES.get(group.kind, "group")
+
+
+_TITLES = {"name": "named group", "file": "file group"}
+
+
 class Classification(NamedTuple):
     #: The declared waves in run order.
     waves: tuple[str, ...]
@@ -70,7 +83,7 @@ def classify(config: pytest.Config, items: Sequence[pytest.Item]) -> Classificat
     for group, tests in stop_values.items():
         if len(tests) > 1:
             raise pytest.UsageError(
-                f"{tests[True]} and {tests[False]} are in one group, {group.key!r} of wave {group.wave!r}, "
+                f"{tests[True]} and {tests[False]} are in one {title(group)}, {group.key!r} of wave {group.wave!r}, "
                 "but only the first has stop_on_failure=True: the tests of a group must agree on it"
             )
     stops = frozenset(group for group, tests in stop_values.items() if True in tests)

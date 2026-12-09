@@ -1209,6 +1209,72 @@ def test_worker_crash_after_a_failure_of_its_group_fails_the_test_it_was_running
     result.stdout.fnmatch_lines([f"*worker 'gw*' crashed while running '{crash_item}'*"])
 
 
+def test_worker_crash_in_a_file_group_after_the_module_of_its_path_stopped_fails_the_test_it_was_running(pytester, run):
+    pytester.makeini("[pytest]\nwaves = main\nwaves_default = main\n")
+    # Stands in for pytest-ruff, as in test_files.py, with a check that ends its worker.  The checks go
+    # last, so that the check of test_m.py runs after the failure that stops the module.
+    pytester.makeconftest(
+        """
+        import os
+
+        import pytest
+
+
+        class CheckFile(pytest.File):
+            def collect(self):
+                yield CheckItem.from_parent(self, name="check")
+
+
+        class CheckItem(pytest.Item):
+            def runtest(self):
+                os._exit(1)
+
+            def reportinfo(self):
+                return self.path, None, f"check of {self.path.name}"
+
+
+        def pytest_collect_file(file_path, parent):
+            if file_path.name.startswith("test_") and file_path.suffix == ".py":
+                return CheckFile.from_parent(parent, path=file_path)
+
+
+        def pytest_collection_modifyitems(items):
+            items.sort(key=lambda item: isinstance(item, CheckItem))
+        """
+    )
+    pytester.makepyfile(
+        test_m="""
+            import pytest
+
+            pytestmark = pytest.mark.wave_group(by="module", stop_on_failure=True)
+
+
+            def test_1():
+                assert False
+
+
+            def test_2():
+                pass
+        """
+    )
+
+    result = run("-n", "1")
+
+    # One worker runs the module and then the check.  The module stops at test_1, and the stop does not
+    # reach the file group test_m.py: the check runs, so it is the crash item when it ends its worker, and
+    # pytest-xdist reports it as failed.  So no error is reported for the worker, and the report of the
+    # crash carries the file group.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_m.py::test_1": "failed", "test_m.py::test_2": "skipped", "test_m.py::check": "failed"}
+    assert result.collection_errors == []
+    result.stdout.fnmatch_lines(["*worker 'gw0' crashed while running 'test_m.py::check'*"])
+    assert result.attributes[("test_m.py::check", "???")] == {
+        "wave": "main",
+        "group": {"kind": "file", "key": "test_m.py"},
+        "skip": None,
+    }
+
+
 #: Conftest files that stand in for pytest-rerunfailures, which the tests do not install.  Like that plugin,
 #: each keeps its state on the configuration in pytest_configure and reads it back, in the hook that
 #: pytest-xdist calls for a crashed test, through the configuration of the scheduler, and notes the test.

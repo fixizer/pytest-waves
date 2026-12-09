@@ -7,7 +7,9 @@ with a pytest.File of its own, as pytest-ruff and pytest-mypy collect a check
 of each module and the example in pytest's documentation collects the tests
 of a YAML file, and a test that a hook adds with no file above it.  pytest's
 doctest collectors are modules, so doctests stay in the groups of their
-modules.
+modules, and a test that another plugin collects from a module with a
+pytest.Module of its own is grouped by module as well (it carries the module's
+markers only if that plugin gives them; open item 23).
 
 The test environment has pytest-xdist only, so conftest files stand in for
 such plugins.  The tests here hold in both ways of running.
@@ -77,6 +79,46 @@ DATA = textwrap.dedent(
     """
 )
 
+#: Stands in for a plugin whose tests of a file sit under collectors of its own, and whose names may hold "::",
+#: as pytest-ruff's check test_m.py::ruff::format does: a collector for each line "section: name ..." of a
+#: .sections file, with a test for each name under it, and a test of the whole file named "all::format".
+SECTIONS = textwrap.dedent(
+    """
+    import pytest
+
+
+    class SectionsFile(pytest.File):
+        def collect(self):
+            for line in self.path.read_text().splitlines():
+                section, _, names = line.partition(":")
+                yield Section.from_parent(self, name=section.strip(), names=names.split())
+            yield SectionItem.from_parent(self, name="all::format")
+
+
+    class Section(pytest.Collector):
+        def __init__(self, *, names, **kwargs):
+            super().__init__(**kwargs)
+            self.names = names
+
+        def collect(self):
+            for name in self.names:
+                yield SectionItem.from_parent(self, name=name)
+
+
+    class SectionItem(pytest.Item):
+        def runtest(self):
+            pass
+
+        def reportinfo(self):
+            return self.path, None, self.nodeid
+
+
+    def pytest_collect_file(file_path, parent):
+        if file_path.name.startswith("test_") and file_path.suffix == ".sections":
+            return SectionsFile.from_parent(parent, path=file_path)
+    """
+)
+
 INI = "[pytest]\nwaves = main\nwaves_default = main\n"
 
 
@@ -119,9 +161,14 @@ def test_check_of_a_module_is_in_a_file_group_apart_from_the_module(pytester, ru
             "test_m.py::test_2": ("module", "test_m.py"),
         },
     )
+    # Two groups and two workers, and every worker receives a test before any receives a second one: each
+    # worker takes one of the groups.
+    if run.parallel:
+        assert result.worker_of("test_m.py::check") != result.worker_of("test_m.py::test_1")
 
 
-def test_module_that_stops_on_failure_beside_the_check_of_a_plugin_is_no_error(pytester, run):
+@pytest.mark.parametrize("directory", ["", "pkg/"], ids=["module", "module in a package"])
+def test_module_that_stops_on_failure_beside_the_check_of_a_plugin_is_no_error(pytester, run, directory):
     pytester.makeini(INI)
     # The checks go last, so that the check of test_m.py comes after the failure that stops the module.
     pytester.makeconftest(
@@ -134,8 +181,14 @@ def test_module_that_stops_on_failure_beside_the_check_of_a_plugin_is_no_error(p
             """
         )
     )
-    pytester.makepyfile(
-        test_m="""
+    # A package is a directory above its modules, not a module: it does not make the check a test of the module.
+    if directory:
+        (pytester.path / directory).mkdir()
+        (pytester.path / directory / "__init__.py").touch()
+    path = f"{directory}test_m.py"
+    (pytester.path / path).write_text(
+        textwrap.dedent(
+            """\
             import pytest
 
             pytestmark = pytest.mark.wave_group(by="module", stop_on_failure=True)
@@ -147,7 +200,8 @@ def test_module_that_stops_on_failure_beside_the_check_of_a_plugin_is_no_error(p
 
             def test_2():
                 pass
-        """
+            """
+        )
     )
 
     result = run()
@@ -156,11 +210,19 @@ def test_module_that_stops_on_failure_beside_the_check_of_a_plugin_is_no_error(p
     # would disagree, a configuration error.  In groups of their own, the module stops at the failure of
     # test_1, and the stop does not reach the file group with the same key: the check runs after it in a
     # sequential run, and in a parallel run on whichever worker takes its group.
+    check, test_1, test_2 = f"{path}::check", f"{path}::test_1", f"{path}::test_2"
     assert result.ret == pytest.ExitCode.TESTS_FAILED
-    assert result.outcomes == {"test_m.py::check": "passed", "test_m.py::test_1": "failed", "test_m.py::test_2": "skipped"}
-    assert result.skip_reasons == {"test_m.py::test_2": "group 'test_m.py' is stopped: test_m.py::test_1 failed"}
+    assert result.outcomes == {check: "passed", test_1: "failed", test_2: "skipped"}
+    assert result.skip_reasons == {test_2: f"group '{path}' is stopped: {test_1} failed"}
     if not run.parallel:
-        assert result.order == ["test_m.py::test_1", "test_m.py::test_2", "test_m.py::check"]
+        assert result.order == [test_1, test_2, check]
+    module = ("module", path)
+    cause = {"wave": "main", "group": {"kind": "module", "key": path}, "test": test_1}
+    assert_groups(
+        result,
+        {check: ("file", path), test_1: module, test_2: module},
+        {test_2: {"kind": "stopped", "cause": cause}},
+    )
 
 
 def test_tests_of_a_non_python_file_are_one_file_group_and_run_in_order(pytester, run):
@@ -201,6 +263,23 @@ def test_tests_of_a_non_python_file_are_one_file_group_and_run_in_order(pytester
             "test_m.py::test_2": module,
         },
     )
+
+
+def test_tests_under_collectors_of_a_file_are_one_file_group(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(SECTIONS)
+    pytester.makefile(".sections", test_x="a: one two\nb: three\n")
+
+    plan = run("--waves-plan")
+    result = run()
+
+    # The key of the file group is the path part of the node id: not the node id of the collector above
+    # the test, nor the node id up to its last "::", which falls inside the name "all::format".
+    tests = ["test_x.sections::a::one", "test_x.sections::a::two", "test_x.sections::b::three", "test_x.sections::all::format"]
+    assert plan.plan == {"main": [("file group test_x.sections", tests)]}
+    assert result.outcomes == dict.fromkeys(tests, "passed")
+    assert result.ran_together(*tests)
+    assert_groups(result, dict.fromkeys(tests, ("file", "test_x.sections")))
 
 
 def test_wave_group_marker_that_a_hook_adds_to_a_test_of_a_file(pytester, run):
@@ -276,10 +355,19 @@ def test_file_group_stops_at_its_first_failure(pytester, run):
     )
     pytester.makefile(".data", test_data="first: pass\nsecond: fail\nthird: pass\n")
 
+    plan = run("--waves-plan")
     result = run()
 
     # stop_on_failure, from a marker that a hook adds, stops the file group as it stops a module group.
-    # The reason tells the file group from the module group with the same key.
+    # The plan says so, and the reason tells the file group from the module group with the same key.
+    assert plan.plan == {
+        "main": [
+            (
+                "file group test_data.data (stop on failure)",
+                ["test_data.data::first", "test_data.data::second", "test_data.data::third"],
+            ),
+        ],
+    }
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {
         "test_data.data::first": "passed",
@@ -358,6 +446,48 @@ def test_doctests_stay_in_the_groups_of_their_modules(pytester, run):
     )
 
 
+def test_test_that_a_module_collector_of_another_plugin_yields_is_in_the_group_of_its_module(pytester, run):
+    pytester.makeini(INI)
+    # Stands in for pytest-markdown-docs' collector of the code in docstrings: a pytest.Module of its own for
+    # the path of the module, whose tests are plain pytest.Items.
+    pytester.makeconftest(
+        """
+        import pytest
+
+
+        class CodeModule(pytest.Module):
+            def collect(self):
+                yield CodeItem.from_parent(self, name="code")
+
+
+        class CodeItem(pytest.Item):
+            def runtest(self):
+                pass
+
+            def reportinfo(self):
+                return self.path, None, self.name
+
+
+        def pytest_collect_file(file_path, parent):
+            if file_path.name == "test_m.py":
+                return CodeModule.from_parent(parent, path=file_path)
+        """
+    )
+    pytester.makepyfile(
+        test_m="""
+            def test_1():
+                pass
+        """
+    )
+
+    result = run()
+
+    # The collector above the test decides, not the type of the test: a pytest.Module collected it, so it is
+    # in the module group test_m.py, as a doctest is.
+    assert result.outcomes == {"test_m.py::code": "passed", "test_m.py::test_1": "passed"}
+    assert_groups(result, {"test_m.py::code": ("module", "test_m.py"), "test_m.py::test_1": ("module", "test_m.py")})
+
+
 def test_test_that_a_hook_adds_without_a_file_is_grouped_by_the_path_in_its_node_id(pytester, run):
     pytester.makeini(INI)
     pytester.makeconftest(
@@ -374,9 +504,14 @@ def test_test_that_a_hook_adds_without_a_file_is_grouped_by_the_path_in_its_node
 
 
         def pytest_collection_modifyitems(session, items):
-            directory = next(item.parent.parent for item in items if item.path.parent.name == "sub")
+            # The directories above the modules: the root directory, the directory sub and the package pkg.
+            root, directory, package = (
+                next(item.parent.parent for item in items if item.path.name == name)
+                for name in ("test_m.py", "test_s.py", "test_p.py")
+            )
             items.append(StatusItem.from_parent(session, name="status"))
-            items.append(StatusItem.from_parent(directory, name="status"))
+            for parent in (root, directory, package):
+                items.append(StatusItem.from_parent(parent, name="status"))
         """
     )
     pytester.makepyfile(
@@ -385,16 +520,23 @@ def test_test_that_a_hook_adds_without_a_file_is_grouped_by_the_path_in_its_node
                 pass
         """
     )
-    (pytester.path / "sub").mkdir()
-    (pytester.path / "sub" / "test_s.py").write_text("def test_1():\n    pass\n")
+    for name in ("sub", "pkg"):
+        (pytester.path / name).mkdir()
+        (pytester.path / name / f"test_{name[0]}.py").write_text("def test_1():\n    pass\n")
+    (pytester.path / "pkg" / "__init__.py").touch()
 
     result = run()
 
-    # Neither item has a file above it.  The one under the session has the node id "::status", whose path
-    # part, and so the key of its file group, is empty; the one under the directory sub has "sub::status".
+    # No item has a file above it.  The one under the session has the node id "::status", whose path
+    # part, and so the key of its file group, is empty.  The one under the root directory has ".::status",
+    # in the file group ".", which is not that of the session's item.  The one under the directory sub
+    # has "sub::status", and the one under the package pkg "pkg::status": a package is not a module.
     assert result.outcomes == {
         "::status": "passed",
+        ".::status": "passed",
         "sub::status": "passed",
+        "pkg::status": "passed",
+        "pkg/test_p.py::test_1": "passed",
         "sub/test_s.py::test_1": "passed",
         "test_m.py::test_1": "passed",
     }
@@ -402,7 +544,10 @@ def test_test_that_a_hook_adds_without_a_file_is_grouped_by_the_path_in_its_node
         result,
         {
             "::status": ("file", ""),
+            ".::status": ("file", "."),
             "sub::status": ("file", "sub"),
+            "pkg::status": ("file", "pkg"),
+            "pkg/test_p.py::test_1": ("module", "pkg/test_p.py"),
             "sub/test_s.py::test_1": ("module", "sub/test_s.py"),
             "test_m.py::test_1": ("module", "test_m.py"),
         },
@@ -446,3 +591,88 @@ def test_plan_and_reason_tell_file_and_named_groups_from_the_module_group_of_the
         ],
     }
     assert result.skip_reasons == {"test_n.py::test_2": "named group 'test_m.py' is stopped: test_n.py::test_1 failed"}
+
+
+def test_configuration_error_for_tests_of_a_group_that_disagree_says_the_kind_of_a_file_or_named_group(pytester, run):
+    pytester.makeini(INI)
+    # Stands in for pytest-ruff and pytest-mypy together: two checks of each test module, collected by a
+    # pytest.File of its own.  A hook makes the first check of test_m.py stop on failure, and not the second.
+    pytester.makeconftest(
+        """
+        import pytest
+
+
+        class ChecksFile(pytest.File):
+            def collect(self):
+                yield CheckItem.from_parent(self, name="ruff")
+                yield CheckItem.from_parent(self, name="mypy")
+
+
+        class CheckItem(pytest.Item):
+            def runtest(self):
+                pass
+
+            def reportinfo(self):
+                return self.path, None, self.name
+
+
+        def pytest_collect_file(file_path, parent):
+            if file_path.name.startswith("test_") and file_path.suffix == ".py":
+                return ChecksFile.from_parent(parent, path=file_path)
+
+
+        def pytest_collection_modifyitems(items):
+            for item in items:
+                if item.nodeid == "test_m.py::ruff":
+                    item.add_marker(pytest.mark.wave_group(by="module", stop_on_failure=True))
+        """
+    )
+    pytester.makepyfile(
+        test_m="""
+            def test_1():
+                pass
+        """,
+        test_n="""
+            import pytest
+
+
+            @pytest.mark.wave_group("test_n.py", stop_on_failure=True)
+            def test_1():
+                pass
+
+
+            @pytest.mark.wave_group("test_n.py")
+            def test_2():
+                pass
+        """,
+        test_o="""
+            import pytest
+
+            pytestmark = pytest.mark.wave_group(by="module", stop_on_failure=True)
+
+
+            def test_1():
+                pass
+
+
+            @pytest.mark.wave_group(by="module")
+            def test_2():
+                pass
+        """,
+    )
+
+    # The run ends at the first group whose tests disagree, so each module is run on its own.  The file
+    # group of the checks of test_m.py and the group named "test_n.py" have the key of a module group, and
+    # the error says their kind, as the plan and the reason of a stop do; that of a module group reads as
+    # before.
+    end = "of wave 'main', but only the first has stop_on_failure=True: the tests of a group must agree on it"
+    errors = {
+        "test_m.py": f"ERROR: test_m.py::ruff and test_m.py::mypy are in one file group, 'test_m.py' {end}",
+        "test_n.py": f"ERROR: test_n.py::test_1 and test_n.py::test_2 are in one named group, 'test_n.py' {end}",
+        "test_o.py": f"ERROR: test_o.py::test_1 and test_o.py::test_2 are in one group, 'test_o.py' {end}",
+    }
+    for path, error in errors.items():
+        result = run(path)
+        assert result.ret == pytest.ExitCode.USAGE_ERROR, path
+        assert result.errors == [error]
+        assert result.outcomes == {}

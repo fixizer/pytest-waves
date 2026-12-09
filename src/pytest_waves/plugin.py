@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pytest_waves.channel import Channel, Verdict
-from pytest_waves.classify import Classification, Group, classify
+from pytest_waves.classify import Classification, Group, classify, title
 from pytest_waves.scheduler import WaveScheduling
 from pytest_waves.state import WaveState, counts_as_failure
 
@@ -198,7 +198,7 @@ class _Run:
         pytest_runtest_makereport): the wave that caused the block, as the
         reason names it, or the first failed test of the group, with its wave
         and its group, which are those of this test.  The reason of a stop
-        says the kind of a named group and of a file group (see _title).
+        says the kind of a named group and of a file group (see classify.title).
         """
         wave = self._wave(item.nodeid)
         if wave is None:
@@ -217,7 +217,7 @@ class _Run:
         group = self.classification.groups[item.nodeid]
         if group in self._stopped:
             self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}
-            pytest.skip(f"{_title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")
+            pytest.skip(f"{title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")
 
     @pytest.hookimpl(wrapper=True, trylast=True)
     def pytest_runtest_makereport(self, item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
@@ -541,19 +541,6 @@ def _stop_after_collection_errors(session: pytest.Session) -> None:
     raise session.Interrupted(f"{errors} error{'s' if errors != 1 else ''} during collection")
 
 
-def _title(group: Group) -> str:
-    """What the plan and the skip reason of a stop call the group.
-
-    A named group and a file group say their kind, so that they are told from
-    the module group with the same key (open item 23).  The keys of the
-    other kinds tell them apart.
-    """
-    return _TITLES.get(group.kind, "group")
-
-
-_TITLES = {"name": "named group", "file": "file group"}
-
-
 def _plan(classification: Classification, items: Sequence[pytest.Item]) -> Iterator[str]:
     """The lines of the plan: every wave with its groups, every group with its tests."""
     for wave in classification.waves:
@@ -564,6 +551,6 @@ def _plan(classification: Classification, items: Sequence[pytest.Item]) -> Itera
             if group is not None and group.wave == wave:
                 tests.setdefault(group, []).append(item.nodeid)
         for group, nodeids in tests.items():
-            line = f"  {_title(group)} {group.key}"
+            line = f"  {title(group)} {group.key}"
             yield f"{line} (stop on failure)" if group in classification.stops else line
             yield from (f"    {nodeid}" for nodeid in nodeids)
