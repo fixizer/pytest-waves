@@ -483,13 +483,13 @@ MUTATIONS = [
         "        return not session.shouldfail\n",
     ),
     Mutation(
-        "whole-group selection: a whole collection told by the exception pending at its end alone",
+        "whole-group selection: the exception pending at the end of the collection compared with none, not with the note",
         "plugin.py",
         "            (pending is None or pending is self._pending)\n",
         "            pending is None\n",
     ),
     Mutation(
-        "whole-group selection: the exception pending at the end of the collection not compared",
+        "whole-group selection: the exception pending at the end of the collection not read",
         "plugin.py",
         "            (pending is None or pending is self._pending)\n            and not session.shouldfail\n",
         "            not session.shouldfail\n",
@@ -553,6 +553,31 @@ MUTATIONS = [
         "            and (pending is None or pending is self._pending)\n",
     ),
     Mutation(
+        "whole-group selection: the note kept from an earlier collection of the session",
+        "plugin.py",
+        "            collection = self._collection if self._whole(session) else None\n            self._pending = None\n",
+        "            collection = self._collection if self._whole(session) else None\n",
+    ),
+    Mutation(
+        "whole-group selection: the note made at session start, not when the wrapper is entered",
+        "plugin.py",
+        "        self._pending = sys.exc_info()[1]\n        return (yield)\n",
+        "        return (yield)\n\n    def pytest_sessionstart(self) -> None:\n        self._pending = sys.exc_info()[1]\n",
+    ),
+    Mutation(
+        "whole-group selection: the exception pending at session start noted where the wrapper is never entered",
+        "plugin.py",
+        "    @pytest.hookimpl(wrapper=True)\n    def pytest_collection_modifyitems(self) -> Generator[None, None, None]:\n",
+        "    def pytest_sessionstart(self) -> None:\n        self._pending = sys.exc_info()[1]\n\n"
+        "    @pytest.hookimpl(wrapper=True)\n    def pytest_collection_modifyitems(self) -> Generator[None, None, None]:\n",
+    ),
+    Mutation(
+        "whole-group selection: the pending exception compared with the note by its type, not by identity",
+        "plugin.py",
+        "            (pending is None or pending is self._pending)\n",
+        "            (pending is None or type(pending) is type(self._pending))\n",
+    ),
+    Mutation(
         "whole-group selection: not checked with --collect-only",
         "plugin.py",
         "            collection = self._collection if self._whole(session) else None\n",
@@ -595,12 +620,24 @@ MUTATIONS = [
         '        return [node for node in self._reported.get(nodeid, []) if type(node).__name__ in ("Module", "DoctestModule")]\n',
     ),
     Mutation(
-        "whole-group selection: a collector collected for the check without the hooks of collect_one_node",
+        "whole-group selection: a collector collected for the check by its collect() alone, without the hooks of collect_one_node, a failure or a skip let through",
         "plugin.py",
         "        report = collect_one_node(collector)\n        if report.failed:\n",
         "        self._children[collector] = list(collector.collect())\n"
         "        report = type('R', (), {'failed': False, 'longrepr': ''})()\n"
         "        if report.failed:\n",
+    ),
+    Mutation(
+        "whole-group selection: one module collector of each class for a file, the first that reported (--keep-duplicates)",
+        "plugin.py",
+        "        return [node for node in self._reported.get(nodeid, []) if isinstance(node, pytest.Module)]\n",
+        "        return list({type(node): node for node in reversed(self._reported.get(nodeid, [])) if isinstance(node, pytest.Module)}.values())[::-1]\n",
+    ),
+    Mutation(
+        "whole-group selection: the reports of the collection for the check passed to pytest_collectreport",
+        "plugin.py",
+        "        report = collect_one_node(collector)\n",
+        "        report = collect_one_node(collector)\n        collector.ihook.pytest_collectreport(report=report)\n",
     ),
     Mutation(
         "whole-group selection: a collector that reported collected again for the check",
@@ -1927,6 +1964,135 @@ MUTATIONS = [
         "classify.py",
         '        if isinstance(child, pytest.Item) and _asks(child, ("module", "class")):\n',
         '        if not isinstance(child, pytest.Class) and _asks(child, ("module", "class")):\n',
+    ),
+    Mutation(
+        "whole-group selection: a marker with stop_on_failure=False written out asks for nothing (decision 21)",
+        "classify.py",
+        '        and isinstance(marker.kwargs.get("stop_on_failure", False), bool)\n',
+        '        and marker.kwargs.get("stop_on_failure", True) is True\n',
+    ),
+    Mutation(
+        "whole-group selection: a marker with name= as a keyword beside by= asks (decision 21)",
+        "classify.py",
+        '        and set(marker.kwargs) <= {"by", "stop_on_failure", _KEYWORD}\n',
+        '        and set(marker.kwargs) <= {"name", "by", "stop_on_failure", _KEYWORD}\n',
+    ),
+    Mutation(
+        "whole-group selection: a class checked when its own marker asks, though the closest marker of none of its tests does",
+        "classify.py",
+        '        if any(_asks(test, ("class",)) for test in in_class):\n',
+        '        if _asks(cls, ("class",)) or any(_asks(test, ("class",)) for test in in_class):\n',
+    ),
+    Mutation(
+        "whole-group selection: the errors of the wave and of the form of a test that is not selected reported after a partial selection (decision 23)",
+        "classify.py",
+        "    left_out: dict[Group, list[pytest.Item]] = {}\n"
+        "    if collection is not None:\n"
+        "        for item in _not_selected(items, groups, collection):\n"
+        "            group = Group(_wave(item, waves, default), *_group(item))\n"
+        "            _stops(item)\n"
+        "            whole_values.setdefault(group, {}).setdefault(_whole(item, group.kind), item.nodeid)\n"
+        "            left_out.setdefault(group, []).append(item)\n"
+        "    for group, tests in whole_values.items():\n"
+        "        if len(tests) > 1:\n"
+        "            raise _disagree(group, tests, _KEYWORD)\n"
+        "    wholes = frozenset(group for group in groups.values() if True in whole_values[group])\n"
+        "    for group, tests in left_out.items():\n"
+        "        if group in wholes:\n"
+        "            raise pytest.UsageError(_partial(config, group, tests))\n",
+        "    left_out: dict[Group, list[pytest.Item]] = {}\n"
+        "    late: list[pytest.UsageError] = []\n"
+        "    if collection is not None:\n"
+        "        for item in _not_selected(items, groups, collection):\n"
+        "            try:\n"
+        "                group = Group(_wave(item, waves, default), *_group(item))\n"
+        "            except pytest.UsageError as error:\n"
+        "                late.append(error)\n"
+        "                continue\n"
+        "            _stops(item)\n"
+        "            whole_values.setdefault(group, {}).setdefault(_whole(item, group.kind), item.nodeid)\n"
+        "            left_out.setdefault(group, []).append(item)\n"
+        "    for group, tests in whole_values.items():\n"
+        "        if len(tests) > 1:\n"
+        "            raise _disagree(group, tests, _KEYWORD)\n"
+        "    wholes = frozenset(group for group in groups.values() if True in whole_values[group])\n"
+        "    for group, tests in left_out.items():\n"
+        "        if group in wholes:\n"
+        "            raise pytest.UsageError(_partial(config, group, tests))\n"
+        "    if late:\n"
+        "        raise late[0]\n",
+    ),
+    Mutation(
+        "whole-group selection: the errors of the keyword of a selected test reported after a partial selection (decision 23)",
+        "classify.py",
+        "    for item in items:\n"
+        "        wave = _wave(item, waves, default)\n"
+        "        group = groups[item.nodeid] = Group(wave, *_group(item))\n"
+        "        stop_values.setdefault(group, {}).setdefault(_stops(item), item.nodeid)\n"
+        "        whole_values.setdefault(group, {}).setdefault(_whole(item, group.kind), item.nodeid)\n"
+        "    # Picking one of two values would be a silent guess, as with a wave declared twice.\n"
+        "    for group, tests in stop_values.items():\n"
+        "        if len(tests) > 1:\n"
+        '            raise _disagree(group, tests, "stop_on_failure")\n'
+        "    # The tests that are not selected, where they are classified: every error of their own markers\n"
+        "    # counts, and their agreement on no_partial_selection, but not on stop_on_failure (decision 18).\n"
+        "    left_out: dict[Group, list[pytest.Item]] = {}\n"
+        "    if collection is not None:\n"
+        "        for item in _not_selected(items, groups, collection):\n"
+        "            group = Group(_wave(item, waves, default), *_group(item))\n"
+        "            _stops(item)\n"
+        "            whole_values.setdefault(group, {}).setdefault(_whole(item, group.kind), item.nodeid)\n"
+        "            left_out.setdefault(group, []).append(item)\n"
+        "    for group, tests in whole_values.items():\n"
+        "        if len(tests) > 1:\n"
+        "            raise _disagree(group, tests, _KEYWORD)\n"
+        "    wholes = frozenset(group for group in groups.values() if True in whole_values[group])\n"
+        "    for group, tests in left_out.items():\n"
+        "        if group in wholes:\n"
+        "            raise pytest.UsageError(_partial(config, group, tests))\n",
+        "    early: list[pytest.UsageError] = []\n"
+        "    for item in items:\n"
+        "        wave = _wave(item, waves, default)\n"
+        "        group = groups[item.nodeid] = Group(wave, *_group(item))\n"
+        "        stop_values.setdefault(group, {}).setdefault(_stops(item), item.nodeid)\n"
+        "        try:\n"
+        "            whole_values.setdefault(group, {}).setdefault(_whole(item, group.kind), item.nodeid)\n"
+        "        except pytest.UsageError as error:\n"
+        "            early.append(error)\n"
+        "    # Picking one of two values would be a silent guess, as with a wave declared twice.\n"
+        "    for group, tests in stop_values.items():\n"
+        "        if len(tests) > 1:\n"
+        '            raise _disagree(group, tests, "stop_on_failure")\n'
+        "    # The tests that are not selected, where they are classified: every error of their own markers\n"
+        "    # counts, and their agreement on no_partial_selection, but not on stop_on_failure (decision 18).\n"
+        "    left_out: dict[Group, list[pytest.Item]] = {}\n"
+        "    if collection is not None:\n"
+        "        for item in _not_selected(items, groups, collection):\n"
+        "            group = Group(_wave(item, waves, default), *_group(item))\n"
+        "            _stops(item)\n"
+        "            whole_values.setdefault(group, {}).setdefault(_whole(item, group.kind), item.nodeid)\n"
+        "            left_out.setdefault(group, []).append(item)\n"
+        "    for group, tests in whole_values.items():\n"
+        "        if len(tests) > 1:\n"
+        "            raise _disagree(group, tests, _KEYWORD)\n"
+        "    wholes = frozenset(group for group in groups.values() if True in whole_values.get(group, {}))\n"
+        "    for group, tests in left_out.items():\n"
+        "        if group in wholes:\n"
+        "            raise pytest.UsageError(_partial(config, group, tests))\n"
+        "    if early:\n"
+        "        raise early[0]\n",
+    ),
+    Mutation(
+        "whole-group selection: the class in the error taken from the node id of the first test left out",
+        "classify.py",
+        '    rest = group.key.partition("::")[2]\n',
+        '    rest = test.nodeid.partition("::")[2].rpartition("::")[0] if group.kind == "class" else ""\n',
+    ),
+    Mutation(
+        "whole-group selection: the path in the error made from the key of the group and the root directory, not from the file of the test",
+        "classify.py",
+        "        path = os.path.relpath(test.path, config.invocation_params.dir)\n",
+        '        path = os.path.relpath(config.rootpath / group.key.partition("::")[0], config.invocation_params.dir)\n',
     ),
     Mutation(
         "whole-group selection: only the module collectors that ask are classified, not all those of the file",

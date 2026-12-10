@@ -13,7 +13,14 @@ that is not whole that compare with what pytest does in a sequential run.
 The case that one worker alone finds is in test_parallel.py.  No test
 depends on how pytest orders the markers of a class and of its base classes,
 which differs between the supported versions of pytest (open item 24), and
-none asserts an accepted limit (decisions 12 and 17, the filters of a report).
+none asserts an accepted limit: decisions 12 and 17 and the filters of a
+report; the limits of how a whole collection is told (a wrapper that raises
+before its yield and is caught, while pytest.main() runs in an except
+clause, in a finally clause or in __exit__ during an exception, or while a
+plugin collects inside an except clause; a wrapper that re-raises the
+caller's exception after its yield); and the limits of the path in the error
+(another drive, a path that the shell would split, a chdir worker of
+pytest-xdist; decision 22).
 """
 from __future__ import annotations
 
@@ -65,10 +72,15 @@ def disagree(first: str, second: str, key: str, *, wave: str = "main") -> str:
 
 
 def assert_error(result, *parts: str) -> None:
-    """The run ended during collection with one configuration error that has these parts, and no test ran."""
+    """The run ended during collection with one configuration error that has these parts, and no test ran.
+
+    A part that is a whole line, as left_out and disagree give it, is the error itself: a longer path at its
+    end would be another error.
+    """
     assert result.ret == pytest.ExitCode.USAGE_ERROR, (result.ret, result.errors)
     assert len(result.errors) == 1, result.errors
-    assert all(part in result.errors[0] for part in parts), result.errors[0]
+    for part in parts:
+        assert result.errors[0] == part if part.startswith("ERROR: ") else part in result.errors[0], result.errors[0]
     assert result.outcomes == {}
 
 
@@ -96,7 +108,6 @@ def functions(*names: str) -> str:
 #: which is tryfirst, raises before a plain implementation would run).  Each process writes a file of its own:
 #: two workers that append to one file may lose lines on Windows.
 COLLECTSTART = """
-import os
 import pathlib
 
 import pytest
@@ -104,7 +115,8 @@ import pytest
 
 @pytest.hookimpl(wrapper=True)
 def pytest_collectstart(collector):
-    process = os.environ.get("PYTEST_XDIST_WORKER", "sequential")
+    # A worker of the inner run has its input; the environment may name a worker of the run of this test suite.
+    process = getattr(collector.config, "workerinput", {}).get("workerid", "sequential")
     with pathlib.Path(__file__).with_name(f"collected-{process}").open("a") as log:
         log.write(f"{collector.nodeid}\\n")
     return (yield)
@@ -570,12 +582,14 @@ def test_error_with_exactly_five_and_with_six_tests_left_out(pytester, run):
 
     # The strings are written out, not made with left_out, which repeats the formula of the code.
     result = run("test_m.py::test_1", "test_m.py::test_2")
+    assert_error(result)
     assert result.errors == [
         "ERROR: group 'test_m.py' of wave 'main' allows no partial selection (no_partial_selection=True), "
         "but the run leaves out test_m.py::test_3, test_m.py::test_4, test_m.py::test_5, test_m.py::test_6, "
         "test_m.py::test_7: select the whole group, as with: pytest test_m.py"
     ]
     result = run("test_m.py::test_1")
+    assert_error(result)
     assert result.errors == [
         "ERROR: group 'test_m.py' of wave 'main' allows no partial selection (no_partial_selection=True), "
         "but the run leaves out test_m.py::test_2, test_m.py::test_3, test_m.py::test_4, test_m.py::test_5, "
@@ -655,6 +669,43 @@ def test_error_says_how_to_run_a_nested_class_from_the_directory_of_the_run(pyte
     monkeypatch.chdir(sub)
     result = run("test_s.py::TestOuter::TestInner::test_1")
     assert_error(result, left_out(key, [f"{key}::test_2"], "test_s.py::TestOuter::TestInner"))
+
+
+@BOTH
+def test_error_says_how_to_run_a_class_whose_test_has_colons_in_its_id(pytester, run):
+    pytester.makeini(INI)
+    pytester.makepyfile(
+        test_m=module(
+            """
+            @pytest.mark.wave_group(by="class", no_partial_selection=True)
+            class TestK:
+                def test_1(self):
+                    pass
+
+                @pytest.mark.parametrize("x", ["a::b"])
+                def test_p(self, x):
+                    pass
+            """,
+            asks="",
+        )
+    )
+
+    # The class comes from the key of the group, not from the node id of the test left out.
+    key = "test_m.py::TestK"
+    assert_error(run(f"{key}::test_1"), left_out(key, [f"{key}::test_p[a::b]"], key))
+
+
+@BOTH
+def test_path_in_the_error_is_that_of_the_file_also_outside_the_root_directory(pytester, run, monkeypatch):
+    project = pytester.mkdir("project")
+    (project / "pytest.ini").write_text(INI)
+    (pytester.mkdir("other") / "test_m.py").write_text(module(functions("test_a", "test_b")))
+    monkeypatch.chdir(project)
+
+    # The node id of a file outside the root directory is relative to the argument of the run, so the key of
+    # the group is no path from the root directory: the path is that of the file of the test.
+    result = run("--rootdir=.", "-c", "pytest.ini", "-k", "test_a", "../other")
+    assert_error(result, left_out("test_m.py", ["test_m.py::test_b"], "../other/test_m.py"))
 
 
 # ------------------------------------------------------------------------------------------------ the keyword's own errors
@@ -934,7 +985,8 @@ def own_error_project(pytester, case: str, scope: str, *, asks: bool) -> tuple[s
 
     ``scope`` is "module", a module whose group asks for the keyword if ``asks``, or "class", a class whose
     group by class does.  test_bad is a function at module level, a method of the class, or for the keyword
-    on a method in a module, a method of a class of its own.
+    on a method in a module, a method of a class of its own.  A third test, test_plain, is in the group of
+    the selected test and is left out with test_bad: where the group asks, the selection is partial as well.
     """
     decorator = OWN_ERRORS[case][0]
     pytester.makeini("[pytest]\nwaves = main\n" if decorator is None else INI)
@@ -943,7 +995,8 @@ def own_error_project(pytester, case: str, scope: str, *, asks: bool) -> tuple[s
     bad = "" if decorator is None else decorator.replace("SCOPE", scope) + "\n"
     keyword = ", no_partial_selection=True" if asks else ""
     if scope == "class":
-        tests = textwrap.indent(f"{wave}def test_1(self):\n    pass\n\n{bad}def test_bad(self):\n    pass\n", "    ")
+        tests = f"{wave}def test_1(self):\n    pass\n\n{bad}def test_bad(self):\n    pass\n\n"
+        tests = textwrap.indent(tests + f"{wave}def test_plain(self):\n    pass\n", "    ")
         source = f'@pytest.mark.wave_group(by="class"{keyword})\nclass TestK:\n{tests}'
         pytester.makepyfile(test_m=module(source, asks=""))
         return "test_m.py::TestK::test_1", "test_m.py::TestK::test_bad"
@@ -952,8 +1005,8 @@ def own_error_project(pytester, case: str, scope: str, *, asks: bool) -> tuple[s
         bad_id = "test_m.py::TestBad::test_bad"
     else:
         bad_test, bad_id = f"{bad}def test_bad():\n    pass\n", "test_m.py::test_bad"
-    selected = f"{wave}def test_a():\n    pass\n"
-    pytester.makepyfile(test_m=module(selected, bad_test, asks=ASKS if asks else ""))
+    selected, plain = f"{wave}def test_a():\n    pass\n", f"{wave}def test_plain():\n    pass\n"
+    pytester.makepyfile(test_m=module(selected, bad_test, plain, asks=ASKS if asks else ""))
     return "test_m.py::test_a", bad_id
 
 
@@ -964,7 +1017,8 @@ def test_test_that_is_not_selected_counts_with_its_own_errors_where_it_is_classi
     selected, bad = own_error_project(pytester, case, scope, asks=True)
 
     # The selected test is in a group that asks for the keyword, so its module, or its class, is checked:
-    # test_bad is classified although it is not selected, and its error ends the run (decision 18).
+    # test_bad is classified although it is not selected, and its error ends the run (decision 18).  It
+    # comes before the partial selection that leaves out test_plain (decision 23).
     assert_error(run(selected), f"{bad}: {OWN_ERRORS[case][1]}")
 
 
@@ -1110,6 +1164,7 @@ def test_module_where_nothing_asks_is_not_checked(pytester, run, case):
 #: wave_group markers in a form not shown that have a by= (SCOPE stands for it) and no_partial_selection=True.
 NOT_SHOWN = {
     "a name beside by=": 'wave_group("database", by="SCOPE", no_partial_selection=True)',
+    "the name as a keyword": 'wave_group(name="database", by="SCOPE", no_partial_selection=True)',
     "a keyword that is not shown": 'wave_group(by="SCOPE", no_partial_selection=True, stop_on_failre=True)',
     "stop_on_failure with a value of 1": 'wave_group(by="SCOPE", stop_on_failure=1, no_partial_selection=True)',
 }
@@ -1137,6 +1192,73 @@ def test_marker_in_a_form_not_shown_asks_for_nothing(pytester, run, case, scope)
     assert_passed(run(selected), 1)
     # Selected, the marker is the error of its form.
     assert_error(run(marked), f"{marked}: wave_group marker must have the form")
+
+
+@BOTH
+@pytest.mark.parametrize("scope", ["module", "class"])
+def test_marker_with_stop_on_failure_false_written_out_asks(pytester, run, scope):
+    pytester.makeini(INI)
+    marker = f'pytest.mark.wave_group(by="{scope}", stop_on_failure=False, no_partial_selection=True)'
+    if scope == "module":
+        pytester.makepyfile(test_m=module(functions("test_1", "test_2"), asks=marker))
+        key = prefix = "test_m.py"
+    else:
+        tests = "    def test_1(self):\n        pass\n\n    def test_2(self):\n        pass\n"
+        pytester.makepyfile(test_m=module(f"@{marker}\nclass TestK:\n{tests}", asks=""))
+        key = prefix = "test_m.py::TestK"
+
+    # stop_on_failure=False written out is a form shown (open item 17), so the marker asks (decision 21):
+    # the module, or the class, is checked, and test_2, which the node id leaves out, is found.
+    assert_error(run(f"{prefix}::test_1"), left_out(key, [f"{prefix}::test_2"], key))
+
+
+@BOTH
+def test_class_whose_own_marker_asks_is_not_checked_when_each_of_its_tests_overrides_it(pytester, run):
+    pytester.makeini(INI)
+    pytester.makepyfile(
+        test_m=module(
+            """
+            @pytest.mark.wave_group(by="class", no_partial_selection=True)
+            class TestK:
+                @pytest.mark.wave_group(by="class")
+                def test_1(self):
+                    pass
+
+                @pytest.mark.wave("mian")
+                @pytest.mark.wave_group(by="class")
+                def test_2(self):
+                    pass
+            """,
+            asks="",
+        )
+    )
+
+    # What asks is the closest marker of a test directly in the class, not the marker of the class: each
+    # test has a marker of its own without the keyword, so the class is not checked, and the undeclared
+    # wave of test_2, which is not selected, is no error.
+    assert_passed(run("test_m.py::TestK::test_1"), 1)
+
+
+@BOTH
+def test_error_of_the_keyword_of_a_selected_test_comes_before_a_partial_selection(pytester, run):
+    pytester.makeini(INI)
+    pytester.makepyfile(
+        test_m=module(functions("test_a", "test_b")),
+        test_n=module(
+            """
+            class TestC:
+                @pytest.mark.wave_group(by="module", no_partial_selection=True)
+                def test_c(self):
+                    pass
+            """,
+            asks="",
+        ),
+    )
+
+    # The selection leaves out test_b of the group of test_m.py, and a selected test of another module has
+    # the keyword on a method: the error of its own marker comes first (decision 23).
+    result = run("test_m.py::test_a", "test_n.py::TestC::test_c")
+    assert_error(result, "test_n.py::TestC::test_c: no_partial_selection of a group keyed by the module")
 
 
 @BOTH
@@ -1281,9 +1403,24 @@ def test_module_collected_twice_counts_with_the_children_of_its_last_report(pyte
     pytester.makepyfile(test_m=module(functions("test_a"), "class TestC:\n    def test_c(self):\n        pass\n"))
 
     # With --keep-duplicates, the path of the module and then the node id of a function collect one Module
-    # object twice, with new children each time: pytest collects the class of the first report only, and
-    # the copy of the last report is the one kept.  -k leaves out the test of the class.
+    # object twice, with new children each time: the first report is made while pytest matches the node id,
+    # the last when it collects the module for its path, and pytest collects the class of the last only.
+    # The children of the last report are the ones kept.  With those of the first, the check would meet a
+    # class object that has no report while its node id has one: it would not be collected again, and its
+    # test, which -k leaves out, would not be found.
     result = run("--keep-duplicates", "-k", "test_a", "test_m.py", "test_m.py::test_a")
+    assert_error(result, left_out("test_m.py", ["test_m.py::TestC::test_c"], "test_m.py"))
+
+
+@BOTH
+def test_two_module_objects_of_a_file_are_both_module_collectors_of_it(pytester, run):
+    pytester.makeini(INI)
+    pytester.makepyfile(test_m=module(functions("test_a"), "class TestC:\n    def test_c(self):\n        pass\n"))
+
+    # With --keep-duplicates, the node id of a function and then the path of the module make two Module
+    # objects of the file, and pytest collects the class of the second only.  The tests of the group come
+    # from the reports of both: -k leaves out the test of the class.
+    result = run("--keep-duplicates", "-k", "test_a", "test_m.py::test_a", "test_m.py")
     assert_error(result, left_out("test_m.py", ["test_m.py::TestC::test_c"], "test_m.py"))
 
 
@@ -1364,8 +1501,12 @@ def test_collector_whose_collection_is_skipped_adds_no_tests(pytester, run):
     )
     pytester.makepyfile(test_m=module(functions("test_a", "test_b"), "class TestSkip:\n    def test_s(self):\n        pass\n"))
 
-    # The check collects TestSkip, whose collection is skipped: it is neither a failure nor a test.
-    assert_passed(run("test_m.py::test_a", "test_m.py::test_b"), 2)
+    # The check collects TestSkip, whose collection is skipped: it is neither a failure nor a test, and
+    # pytest hears nothing of it, since the collection for the check does not call pytest_collectreport.
+    result = run("test_m.py::test_a", "test_m.py::test_b")
+    assert_passed(result, 2)
+    if not run.parallel:
+        assert " 2 passed in " in result.stdout.lines[-1] and "skipped" not in result.stdout.lines[-1], result.stdout.lines[-1]
 
 
 #: Stands in for pytest-describe: a pytest.Module that pytest_pycollect_makeitem returns inside a module for
@@ -1672,7 +1813,7 @@ def pytest_configure(config):
     config.pluginmanager.register(Failing(), "failing-modifyitems")
 """
 
-#: A script that calls pytest.main() with the node id of test_a while it handles an exception.
+#: A script that calls pytest.main() with its arguments while it handles a KeyError.
 MAIN_IN_EXCEPT = """
 import sys
 
@@ -1681,9 +1822,15 @@ import pytest
 try:
     raise KeyError("handled by the caller of pytest.main()")
 except KeyError:
-    code = pytest.main(["-p", "no:cacheprovider", "test_m.py::test_a"])
+    code = pytest.main(["-p", "no:cacheprovider", *sys.argv[1:]])
 sys.exit(int(code))
 """
+
+
+def main_in_except(pytester, *arguments: str):
+    """Run pytest with these arguments from a script that calls pytest.main() while it handles a KeyError."""
+    script = pytester.makepyfile(main_in_except=MAIN_IN_EXCEPT)
+    return pytester.run(sys.executable, str(script), *arguments)
 
 
 def test_hook_that_catches_what_an_implementation_inside_it_raised_leaves_a_whole_collection(pytester, run):
@@ -1698,10 +1845,9 @@ def test_hook_that_catches_what_an_implementation_inside_it_raised_leaves_a_whol
 def test_pytest_main_called_while_an_exception_is_handled_checks_a_whole_collection(pytester):
     pytester.makeini(INI)
     pytester.makepyfile(test_m=module(functions("test_a", "test_b")))
-    script = pytester.makepyfile(main_in_except=MAIN_IN_EXCEPT)
 
     # The exception that the caller handles is no sign of a collection that did not complete.
-    result = pytester.run(sys.executable, str(script))
+    result = main_in_except(pytester, "test_m.py::test_a")
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     assert left_out("test_m.py", ["test_m.py::test_b"], "test_m.py") in result.errlines, result.errlines
 
@@ -1710,15 +1856,112 @@ def test_pytest_main_called_while_an_exception_is_handled_with_a_hook_that_catch
     pytester.makeini(INI)
     pytester.makeconftest(CATCHES_AN_IMPLEMENTATION)
     pytester.makepyfile(test_m=module(functions("test_a", "test_b")))
-    script = pytester.makepyfile(main_in_except=MAIN_IN_EXCEPT)
 
     # The two together: the wrapper of pytest-waves is entered while the caller's exception is handled, and
     # the error of the implementation passes through it, so it does not complete.  The exception pending
     # at the end is the one noted on entry: the collection is whole.  A note made when the wrapper
     # completes would not have been made.
-    result = pytester.run(sys.executable, str(script))
+    result = main_in_except(pytester, "test_m.py::test_a")
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     assert left_out("test_m.py", ["test_m.py::test_b"], "test_m.py") in result.errlines, result.errlines
+
+
+#: Re-raises, for test_other.py, the exception that the caller of pytest.main() handles: once SECOND is
+#: set, which a conftest that collects twice sets before its second collection, or from the start.
+RERAISES = """
+SECOND = [START]
+
+
+def pytest_collectstart(collector):
+    if SECOND and collector.name == "test_other.py":
+        raise  # the exception that the caller of pytest.main() handles
+"""
+
+#: A plugin that collects twice: first the whole module, then the arguments of the run.
+COLLECTS_TWICE = """
+
+import pytest
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection(session):
+    session.perform_collect(["test_m.py"])
+    SECOND.append(True)
+    session.perform_collect()
+    return True
+"""
+
+
+def test_hook_that_raises_again_what_the_caller_of_pytest_main_handles_ends_the_collection(pytester):
+    pytester.makeini(INI)
+    pytester.makeconftest(RERAISES.replace("START", "True"))
+    pytester.makepyfile(test_m=module(functions("test_a", "test_b")), test_other=functions("test_o"))
+
+    # The exception that ends the collection is the one that the caller handles, but the wrapper of
+    # pytest-waves was never entered and noted none: the collection did not complete, and pytest ends the
+    # run with its internal error.  A note made at session start would be that exception.
+    result = main_in_except(pytester, "test_m.py::test_a", "test_other.py")
+    assert result.ret == pytest.ExitCode.INTERNAL_ERROR
+    assert no_partial_selection_reported(result)
+
+
+def test_note_of_a_whole_collection_is_not_kept_for_a_later_collection_of_the_session(pytester):
+    pytester.makeini(INI)
+    pytester.makeconftest(RERAISES.replace("START", "") + COLLECTS_TWICE)
+    pytester.makepyfile(test_m=module(functions("test_a", "test_b")), test_other=functions("test_o"))
+
+    # The first collection, of the whole module, is whole, and the wrapper notes the exception that the
+    # caller handles.  The second, of the arguments, is ended by that exception, raised again: the wrapper
+    # is not entered, and the note of the first collection must be gone, or the collection would be taken
+    # as whole and the partial selection reported.  pytest ends the run with its internal error.
+    result = main_in_except(pytester, "test_m.py::test_a", "test_other.py")
+    assert result.ret == pytest.ExitCode.INTERNAL_ERROR
+    assert no_partial_selection_reported(result)
+
+
+def test_new_exception_of_the_type_that_the_caller_of_pytest_main_handles_ends_the_collection(pytester):
+    pytester.makeini(INI)
+    pytester.makeconftest(
+        """
+        import pytest
+
+
+        @pytest.hookimpl(wrapper=True, tryfirst=True)
+        def pytest_collection_modifyitems():
+            yield
+            raise KeyError("a new error of a hook, of the type that the caller of pytest.main() handles")
+        """
+    )
+    pytester.makepyfile(test_m=module(functions("test_a", "test_b")))
+
+    # The exception pending at the end is not the one noted on entry, though it has its type.
+    result = main_in_except(pytester, "test_m.py::test_a")
+    assert result.ret == pytest.ExitCode.INTERNAL_ERROR
+    assert no_partial_selection_reported(result)
+
+
+@BOTH
+def test_plugin_that_collects_while_it_handles_an_exception_leaves_a_whole_collection(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(
+        """
+        import pytest
+
+
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_collection(session):
+            try:
+                raise LookupError("handled by a plugin around its collection")
+            except LookupError:
+                session.perform_collect()
+            return True
+        """
+    )
+    pytester.makepyfile(test_m=module(functions("test_a", "test_b")))
+
+    # The exception that the plugin handles is pending when the wrapper is entered and at the end of the
+    # collection alike: the collection is whole.  A note made at session start would be none.
+    assert_error(run("test_m.py::test_a"), left_out("test_m.py", ["test_m.py::test_b"], "test_m.py"))
 
 
 @BOTH

@@ -137,7 +137,8 @@ class _Run:
         #: The children of the collectors' reports, for whole-group selection (open item 21).
         self._collection = _Collection()
         #: The exception that was pending when the wrapper of pytest_collection_modifyitems was entered
-        #: (decision 15): None if there was none, and where the wrapper was never entered.
+        #: in the collection that is under way (decision 15): None if there was none, and where the
+        #: wrapper was never entered.  pytest_collection_finish resets it once it is read.
         self._pending: BaseException | None = None
 
     @pytest.hookimpl(wrapper=True, trylast=True)
@@ -170,6 +171,7 @@ class _Run:
         wrapper outside this one raises before its yield and another catches
         the exception: pluggy does not enter this wrapper then, and nothing
         is noted, which is right while no outer frame handles an exception.
+        The note is for one collection: pytest_collection_finish resets it.
         """
         self._pending = sys.exc_info()[1]
         return (yield)
@@ -197,10 +199,14 @@ class _Run:
         Whole-group selection is checked on a whole collection only (open
         item 21, decision 15): once -x or --maxfail is reached, or pytest
         stops the run otherwise, session.shouldfail or session.shouldstop is
-        set, and pytest would stop the collection for the check.
+        set, and pytest would stop the collection for the check.  The note
+        of the wrapper is reset once it is read: a plugin can make the
+        session collect again, and a collection in which the wrapper is
+        never entered must not find the note of an earlier one.
         """
         try:
             collection = self._collection if self._whole(session) else None
+            self._pending = None
             self.classification = classify(session.config, session.items, collection)
         except pytest.UsageError as error:
             if self.worker is None:
