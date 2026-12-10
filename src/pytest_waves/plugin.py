@@ -136,8 +136,8 @@ class _Run:
         self._skips: dict[str, dict[str, object]] = {}
         #: The children of the collectors' reports, for whole-group selection (open item 21).
         self._collection = _Collection()
-        #: Whether pytest_collection_modifyitems was called, and the exception pending then (decision 15).
-        self._modifyitems = False
+        #: The exception that was pending when the wrapper of pytest_collection_modifyitems was entered
+        #: (decision 15): None if there was none, and where the wrapper was never entered.
         self._pending: BaseException | None = None
 
     @pytest.hookimpl(wrapper=True, trylast=True)
@@ -155,7 +155,7 @@ class _Run:
 
     @pytest.hookimpl(wrapper=True)
     def pytest_collection_modifyitems(self) -> Generator[None, None, None]:
-        """Note that pytest called this hook, and the exception that was pending then (open item 21, decision 15).
+        """Note the exception that is pending when this wrapper is entered (open item 21, decision 15).
 
         Whole-group selection is checked on a whole collection only (see
         _whole).  pytest calls this hook only at the end of a collection that
@@ -163,11 +163,14 @@ class _Run:
         the exception that ended the collection pending.  The exception
         pending when this wrapper is entered, if any, is one that an outer
         frame is handling, as when pytest.main() is called in an except
-        clause.  The note is made on entry: an implementation inside the
-        wrapper may raise an exception that a wrapper outside it catches,
-        and the collection is whole all the same.
+        clause, and it is still pending at the end of a whole collection.
+        The note is made on entry: an implementation inside the wrapper may
+        raise an exception that a wrapper outside it catches, and the
+        collection is whole all the same.  It is whole as well where a
+        wrapper outside this one raises before its yield and another catches
+        the exception: pluggy does not enter this wrapper then, and nothing
+        is noted, which is right while no outer frame handles an exception.
         """
-        self._modifyitems = True
         self._pending = sys.exc_info()[1]
         return (yield)
 
@@ -175,8 +178,7 @@ class _Run:
         """Whether the collection is whole, at its very end (pytest_collection_finish; decision 15)."""
         pending = sys.exc_info()[1]
         return (
-            self._modifyitems
-            and (pending is None or pending is self._pending)
+            (pending is None or pending is self._pending)
             and not session.shouldfail
             and not session.shouldstop
         )

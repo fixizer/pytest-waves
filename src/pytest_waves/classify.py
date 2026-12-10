@@ -313,13 +313,23 @@ def _module_asks(module: pytest.Module, collection: Collection) -> bool:
 
 
 def _asks(node: pytest.Item | pytest.Collector, by: tuple[str, ...]) -> bool:
-    """Whether the closest ``wave_group`` marker of the node has no_partial_selection=True with one of these ``by=``.
+    """Whether the closest ``wave_group`` marker of the node asks for no partial selection with one of these ``by=``.
 
-    Only those two keywords are read: a marker in a form not shown asks as
-    they say, and is an error where its test is classified.
+    Only a marker in a form shown asks, with no_partial_selection=True
+    itself (open item 21, decisions 14 and 21): no name, no keyword but by,
+    stop_on_failure and no_partial_selection, and stop_on_failure True or
+    False if it is given.  Any other marker asks for nothing, and is an
+    error where its test is classified.
     """
     marker = node.get_closest_marker("wave_group")
-    return marker is not None and marker.kwargs.get("by") in by and marker.kwargs.get(_KEYWORD) is True
+    return (
+        marker is not None
+        and not marker.args
+        and set(marker.kwargs) <= {"by", "stop_on_failure", _KEYWORD}
+        and marker.kwargs.get("by") in by
+        and marker.kwargs.get(_KEYWORD) is True
+        and isinstance(marker.kwargs.get("stop_on_failure", False), bool)
+    )
 
 
 def _tests(collector: pytest.Collector, collection: Collection) -> list[pytest.Item]:
