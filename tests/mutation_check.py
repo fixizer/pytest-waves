@@ -674,6 +674,16 @@ MUTATIONS = [
         "",
     ),
     Mutation(
+        "whole-group selection: a collector that failed to collect for the check collected again when the check reaches it again",
+        "plugin.py",
+        "        if collector in self._failed:\n            raise pytest.UsageError(self._failed[collector])\n",
+        "        if collector in self._failed:\n"
+        "            del self._failed[collector], self._children[collector]\n"
+        "            self._reported[collector.nodeid].remove(collector)\n"
+        "            if not self._reported[collector.nodeid]:\n"
+        "                del self._reported[collector.nodeid]\n",
+    ),
+    Mutation(
         "whole-group selection: the copy of the collection started anew for each collection",
         "plugin.py",
         "    @pytest.hookimpl(wrapper=True, trylast=True)\n    def pytest_make_collect_report(",

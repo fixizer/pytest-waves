@@ -464,9 +464,10 @@ class _Controller:
         configuration alone.  Without a declaration of waves, the run is left
         alone or ends with a configuration error, and pytest-xdist
         distributes the tests itself.  The scheduler gets the stop of a run
-        with collection errors, which it makes before it hands out any test,
-        and keeps the configuration, as the schedulers of pytest-xdist do,
-        for plugins that read it in pytest_handlecrashitem (open item 22).
+        with collection errors, which it makes before it hands out any test
+        (while no worker sends its test list again: open item 26), and keeps
+        the configuration, as the schedulers of pytest-xdist do, for plugins
+        that read it in pytest_handlecrashitem (open item 22).
         """
         if not config.getini("waves"):
             return None
@@ -480,12 +481,14 @@ class _Controller:
         """End the run with the configuration error that the worker found, if any.
 
         pytest-xdist calls this before it hands the tests of the worker to its
-        scheduler, so no test has run.  A run without a declaration of waves
-        comes here as well: pytest-waves does not distribute its tests, but a
-        marker on one of them is still an error.  Otherwise the scheduler gets
-        the worker's classification.  All workers that collected the same
-        tests have the same one, and the scheduler ends the run if the tests
-        differ.
+        scheduler, so no test has run, unless a plugin makes a worker end a
+        collection more than once: its later call comes after tests have been
+        sent (an accepted limit, open item 26).  A run without a declaration
+        of waves comes here as well: pytest-waves does not distribute its
+        tests, but a marker on one of them is still an error.  Otherwise the
+        scheduler gets the worker's classification.  All workers that
+        collected the same tests have the same one, and the scheduler ends the
+        run if the tests differ.
 
         pytest-xdist does not call this once it has begun to stop the run, as
         it does for -x after a collection error.  The run then ends as stopped,
@@ -672,6 +675,13 @@ def _stop_after_collection_errors(session: pytest.Session) -> None:
     nor the verdicts of the waves after it could be decided (open item 18).
     The message is pytest's own, from the same count of failed collection
     reports, and a line before it says why pytest-waves stops the run.
+
+    The count is that of every failure so far, so this is right where no
+    test has run yet: at the start of the run phase of a sequential run,
+    and in the scheduler of a parallel run while each worker sends its test
+    list once.  When a plugin makes a worker send its list again, the
+    scheduler calls this after tests have run, and a test that has failed
+    is taken for a collection error (an accepted limit, open item 26).
     """
     errors = session.testsfailed
     if not errors:

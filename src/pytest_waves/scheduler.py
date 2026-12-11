@@ -33,7 +33,7 @@ cannot run a test again do: a worker crash ends the run (open item 22).
 A run with collection errors runs no test (open item 18).  pytest-xdist
 calls schedule once every worker has sent its test list, which
 add_node_collection has compared with the first, and only once, unless a
-plugin makes a worker send its list twice, an accepted limit (open item 26).
+plugin makes a worker send its list again, an accepted limit (open item 26).
 So that is where the scheduler stops such a run, with the stop that the
 controller gives it, before it writes any verdict.
 """
@@ -73,7 +73,9 @@ class WaveScheduling:
         self._workers = workers
         #: Where the workers find the verdicts.
         self._channel = channel
-        #: Ends the run if collection has errors, and does nothing otherwise.  The controller gives it.
+        #: Ends the run if collection has errors, and does nothing otherwise.  The controller gives it.  It
+        #: takes every failure counted so far for a collection error, which holds while schedule is called
+        #: once, before any test has run (open item 26).
         self._stop_after_collection_errors = stop_after_collection_errors
         #: The classification that the controller read from the channel.  It must be set before ``schedule``.
         self.classification: Classification | None = None
@@ -153,9 +155,11 @@ class WaveScheduling:
         pytest-xdist compare them, the lists would only be compared after the
         stop.  pytest-xdist calls this only once, before any test has run
         (architecture section 4), so every failure counted by now is a
-        collection error.  A worker that a plugin makes collect twice sends
-        its list twice, and this is then called again: an accepted limit
-        (open item 26).
+        collection error.  An accepted limit (open item 26): a worker that a
+        plugin makes end a collection more than once sends its list again,
+        and this is then called again, after tests have been sent.  The stop
+        then takes a test that has failed for a collection error, and the
+        tests are planned and sent again.
         """
         self._stop_after_collection_errors()
         self._plan()

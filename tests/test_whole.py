@@ -10,26 +10,31 @@ well, and their errors count.  The check is made only on a whole collection.
 
 The tests run in both ways of running (BOTH), except those of a collection
 that is not whole that compare with what pytest does in a sequential run,
-and those of a session that collects more than once: a worker that a plugin
-makes collect twice sends its test list twice, which the scheduler does not
-expect (open item 26).  The case that one worker alone finds is in
-test_parallel.py.  No test
+and those with a plugin that ends a collection more than once, by collecting
+again or by calling pytest_collection_finish once more: a worker would send
+its test list again, which the scheduler does not expect (open item 26).
+The case that one worker alone finds is in test_parallel.py.  No test
 depends on how pytest orders the markers of a class and of its base classes,
 which differs between the supported versions of pytest (open item 24), and
 none asserts an accepted limit: decisions 12 and 17 and the filters of a
-report; the limits of how a whole collection is told (a wrapper that raises
-before its yield and is caught, while pytest.main() runs in an except
-clause, in a finally clause or in __exit__ during an exception, or while a
-plugin collects inside an except clause; a wrapper that re-raises the
-caller's exception after its yield; a plugin that calls the hooks of a
-collection itself, or nests a collection, while an exception is handled, and
-one that ends the collection again after it caught the error of a hook;
-decision 24); the limits of the copy of the collection, which is kept for
-the session and counts the reports of an earlier collection (a module whose
-children differ between two collections of a session: a whole selection can
-be taken for a partial one, and a partial one can pass; decision 25); and
-the limits of the path in the error (another drive, a path that the shell
-would split, a chdir worker of pytest-xdist; decision 22).
+report; the limits of how a whole collection is told, those recorded after
+the review of the implementation (open item 21, the user's decision of
+2026-12-10: a wrapper that raises before its yield and is caught, while
+pytest.main() runs in an except clause, in a finally clause or in __exit__
+during an exception, or while a plugin collects inside an except clause; a
+wrapper that re-raises the caller's exception after its yield) and those of
+decision 24 (a plugin that calls the hooks of a collection itself, or nests
+a collection, while an exception is handled; and one that ends the
+collection again after it caught the error that a wrapper of
+pytest_collection_modifyitems raised after its yield); the limits of the
+copy of the collection, which is kept for the session and counts the
+reports of an earlier collection (decision 25: a module whose children
+differ between two collections of a session, so that a whole selection can
+be taken for a partial one and a partial one can pass; and a class that
+failed to collect for the check in an earlier collection only, which stays
+failed where a later collection collects it); and the limits of the path in
+the error (another drive, a path that the shell would split, a chdir worker
+of pytest-xdist; decision 22).
 """
 from __future__ import annotations
 
@@ -1519,7 +1524,7 @@ def pytest_collection(session):
 @pytest.mark.parametrize("conftest", [COLLECTS_AGAIN, ENDS_AGAIN], ids=["collects again", "ends the collection again"])
 def test_collector_that_failed_to_collect_for_the_check_stays_failed(pytester, run, conftest):
     pytester.makeini(INI)
-    pytester.makeconftest(conftest)
+    pytester.makeconftest(conftest + COLLECTSTART)
     pytester.makepyfile(
         test_p=module(
             functions("test_a"),
@@ -1535,9 +1540,13 @@ def test_collector_that_failed_to_collect_for_the_check_stays_failed(pytester, r
     # The class fails to collect for the check, and the conftest catches the error.  When the check reaches
     # the class again, in the second collection or at the second end of the first, the error comes again
     # (decision 25): the failed collection left a report of its node id, with no tests, and taken as known
-    # by it the class would have none, and test_a would run.  Sequentially: a worker that collects twice
-    # sends its test list twice (open item 26).
+    # by it the class would have none, and test_a would run.  Sequentially: a worker that ends a collection
+    # more than once sends its test list again (open item 26).
     assert_error(run("test_p.py::test_a"), "test_p.py::TestBad: ", "failed to collect", "function uses no argument 'x'")
+    # The error comes again without collecting the class again: its collection hooks would run twice, and
+    # its warnings would come twice.
+    for process, lines in collected(pytester, run).items():
+        assert lines.count("test_p.py::TestBad") == 1, (process, lines)
 
 
 #: A plugin that collects twice: first the whole module, then the arguments of the run.
@@ -1562,7 +1571,7 @@ def test_class_that_an_earlier_collection_of_the_session_reported_is_not_collect
     # pytest collects the class with __init__ in the first collection, of the whole module.  In the second,
     # the node id leaves it out, and its object is a new one, but its node id has a report: the copy of the
     # collection is kept for the session (decision 25), so the check does not collect it again.
-    # Sequentially: a worker that collects twice sends its test list twice (open item 26).
+    # Sequentially: a worker that ends a collection more than once sends its test list again (open item 26).
     if not strict:
         # The warning of its collection comes once, from pytest's own collection.
         result = run("test_m.py::test_a")
