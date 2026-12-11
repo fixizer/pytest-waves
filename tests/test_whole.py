@@ -9,8 +9,11 @@ the tests that are not selected in its module or its class are classified as
 well, and their errors count.  The check is made only on a whole collection.
 
 The tests run in both ways of running (BOTH), except those of a collection
-that is not whole that compare with what pytest does in a sequential run.
-The case that one worker alone finds is in test_parallel.py.  No test
+that is not whole that compare with what pytest does in a sequential run,
+and those of a session that collects more than once: a worker that a plugin
+makes collect twice sends its test list twice, which the scheduler does not
+expect (open item 26).  The case that one worker alone finds is in
+test_parallel.py.  No test
 depends on how pytest orders the markers of a class and of its base classes,
 which differs between the supported versions of pytest (open item 24), and
 none asserts an accepted limit: decisions 12 and 17 and the filters of a
@@ -18,9 +21,15 @@ report; the limits of how a whole collection is told (a wrapper that raises
 before its yield and is caught, while pytest.main() runs in an except
 clause, in a finally clause or in __exit__ during an exception, or while a
 plugin collects inside an except clause; a wrapper that re-raises the
-caller's exception after its yield); and the limits of the path in the error
-(another drive, a path that the shell would split, a chdir worker of
-pytest-xdist; decision 22).
+caller's exception after its yield; a plugin that calls the hooks of a
+collection itself, or nests a collection, while an exception is handled, and
+one that ends the collection again after it caught the error of a hook;
+decision 24); the limits of the copy of the collection, which is kept for
+the session and counts the reports of an earlier collection (a module whose
+children differ between two collections of a session: a whole selection can
+be taken for a partial one, and a partial one can pass; decision 25); and
+the limits of the path in the error (another drive, a path that the shell
+would split, a chdir worker of pytest-xdist; decision 22).
 """
 from __future__ import annotations
 
@@ -1473,6 +1482,102 @@ def test_collector_that_fails_to_collect_for_the_check_is_a_configuration_error(
     assert_error(run(*STRICT, "test_w.py::test_a"), "test_w.py::TestInit: ", "failed to collect", "__init__ constructor")
 
 
+#: As the pytest_collection of pytest-xdist's --looponfail (xdist/looponfail.py): after a configuration error it
+#: collects again, and then it calls the two hooks of the end of the collection itself.
+COLLECTS_AGAIN = """
+import pytest
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection(session):
+    hook = session.ihook
+    try:
+        items = session.perform_collect()
+    except pytest.UsageError:
+        items = session.perform_collect(None)
+    hook.pytest_collection_modifyitems(session=session, config=session.config, items=items)
+    hook.pytest_collection_finish(session=session)
+    return True
+"""
+
+#: A plugin that ends the collection once more after a configuration error of the collection.
+ENDS_AGAIN = """
+import pytest
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection(session):
+    try:
+        session.perform_collect()
+    except pytest.UsageError:
+        pass
+    session.config.hook.pytest_collection_finish(session=session)
+    return True
+"""
+
+
+@pytest.mark.parametrize("conftest", [COLLECTS_AGAIN, ENDS_AGAIN], ids=["collects again", "ends the collection again"])
+def test_collector_that_failed_to_collect_for_the_check_stays_failed(pytester, run, conftest):
+    pytester.makeini(INI)
+    pytester.makeconftest(conftest)
+    pytester.makepyfile(
+        test_p=module(
+            functions("test_a"),
+            """
+            class TestBad:
+                @pytest.mark.parametrize("x", [1])
+                def test_b(self):
+                    pass
+            """,
+        )
+    )
+
+    # The class fails to collect for the check, and the conftest catches the error.  When the check reaches
+    # the class again, in the second collection or at the second end of the first, the error comes again
+    # (decision 25): the failed collection left a report of its node id, with no tests, and taken as known
+    # by it the class would have none, and test_a would run.  Sequentially: a worker that collects twice
+    # sends its test list twice (open item 26).
+    assert_error(run("test_p.py::test_a"), "test_p.py::TestBad: ", "failed to collect", "function uses no argument 'x'")
+
+
+#: A plugin that collects twice: first the whole module, then the arguments of the run.
+MODULE_THEN_ARGUMENTS = """
+import pytest
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection(session):
+    session.perform_collect(["test_m.py"])
+    session.perform_collect()
+    return True
+"""
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["the warning once", "pytest's collection error"])
+def test_class_that_an_earlier_collection_of_the_session_reported_is_not_collected_again(pytester, run, strict):
+    pytester.makeini(INI)
+    pytester.makeconftest(MODULE_THEN_ARGUMENTS)
+    pytester.makepyfile(test_m=module(functions("test_a"), INIT))
+
+    # pytest collects the class with __init__ in the first collection, of the whole module.  In the second,
+    # the node id leaves it out, and its object is a new one, but its node id has a report: the copy of the
+    # collection is kept for the session (decision 25), so the check does not collect it again.
+    # Sequentially: a worker that collects twice sends its test list twice (open item 26).
+    if not strict:
+        # The warning of its collection comes once, from pytest's own collection.
+        result = run("test_m.py::test_a")
+        assert_passed(result, 1)
+        assert " 1 passed, 1 warning in " in result.stdout.lines[-1], result.stdout.lines[-1]
+    else:
+        # pytest's own collection of the class failed, and that collection error ends the run as pytest ends
+        # it; collected again for the check, the class would fail again, with the error of decision 4.
+        result = run(*STRICT, "test_m.py::test_a")
+        assert result.ret == pytest.ExitCode.INTERRUPTED, (result.ret, result.errors)
+        assert result.errors == []
+        assert result.collection_errors == ["test_m.py::TestInit"]
+        assert result.outcomes == {}
+
+
 @BOTH
 def test_warning_of_the_collection_for_the_check_stays(pytester, run):
     pytester.makeini(INI)
@@ -1919,6 +2024,72 @@ def test_note_of_a_whole_collection_is_not_kept_for_a_later_collection_of_the_se
     assert no_partial_selection_reported(result)
 
 
+#: The first collection of a conftest that collects twice is not whole: a hook raises after the wrapper
+#: of pytest-waves has completed, in the first collection only, and the conftest catches the error.
+FIRST_IS_NOT_WHOLE = """
+
+import pytest
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_collection_modifyitems():
+    yield
+    if not SECOND:
+        raise RuntimeError("an error of a hook, in the first collection only")
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection(session):
+    try:
+        session.perform_collect(["test_m.py"])
+    except RuntimeError:
+        pass
+    SECOND.append(True)
+    session.perform_collect()
+    return True
+"""
+
+#: The first collection of a conftest that collects twice ends with a configuration error of pytest-waves,
+#: the undeclared wave of test_typo.py, which the conftest catches.
+FIRST_IS_A_CONFIGURATION_ERROR = """
+
+import pytest
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection(session):
+    try:
+        session.perform_collect(["test_typo.py"])
+    except pytest.UsageError:
+        pass
+    SECOND.append(True)
+    session.perform_collect()
+    return True
+"""
+
+
+@pytest.mark.parametrize(
+    "first", [FIRST_IS_NOT_WHOLE, FIRST_IS_A_CONFIGURATION_ERROR], ids=["not whole", "a configuration error"]
+)
+def test_note_is_reset_once_it_is_read_whatever_the_end_of_its_collection(pytester, first):
+    pytester.makeini(INI)
+    pytester.makeconftest(RERAISES.replace("START", "") + first)
+    pytester.makepyfile(
+        test_m=module(functions("test_a", "test_b")),
+        test_other=functions("test_o"),
+        test_typo='import pytest\n\n\n@pytest.mark.wave("mian")\ndef test_t():\n    pass\n',
+    )
+
+    # In the first collection the wrapper notes the exception that the caller handles.  That collection
+    # ends without a check that passes: it is not whole, so the check is not made, or the classification
+    # raises the error of test_typo.py.  The note is reset all the same, once it is read: kept, it would
+    # make the second collection, of the arguments, which the caller's exception ends, a whole one, and
+    # the partial selection would be reported.  pytest ends the run with its internal error.
+    result = main_in_except(pytester, "test_m.py::test_a", "test_other.py")
+    assert result.ret == pytest.ExitCode.INTERNAL_ERROR
+    assert no_partial_selection_reported(result)
+
+
 def test_new_exception_of_the_type_that_the_caller_of_pytest_main_handles_ends_the_collection(pytester):
     pytester.makeini(INI)
     pytester.makeconftest(
@@ -1950,6 +2121,8 @@ def test_plugin_that_collects_while_it_handles_an_exception_leaves_a_whole_colle
 
         @pytest.hookimpl(tryfirst=True)
         def pytest_collection(session):
+            if session.config.getoption("dist", "no") != "no" and not hasattr(session.config, "workerinput"):
+                return None
             try:
                 raise LookupError("handled by a plugin around its collection")
             except LookupError:
@@ -1960,7 +2133,9 @@ def test_plugin_that_collects_while_it_handles_an_exception_leaves_a_whole_colle
     pytester.makepyfile(test_m=module(functions("test_a", "test_b")))
 
     # The exception that the plugin handles is pending when the wrapper is entered and at the end of the
-    # collection alike: the collection is whole.  A note made at session start would be none.
+    # collection alike: the collection is whole.  A note made at session start would be none.  The plugin
+    # collects only in the processes that collect tests: in the controller of a parallel run as well, the
+    # controller's own check would end the run, whatever the workers find.
     assert_error(run("test_m.py::test_a"), left_out("test_m.py", ["test_m.py::test_b"], "test_m.py"))
 
 

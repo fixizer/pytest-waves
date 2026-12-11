@@ -32,9 +32,10 @@ cannot run a test again do: a worker crash ends the run (open item 22).
 
 A run with collection errors runs no test (open item 18).  pytest-xdist
 calls schedule once every worker has sent its test list, which
-add_node_collection has compared with the first, and only once.  So that is
-where the scheduler stops such a run, with the stop that the controller
-gives it, before it writes any verdict.
+add_node_collection has compared with the first, and only once, unless a
+plugin makes a worker send its list twice, an accepted limit (open item 26).
+So that is where the scheduler stops such a run, with the stop that the
+controller gives it, before it writes any verdict.
 """
 from __future__ import annotations
 
@@ -152,7 +153,9 @@ class WaveScheduling:
         pytest-xdist compare them, the lists would only be compared after the
         stop.  pytest-xdist calls this only once, before any test has run
         (architecture section 4), so every failure counted by now is a
-        collection error.
+        collection error.  A worker that a plugin makes collect twice sends
+        its list twice, and this is then called again: an accepted limit
+        (open item 26).
         """
         self._stop_after_collection_errors()
         self._plan()

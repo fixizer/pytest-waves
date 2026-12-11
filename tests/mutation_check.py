@@ -559,6 +559,22 @@ MUTATIONS = [
         "            collection = self._collection if self._whole(session) else None\n",
     ),
     Mutation(
+        "whole-group selection: the note reset only where the check is made",
+        "plugin.py",
+        "            collection = self._collection if self._whole(session) else None\n            self._pending = None\n",
+        "            collection = self._collection if self._whole(session) else None\n"
+        "            if collection is not None:\n"
+        "                self._pending = None\n",
+    ),
+    Mutation(
+        "whole-group selection: the note reset after the classification, not once it is read",
+        "plugin.py",
+        "            self._pending = None\n"
+        "            self.classification = classify(session.config, session.items, collection)\n",
+        "            self.classification = classify(session.config, session.items, collection)\n"
+        "            self._pending = None\n",
+    ),
+    Mutation(
         "whole-group selection: the note made at session start, not when the wrapper is entered",
         "plugin.py",
         "        self._pending = sys.exc_info()[1]\n        return (yield)\n",
@@ -620,7 +636,7 @@ MUTATIONS = [
         '        return [node for node in self._reported.get(nodeid, []) if type(node).__name__ in ("Module", "DoctestModule")]\n',
     ),
     Mutation(
-        "whole-group selection: a collector collected for the check by its collect() alone, without the hooks of collect_one_node, a failure or a skip let through",
+        "whole-group selection: a collector collected for the check by its collect() alone, without the hooks of collect_one_node, a failure or a skip raised out of the check",
         "plugin.py",
         "        report = collect_one_node(collector)\n        if report.failed:\n",
         "        self._children[collector] = list(collector.collect())\n"
@@ -652,6 +668,22 @@ MUTATIONS = [
         "",
     ),
     Mutation(
+        "whole-group selection: a collector that failed to collect for the check taken as known when the check reaches it again",
+        "plugin.py",
+        "        if collector in self._failed:\n            raise pytest.UsageError(self._failed[collector])\n",
+        "",
+    ),
+    Mutation(
+        "whole-group selection: the copy of the collection started anew for each collection",
+        "plugin.py",
+        "    @pytest.hookimpl(wrapper=True, trylast=True)\n    def pytest_make_collect_report(",
+        "    def pytest_collectstart(self, collector: pytest.Collector) -> None:\n"
+        "        if isinstance(collector, pytest.Session):\n"
+        "            self._collection = _Collection()\n"
+        "\n"
+        "    @pytest.hookimpl(wrapper=True, trylast=True)\n    def pytest_make_collect_report(",
+    ),
+    Mutation(
         "whole-group selection: a collector that fails to collect for the check ignored",
         "plugin.py",
         "        if report.failed:\n            error = str(report.longrepr)",
@@ -672,8 +704,8 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: the tests of a collector collected for the check run and counted",
         "plugin.py",
-        "            )\n        return self._children[collector]\n",
-        "            )\n"
+        "            raise pytest.UsageError(self._failed[collector])\n        return self._children[collector]\n",
+        "            raise pytest.UsageError(self._failed[collector])\n"
         "        collector.session.items.extend(child for child in self._children[collector] if isinstance(child, pytest.Item))\n"
         "        return self._children[collector]\n",
     ),

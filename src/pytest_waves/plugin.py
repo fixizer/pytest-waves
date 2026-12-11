@@ -134,7 +134,8 @@ class _Run:
         self._stopped: dict[Group, str] = {}
         #: The skip of each test that this process skipped, with its cause, until the setup report takes it.
         self._skips: dict[str, dict[str, object]] = {}
-        #: The children of the collectors' reports, for whole-group selection (open item 21).
+        #: The children of the collectors' reports, for whole-group selection (open item 21).  The copy
+        #: is kept for the session: the reports of an earlier collection of the session count (decision 25).
         self._collection = _Collection()
         #: The exception that was pending when the wrapper of pytest_collection_modifyitems was entered
         #: in the collection that is under way (decision 15): None if there was none, and where the
@@ -356,13 +357,18 @@ class _Collection:
     collector itself, from its last report.  Node ids do not tell collectors
     apart: a module's DoctestModule has the module's node id, and with
     --keep-duplicates pytest can make two Module objects of one file, or
-    collect one twice, with new children each time.
+    collect one twice, with new children each time.  The copy is kept for
+    the session (decision 25): a plugin can make a session collect more than
+    once, each time with new collector objects below the session, and the
+    reports of an earlier collection count like those of the one that ends.
     """
 
     def __init__(self) -> None:
         self._children: dict[pytest.Collector, list[pytest.Item | pytest.Collector]] = {}
         #: The collectors that reported, by node id.
         self._reported: dict[str, list[pytest.Collector]] = {}
+        #: The collectors that failed when they were collected for the check, each with its error (decision 4).
+        self._failed: dict[pytest.Collector, str] = {}
 
     def add(self, collector: pytest.Collector, children: Sequence[pytest.Item | pytest.Collector]) -> None:
         """Take a copy of the children of a collector's report."""
@@ -374,7 +380,8 @@ class _Collection:
 
         That is the Module, with --doctest-modules its DoctestModule, and
         the module collectors of other plugins, which all have the node id of
-        the file.
+        the file.  Those of an earlier collection of the session are among
+        them (decision 25).
         """
         return [node for node in self._reported.get(nodeid, []) if isinstance(node, pytest.Module)]
 
@@ -385,10 +392,18 @@ class _Collection:
         check: its tests are not added to the session, so they are neither
         run nor counted.  One whose node id has a report is not collected
         again, since its hooks and warnings would come twice: another object
-        of the node id reported (--keep-duplicates).  A collector that fails
-        to collect leaves the tests of the group unknown, a configuration
-        error (decision 4); one whose collection is skipped has no children.
+        of the node id reported, in this collection (--keep-duplicates) or
+        in an earlier collection of the session (decision 25).  A collector
+        that fails to collect leaves the tests of the group unknown, a
+        configuration error (decision 4); one whose collection is skipped has
+        no children.  A collector that failed to collect here stays failed:
+        its failed report is a report of its node id as well, with no
+        children, so it is asked first, and whenever the check reaches it
+        again, at a later end of the collection or in a later collection of
+        the session, the error comes again, without collecting it again.
         """
+        if collector in self._failed:
+            raise pytest.UsageError(self._failed[collector])
         if collector in self._children:
             return self._children[collector]
         if collector.nodeid in self._reported:
@@ -396,10 +411,11 @@ class _Collection:
         report = collect_one_node(collector)
         if report.failed:
             error = str(report.longrepr).strip().splitlines()[-1]
-            raise pytest.UsageError(
+            self._failed[collector] = (
                 f"{collector.nodeid}: collected to find the tests of a group that allows no partial selection, "
                 f"and it failed to collect: {error}"
             )
+            raise pytest.UsageError(self._failed[collector])
         return self._children[collector]
 
 
