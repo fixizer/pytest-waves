@@ -570,8 +570,8 @@ MUTATIONS = [
         "whole-group selection: the note reset after the classification, not once it is read",
         "plugin.py",
         "            self._pending = None\n"
-        "            self.classification = classify(session.config, session.items, collection)\n",
-        "            self.classification = classify(session.config, session.items, collection)\n"
+        "            self.classification = classify(session.config, session.items, collection, self._collection.files())\n",
+        "            self.classification = classify(session.config, session.items, collection, self._collection.files())\n"
         "            self._pending = None\n",
     ),
     Mutation(
@@ -1984,10 +1984,10 @@ MUTATIONS = [
         '        f"this group allows no partial selection',
     ),
     Mutation(
-        "whole-group selection: the path in the error relative to the root directory, not to the directory of the run",
+        "whole-group selection and files with one node id: a path in the error relative to the root directory, not to the directory of the run",
         "classify.py",
-        "        path = os.path.relpath(test.path, config.invocation_params.dir)\n",
-        "        path = os.path.relpath(test.path, config.rootpath)\n",
+        "        relative = os.path.relpath(path, config.invocation_params.dir)\n",
+        "        relative = os.path.relpath(path, config.rootpath)\n",
     ),
     Mutation(
         "whole-group selection: the module of a test taken as the closest pytest.Module, so a describe block is a place",
@@ -2133,8 +2133,8 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: the path in the error made from the key of the group and the root directory, not from the file of the test",
         "classify.py",
-        "        path = os.path.relpath(test.path, config.invocation_params.dir)\n",
-        '        path = os.path.relpath(config.rootpath / group.key.partition("::")[0], config.invocation_params.dir)\n',
+        '    return _from_run(config, test.path) + (f"::{rest}" if rest else "")\n',
+        '    return _from_run(config, config.rootpath / group.key.partition("::")[0]) + (f"::{rest}" if rest else "")\n',
     ),
     Mutation(
         "whole-group selection: only the module collectors that ask are classified, not all those of the file",
@@ -2278,10 +2278,10 @@ MUTATIONS = [
         "others",
     ),
     Mutation(
-        "whole-group selection: the path in the error relative to the current directory at the end of collection",
+        "whole-group selection and files with one node id: a path in the error relative to the current directory at the end of collection",
         "classify.py",
-        "        path = os.path.relpath(test.path, config.invocation_params.dir)\n",
-        "        path = os.path.relpath(test.path)\n",
+        "        relative = os.path.relpath(path, config.invocation_params.dir)\n",
+        "        relative = os.path.relpath(path)\n",
     ),
     Mutation(
         "whole-group selection: the error says how to run a nested class by its last name only",
@@ -2292,14 +2292,14 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: the error gives the node id of a class from the root directory, not from the directory of the run",
         "classify.py",
-        '    rest = group.key.partition("::")[2]\n    return path.replace(os.sep, "/") + (f"::{rest}" if rest else "")\n',
-        '    rest = group.key.partition("::")[2]\n    return group.key if rest else path.replace(os.sep, "/")\n',
+        '    rest = group.key.partition("::")[2]\n    return _from_run(config, test.path) + (f"::{rest}" if rest else "")\n',
+        '    rest = group.key.partition("::")[2]\n    return group.key if rest else _from_run(config, test.path)\n',
     ),
     Mutation(
         "whole-group selection: the error says how to run the module for a group by class",
         "classify.py",
-        '    return path.replace(os.sep, "/") + (f"::{rest}" if rest else "")\n',
-        '    return path.replace(os.sep, "/")\n',
+        '    return _from_run(config, test.path) + (f"::{rest}" if rest else "")\n',
+        '    return _from_run(config, test.path)\n',
     ),
     # state.py
     Mutation(
@@ -2338,6 +2338,91 @@ MUTATIONS = [
         "state.py",
         "        self._failed: set[str] = set()",
         "        self._failed = WaveState.add_report.__dict__.setdefault('shared', set())",
+    ),
+    # classify.py and plugin.py: files with one node id (open item 25)
+    Mutation(
+        "files with one node id: the check taken out",
+        "classify.py",
+        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "files with one node id: the node ids of the selected tests compared, not those of the files",
+        "classify.py",
+        "    for file in files:\n"
+        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n"
+        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))\n",
+        "    for file in items:\n"
+        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n"
+        "            nodeid = file.nodeid.partition(\"::\")[0]\n"
+        "            raise pytest.UsageError(_one_node_id(config, nodeid, paths[file.nodeid], file.path))\n",
+    ),
+    Mutation(
+        "files with one node id: only the files with a selected test counted",
+        "classify.py",
+        "    for file in files:\n        if paths.setdefault(",
+        "    for file in [file for file in files if any(item.path == file.path for item in items)]:\n        if paths.setdefault(",
+    ),
+    Mutation(
+        "files with one node id: the check made after the markers are classified",
+        "classify.py",
+        "    # Before any marker is read: the markers of two files with one node id would be read as those of one.\n"
+        "    paths: dict[str, Path] = {}\n"
+        "    for file in files:\n"
+        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n"
+        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))\n"
+        "\n"
+        "    groups = {}\n",
+        "    def late() -> None:\n"
+        "        paths: dict[str, Path] = {}\n"
+        "        for file in files:\n"
+        "            if paths.setdefault(file.nodeid, file.path) != file.path:\n"
+        "                raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))\n"
+        "\n"
+        "    classification = _classify(config, items, collection, waves, default, continue_on_failure)\n"
+        "    late()\n"
+        "    return classification\n"
+        "\n"
+        "\n"
+        "def _classify(config, items, collection, waves, default, continue_on_failure):\n"
+        "    groups = {}\n",
+    ),
+    Mutation(
+        "files with one node id: the path not compared, so that one file collected twice is taken for two",
+        "classify.py",
+        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n",
+        "        if file.nodeid in paths or paths.setdefault(file.nodeid, file.path) != file.path:\n",
+    ),
+    Mutation(
+        "files with one node id: only module collectors compared, not the files of other plugins",
+        "plugin.py",
+        "        return [node for nodes in self._reported.values() for node in nodes if isinstance(node, pytest.File)]\n",
+        "        return [node for nodes in self._reported.values() for node in nodes if isinstance(node, pytest.Module)]\n",
+    ),
+    Mutation(
+        "files with one node id: the check made in a run that pytest-waves leaves alone",
+        "classify.py",
+        "    if not (waves or default or continue_on_failure or any(_has_marker(item) for item in items)):\n",
+        "    seen: dict[str, Path] = {}\n"
+        "    for file in files:\n"
+        "        if seen.setdefault(file.nodeid, file.path) != file.path:\n"
+        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, seen[file.nodeid], file.path))\n"
+        "    if not (waves or default or continue_on_failure or any(_has_marker(item) for item in items)):\n",
+    ),
+    Mutation(
+        "files with one node id: the check made only on a whole collection",
+        "plugin.py",
+        "classify(session.config, session.items, collection, self._collection.files())\n",
+        "classify(session.config, session.items, collection, self._collection.files() if collection is not None else ())\n",
+    ),
+    Mutation(
+        "files with one node id: a file whose report has no children not counted",
+        "plugin.py",
+        "        return [node for nodes in self._reported.values() for node in nodes if isinstance(node, pytest.File)]\n",
+        "        return [\n"
+        "            node for nodes in self._reported.values() for node in nodes\n"
+        "            if isinstance(node, pytest.File) and self._children[node]\n"
+        "        ]\n",
     ),
 ]
 

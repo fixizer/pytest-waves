@@ -208,7 +208,7 @@ class _Run:
         try:
             collection = self._collection if self._whole(session) else None
             self._pending = None
-            self.classification = classify(session.config, session.items, collection)
+            self.classification = classify(session.config, session.items, collection, self._collection.files())
         except pytest.UsageError as error:
             if self.worker is None:
                 raise
@@ -374,6 +374,10 @@ class _Collection:
         """Take a copy of the children of a collector's report."""
         self._children[collector] = list(children)
         self._reported.setdefault(collector.nodeid, []).append(collector)
+
+    def files(self) -> list[pytest.File]:
+        """The file collectors that reported in the session, whatever their reports (open item 25)."""
+        return [node for nodes in self._reported.values() for node in nodes if isinstance(node, pytest.File)]
 
     def modules(self, nodeid: str) -> list[pytest.Module]:
         """The module collectors of the file whose node id this is, in the order of their reports.

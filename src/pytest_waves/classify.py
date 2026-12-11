@@ -1,13 +1,15 @@
 """Classification: the wave and the group of every selected test, and which groups stop at their first failure.
 
-It also finds the configuration errors, among them a partial selection of a
-group that allows none, and identifies the runs that pytest-waves leaves
-alone (section 2 of docs/design/pytest-waves-architecture.md).
+It also finds the configuration errors, among them two files with one node
+id and a partial selection of a group that allows none, and identifies the
+runs that pytest-waves leaves alone (section 2 of
+docs/design/pytest-waves-architecture.md).
 """
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from pathlib import Path
 from typing import NamedTuple, Protocol
 
 import pytest
@@ -69,7 +71,10 @@ class Collection(Protocol):
 
 
 def classify(
-    config: pytest.Config, items: Sequence[pytest.Item], collection: Collection | None = None
+    config: pytest.Config,
+    items: Sequence[pytest.Item],
+    collection: Collection | None = None,
+    files: Iterable[pytest.File] = (),
 ) -> Classification | None:
     """Determine the wave and the group of every selected test.
 
@@ -81,6 +86,10 @@ def classify(
     decision 15).  Then the tests that are not selected are classified where
     a group of a selected test's kind asks for no partial selection, and a
     group that allows none must be selected whole.
+
+    ``files`` are the file collectors that reported, on every collection.
+    Tests and groups are told apart by their node ids, so two files with one
+    node id are a configuration error (open item 25).
     """
     waves = tuple(config.getini("waves"))
     default = config.getini("waves_default")
@@ -97,6 +106,11 @@ def classify(
         for name in names:
             if name not in waves:
                 raise pytest.UsageError(f"{setting}: wave {name!r} is not declared in the waves setting")
+    # Before any marker is read: the markers of two files with one node id would be read as those of one.
+    paths: dict[str, Path] = {}
+    for file in files:
+        if paths.setdefault(file.nodeid, file.path) != file.path:
+            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))
 
     groups = {}
     # For each group, the first selected test with each value of stop_on_failure, and the first
@@ -359,18 +373,36 @@ def _argument(config: pytest.Config, group: Group, test: pytest.Item) -> str:
     """The group as the user would give it to a run from the directory of this run.
 
     That is the path of the module, and for a group by class the rest of the
-    node id of the class, with "/" between the parts of the path as in node
-    ids.  The path is that of the file of the test, made relative to the
-    directory of the run: a node id is relative to the root directory.  A
-    file on another drive than that directory (Windows) has no relative path,
-    and the absolute one is given.
+    node id of the class.  The path is that of the file of the test, from the
+    directory of the run: a node id is relative to the root directory.
+    """
+    rest = group.key.partition("::")[2]
+    return _from_run(config, test.path) + (f"::{rest}" if rest else "")
+
+
+def _one_node_id(config: pytest.Config, nodeid: str, first: Path, second: Path) -> str:
+    """The error for two files that pytest collects with the same node id (open item 25)."""
+    return (
+        f"{_from_run(config, first)} and {_from_run(config, second)} have the same node id, {nodeid!r}: pytest makes a "
+        f"node id relative to the root directory ({_from_run(config, config.rootpath)}), and for a file outside it "
+        "relative to an argument of the run, and pytest-waves tells tests and groups apart by their node ids. Choose a "
+        "root directory above both files: a configuration file in a directory above both, or --rootdir together with "
+        "-c and the configuration file"
+    )
+
+
+def _from_run(config: pytest.Config, path: Path) -> str:
+    """A path as the user would give it to a run from the directory of this run.
+
+    It has "/" between its parts, as node ids have.  A path on another drive
+    than that directory (Windows) has no relative path, and the absolute one
+    is given.
     """
     try:
-        path = os.path.relpath(test.path, config.invocation_params.dir)
+        relative = os.path.relpath(path, config.invocation_params.dir)
     except ValueError:
-        path = str(test.path)
-    rest = group.key.partition("::")[2]
-    return path.replace(os.sep, "/") + (f"::{rest}" if rest else "")
+        relative = str(path)
+    return relative.replace(os.sep, "/")
 
 
 def _wrong_form(item: pytest.Item, marker: pytest.Mark) -> pytest.UsageError:
