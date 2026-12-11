@@ -7,7 +7,7 @@ option and with pytest-xdist, which by itself would run the tests that it
 collected.  A sequential run without the option is pytest's own stop, and
 pytest-waves leaves it as it is.  A configuration error comes first.  With
 the option, --collect-only and --waves-plan are not stopped, and a module
-skipped during collection is no error.
+skipped during collection is no collection error.
 
 That no test runs is checked by a file that each test leaves beside its
 module when it runs: once the stop has ended the loop of pytest-xdist, the

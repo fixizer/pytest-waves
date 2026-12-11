@@ -20,7 +20,8 @@ A test that failed to collect has no known wave, so a run with collection
 errors runs no test, also with --continue-on-collection-errors (open item
 18).  pytest stops a sequential run without the option itself; with the
 option, pytest-waves stops it the same way at the start of the run phase.
-In a parallel run, the scheduler stops it before it hands out any test.
+In a parallel run, the scheduler stops it before it hands out any test,
+while no worker sends its test list again (open item 26).
 
 Every report of a test carries the attribute waves (stage 7, open item 19):
 the wave and the group of the test and, on the setup report of a test that
@@ -486,13 +487,13 @@ class _Controller:
 
         pytest-xdist calls this before it hands the tests of the worker to its
         scheduler, so no test has run, unless a plugin makes a worker end a
-        collection more than once: its later call comes after tests have been
-        sent (an accepted limit, open item 26).  A run without a declaration
-        of waves comes here as well: pytest-waves does not distribute its
-        tests, but a marker on one of them is still an error.  Otherwise the
-        scheduler gets the worker's classification.  All workers that
-        collected the same tests have the same one, and the scheduler ends the
-        run if the tests differ.
+        collection more than once: its later call can come after tests have
+        been sent (an accepted limit, open item 26).  A run without a
+        declaration of waves comes here as well: pytest-waves does not
+        distribute its tests, but a marker on one of them is still an error.
+        Otherwise the scheduler gets the worker's classification.  All workers
+        that collected the same tests have the same one, and the scheduler
+        ends the run if the tests differ.
 
         pytest-xdist does not call this once it has begun to stop the run, as
         it does for -x after a collection error.  The run then ends as stopped,
@@ -684,8 +685,9 @@ def _stop_after_collection_errors(session: pytest.Session) -> None:
     test has run yet: at the start of the run phase of a sequential run,
     and in the scheduler of a parallel run while each worker sends its test
     list once.  When a plugin makes a worker send its list again, the
-    scheduler calls this after tests have run, and a test that has failed
-    is taken for a collection error (an accepted limit, open item 26).
+    scheduler calls this again after tests have been sent, and it takes a
+    test that has failed by then for a collection error and ends the run
+    (an accepted limit, open item 26).
     """
     errors = session.testsfailed
     if not errors:

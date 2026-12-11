@@ -157,9 +157,9 @@ class WaveScheduling:
         (architecture section 4), so every failure counted by now is a
         collection error.  An accepted limit (open item 26): a worker that a
         plugin makes end a collection more than once sends its list again,
-        and this is then called again, after tests have been sent.  The stop
-        then takes a test that has failed for a collection error, and the
-        tests are planned and sent again.
+        and this is then called again, after tests have been sent.  If a test
+        has failed by then, the stop takes it for a collection error and ends
+        the run; if none has, the tests are planned and sent again.
         """
         self._stop_after_collection_errors()
         self._plan()

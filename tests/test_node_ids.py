@@ -6,7 +6,8 @@ file, "" for a file that is such an argument itself.  So two files can have
 one node id.  pytest-waves tells tests and groups apart by their node ids, so
 it would take the tests and groups of such files for one.  A run that it
 takes part in, in which two files that reported have one node id, ends
-during collection with a configuration error, before any marker is read.
+during collection with a configuration error, before any marker is
+classified.
 
 The projects keep their configuration file where it is not above the tests,
 so that test files are outside the root directory.  The tests run in both
@@ -16,9 +17,19 @@ item 26), and the one of a collection that -x stops, which pytest-xdist ends
 without a configuration error (open item 11).  No test asserts the accepted
 limit: tests that a hook adds without a file, under two directories with one
 node id, are still taken for one.
+
+Two tests give no configuration file at or above the common directory of
+their arguments, so that pytest takes that of the first argument.  They hold
+only while no directory above their project has a file that pytest's search
+for the root directory reads, and they check that first
+(no_configuration_above).
 """
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
+import iniconfig
 import pytest
 
 BOTH = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
@@ -26,8 +37,9 @@ BOTH = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
 #: The configuration file of a project, which the tests keep in a directory that is not above the test files.
 WAVES = "[pytest]\nwaves = first second\nwaves_default = first\n"
 
-#: With it, files of one name in two directories can be imported at all: without it, and without packages,
-#: pytest's own "import file mismatch" ends the run first.
+#: With it, files of one name in two directories can both be imported: without it, and without packages, the
+#: second fails to collect with pytest's "import file mismatch".  It counts all the same
+#: (test_file_that_fails_to_collect_counts), so the run ends with this error and has a collection error besides.
 IMPORTLIB = WAVES + "addopts = --import-mode=importlib\n"
 
 
@@ -55,6 +67,48 @@ def one_node_id(first: str, second: str, nodeid: str, root: str) -> str:
         "tests and groups apart by their node ids. Choose a root directory above both files: a configuration file in a "
         "directory above both, or --rootdir together with -c and the configuration file"
     )
+
+
+#: The files that pytest's search for the root directory reads in a directory (_pytest/config/findpaths.py in pytest
+#: 9.0.0 and 9.2.0).  These count whatever they hold ...
+ANY_CONTENT = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "setup.py")
+#: ... and these with one of these sections, or when they cannot be read, with which pytest fails.
+WITH_SECTION = {"tox.ini": ("pytest",), "setup.cfg": ("tool:pytest", "pytest")}
+
+
+def no_configuration_above(project: Path) -> None:
+    """Skip the test if the project or a directory above it has a file that pytest's search would read.
+
+    A test that gives no configuration file at or above the common directory
+    of its arguments relies on pytest taking that of the first argument.
+    pytest does so only when no directory up to the root of the file system
+    has one of the files that it reads to find the root directory.  With such
+    a file, left in the temporary directory for example, the test would fail
+    for a reason that is not its own, and under the mutation check every
+    entry that runs after that would count as killed.  So the test is
+    skipped, and the reason names the file.  Where the environment variable
+    CI is set, it fails instead: a run of CI must not pass without it
+    (section 6 of docs/design/pytest-waves-architecture-plan.md).
+    """
+    for directory in (project, *project.parents):
+        found = [directory / name for name in ANY_CONTENT if (directory / name).is_file()]
+        for name, sections in WITH_SECTION.items():
+            path = directory / name
+            if path.is_file():
+                try:
+                    counts = any(section in iniconfig.IniConfig(str(path)).sections for section in sections)
+                except (OSError, ValueError, iniconfig.ParseError):
+                    counts = True
+                if counts:
+                    found.append(path)
+        if found:
+            reason = (
+                f"{found[0]} is at or above the project of this test, and pytest reads it to find its root directory, "
+                "so it would not take the configuration file of the first argument: remove the file and run again"
+            )
+            if os.environ.get("CI"):
+                pytest.fail(reason)
+            pytest.skip(reason)
 
 
 def assert_error(result, error: str) -> None:
@@ -123,6 +177,7 @@ def test_two_directories_outside_the_root_directory_are_a_configuration_error(py
 
 @BOTH
 def test_two_services_whose_only_configuration_file_is_in_the_first_are_a_configuration_error(pytester, run):
+    no_configuration_above(pytester.path)
     project(
         pytester,
         {
@@ -187,6 +242,17 @@ def test_file_whose_tests_are_all_deselected_counts(pytester, run):
 
 
 @BOTH
+def test_run_whose_tests_are_all_deselected_gives_the_error(pytester, run, monkeypatch):
+    project(pytester, {"o1/test_x.py": module("first", "test_1"), "o2/test_y.py": module("second", "test_1")})
+    monkeypatch.chdir(pytester.path / "project")
+
+    # The files are compared whatever is selected, also where nothing is: without the error, the run would
+    # end as one that selected no test (exit code 5).
+    result = run("-c", "pytest.ini", "-k", "nomatch", "../o1/test_x.py", "../o2/test_y.py")
+    assert_error(result, one_node_id("../o1/test_x.py", "../o2/test_y.py", "", "."))
+
+
+@BOTH
 def test_file_that_fails_to_collect_counts(pytester, run, monkeypatch):
     project(
         pytester,
@@ -222,6 +288,7 @@ def test_file_that_is_skipped_during_collection_counts(pytester, run, monkeypatc
 
 @BOTH
 def test_file_that_lf_skips_counts(pytester, run, monkeypatch):
+    no_configuration_above(pytester.path)
     project(
         pytester,
         {
@@ -355,18 +422,30 @@ def test_run_with_pytest_waves_turned_off_is_no_error(pytester, run, monkeypatch
 
 
 @BOTH
-def test_error_comes_before_the_errors_of_the_markers(pytester, run):
-    asks = 'import pytest\n\npytestmark = pytest.mark.wave_group(by="module", no_partial_selection=True)\n'
+@pytest.mark.parametrize(
+    "marker",
+    [
+        'pytest.mark.wave_group(by="module", no_partial_selection=True)',
+        'pytest.mark.wave_group(by="module", stop_on_failure=True)',
+        'pytest.mark.wave("third")',
+    ],
+    ids=["a disagreement on no_partial_selection", "a disagreement on stop_on_failure", "an undeclared wave"],
+)
+def test_error_comes_before_the_errors_of_the_markers(pytester, run, marker):
+    marked = f"import pytest\n\npytestmark = {marker}\n"
     project(
         pytester,
         {
-            "tests/test_a.py": asks + "\n\ndef test_a1():\n    pass\n\n\ndef test_a2():\n    pass\n",
+            "tests/test_a.py": marked + "\n\ndef test_a1():\n    pass\n\n\ndef test_a2():\n    pass\n",
             "tests/test_b.py": "def test_b1():\n    pass\n",
         },
         ini="[pytest]\nwaves = main\nwaves_default = main\n",
     )
 
-    # Read as the tests of one module, "::test_a1" and "::test_b1" would disagree on no_partial_selection,
-    # an error of markers that are right.  The files are compared before any marker is read.
+    # Read as the tests of one module, "::test_a1" and "::test_b1" would disagree on the keyword of the first
+    # marker and of the second, errors of markers that are right, which are found at two places of the
+    # classification: the agreement on stop_on_failure with the selected tests, and that on
+    # no_partial_selection after the tests that are not selected.  The third marker has an error of its own,
+    # found where its test is classified.  The files are compared before any marker is classified.
     result = run("-c", "project/pytest.ini", "tests/test_a.py", "tests/test_b.py")
     assert_error(result, one_node_id("tests/test_a.py", "tests/test_b.py", "", "project"))

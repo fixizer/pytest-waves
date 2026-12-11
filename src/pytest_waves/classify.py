@@ -106,7 +106,7 @@ def classify(
         for name in names:
             if name not in waves:
                 raise pytest.UsageError(f"{setting}: wave {name!r} is not declared in the waves setting")
-    # Before any marker is read: the markers of two files with one node id would be read as those of one.
+    # Before any marker is classified: the markers of two files with one node id would be read as those of one.
     paths: dict[str, Path] = {}
     for file in files:
         if paths.setdefault(file.nodeid, file.path) != file.path:

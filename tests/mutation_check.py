@@ -22,6 +22,9 @@ order.  So the N parts of one split hold every entry exactly once.  A full
 check passes only when every part of one split has passed on the same
 commit.  Choose N so that a part ends within the time limit of the
 environment (section 6 of docs/design/pytest-waves-architecture-plan.md).
+That section also says what to check before and after each part: that no
+directory above the temporary directory has a file that pytest would read
+as its configuration, and that the control reports every test as passed.
 
 What a line of the output says
     ok        the control passed
@@ -2366,7 +2369,7 @@ MUTATIONS = [
     Mutation(
         "files with one node id: the check made after the markers are classified",
         "classify.py",
-        "    # Before any marker is read: the markers of two files with one node id would be read as those of one.\n"
+        "    # Before any marker is classified: the markers of two files with one node id would be read as those of one.\n"
         "    paths: dict[str, Path] = {}\n"
         "    for file in files:\n"
         "        if paths.setdefault(file.nodeid, file.path) != file.path:\n"
@@ -2423,6 +2426,54 @@ MUTATIONS = [
         "            node for nodes in self._reported.values() for node in nodes\n"
         "            if isinstance(node, pytest.File) and self._children[node]\n"
         "        ]\n",
+    ),
+    Mutation(
+        "files with one node id: the check made only when a test is selected",
+        "classify.py",
+        "    for file in files:\n        if paths.setdefault(",
+        "    for file in files if items else ():\n        if paths.setdefault(",
+    ),
+    Mutation(
+        "files with one node id: the check made after the selected tests are classified and agree on stop_on_failure",
+        "classify.py",
+        "    # Before any marker is classified: the markers of two files with one node id would be read as those of one.\n"
+        "    paths: dict[str, Path] = {}\n"
+        "    for file in files:\n"
+        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n"
+        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))\n"
+        "\n"
+        "    groups = {}\n"
+        "    # For each group, the first selected test with each value of stop_on_failure, and the first\n"
+        "    # classified test with each value of no_partial_selection, the selected tests first.\n"
+        "    stop_values: dict[Group, dict[bool, str]] = {}\n"
+        "    whole_values: dict[Group, dict[bool, str]] = {}\n"
+        "    for item in items:\n"
+        "        wave = _wave(item, waves, default)\n"
+        "        group = groups[item.nodeid] = Group(wave, *_group(item))\n"
+        "        stop_values.setdefault(group, {}).setdefault(_stops(item), item.nodeid)\n"
+        "        whole_values.setdefault(group, {}).setdefault(_whole(item, group.kind), item.nodeid)\n"
+        "    # Picking one of two values would be a silent guess, as with a wave declared twice.\n"
+        "    for group, tests in stop_values.items():\n"
+        "        if len(tests) > 1:\n"
+        "            raise _disagree(group, tests, \"stop_on_failure\")\n",
+        "    groups = {}\n"
+        "    # For each group, the first selected test with each value of stop_on_failure, and the first\n"
+        "    # classified test with each value of no_partial_selection, the selected tests first.\n"
+        "    stop_values: dict[Group, dict[bool, str]] = {}\n"
+        "    whole_values: dict[Group, dict[bool, str]] = {}\n"
+        "    for item in items:\n"
+        "        wave = _wave(item, waves, default)\n"
+        "        group = groups[item.nodeid] = Group(wave, *_group(item))\n"
+        "        stop_values.setdefault(group, {}).setdefault(_stops(item), item.nodeid)\n"
+        "        whole_values.setdefault(group, {}).setdefault(_whole(item, group.kind), item.nodeid)\n"
+        "    # Picking one of two values would be a silent guess, as with a wave declared twice.\n"
+        "    for group, tests in stop_values.items():\n"
+        "        if len(tests) > 1:\n"
+        "            raise _disagree(group, tests, \"stop_on_failure\")\n"
+        "    paths: dict[str, Path] = {}\n"
+        "    for file in files:\n"
+        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n"
+        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))\n",
     ),
 ]
 
