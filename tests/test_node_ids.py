@@ -14,14 +14,15 @@ so that test files are outside the root directory.  The tests run in both
 ways of running (BOTH), except those with a conftest that makes the session
 collect more than once, since a worker would send its test list again (open
 item 26), and the one of a collection that -x stops, which pytest-xdist ends
-without a configuration error (open item 11).  No test asserts the accepted
-limit: tests that a hook adds without a file, under two directories with one
-node id, are still taken for one.
+without a configuration error (open item 11; test_parallel.py has such a run
+with an undeclared wave).  No test asserts the accepted limit: tests that a
+hook adds without a file, under two directories with one node id, are still
+taken for one.
 
 Two tests give no configuration file at or above the common directory of
 their arguments, so that pytest takes that of the first argument.  They hold
-only while no directory above their project has a file that pytest's search
-for the root directory reads, and they check that first
+only while neither their project nor a directory above it has a file that
+pytest's search for the root directory reads, and they check that first
 (no_configuration_above).
 """
 from __future__ import annotations
@@ -236,7 +237,7 @@ def test_two_files_of_another_plugin_are_a_configuration_error(pytester, run, mo
 def test_file_whose_tests_are_all_deselected_counts(pytester, run):
     project(pytester, {"tests/test_a.py": module("first", "test_a1"), "tests/test_b.py": module("first", "test_b1")})
 
-    # Every file that pytest collected counts, not only those with a selected test.
+    # Every file that reported during collection counts, not only those with a selected test.
     result = run("-c", "project/pytest.ini", "-k", "test_a1", "tests/test_a.py", "tests/test_b.py")
     assert_error(result, one_node_id("tests/test_a.py", "tests/test_b.py", "", "project"))
 
@@ -361,7 +362,8 @@ def test_collection_that_x_stops_gives_the_error_for_the_files_that_reported(pyt
 
     # The collection error is that of the last collector, so -x is stopping the collection when it ends:
     # it is not whole, and a partial selection would not be checked.  This error is, from the files that
-    # reported.  Sequentially: pytest-xdist ends such a run itself, without a configuration error.
+    # reported.  Sequentially: pytest-xdist ends such a run itself, without a configuration error, as
+    # test_parallel.py shows for an undeclared wave.
     result = run("-x", "-c", "pytest.ini", "../o1/test_x.py", "../o2/test_y.py")
     assert_error(result, one_node_id("../o1/test_x.py", "../o2/test_y.py", "", "."))
 

@@ -101,6 +101,54 @@ def test_configuration_error_is_told_once(pytester, run, ini, error):
     assert "INTERNALERROR" not in output and "crashed" not in output
 
 
+@pytest.mark.parametrize(
+    "stop, failing",
+    [
+        pytest.param(["-x"], 1, id="-x"),
+        pytest.param(["--maxfail=1"], 1, id="--maxfail=1"),
+        pytest.param(["--maxfail=2"], 2, id="--maxfail=2"),
+        pytest.param([], 1, id="no stop option"),
+    ],
+)
+def test_collection_errors_that_reach_the_limit_end_the_run_and_no_configuration_error_is_told(
+    pytester, run, stop, failing
+):
+    pytester.makeini("[pytest]\nwaves = install web\n")
+    # The module with the undeclared wave is collected before those that fail to import, so every
+    # worker has its test when the collection errors come and finds the configuration error.  Collected
+    # after them, the module would not be collected under -x, and no worker would find the error.
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("instal")
+            def test_a1():
+                pass
+        """,
+        **{f"test_{letter}": "import a_module_that_is_not_installed\n" for letter in "bc"[:failing]},
+    )
+
+    result = run("-n", "2", *stop)
+
+    if not stop:
+        # The control: the workers do find the configuration error, and without a stop option it ends
+        # the run in place of the stop for collection errors, as in a sequential run.
+        assert result.ret == pytest.ExitCode.USAGE_ERROR
+        assert result.errors == ["ERROR: test_a.py::test_a1: wave 'instal' is not declared in the waves setting"]
+        assert result.order == []
+        return
+    # When collection errors reach the limit of -x or --maxfail, pytest-xdist ends the run and no
+    # configuration error is reported, where a sequential run ends with the configuration error (open
+    # item 11).  pytest-xdist has begun to stop the run before it calls the hook in which the controller
+    # reads the error from the channel.  A worker that ended with the error itself, besides writing it,
+    # would have the controller of pytest-xdist 3.9.0 report it even then, with exit code 4.
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert result.errors == []
+    assert result.order == []
+    assert f"xdist.dsession.Interrupted: stopping after {failing} failures" in result.stdout.str()
+
+
 #: A module whose group allows no partial selection (stage 8), with a test that only the worker WORKER_ID has.
 ONE_WORKERS_TEST = """
     import os

@@ -18,13 +18,19 @@ are run after it.
 With --part K/N, only part K of N of these entries is run, after its own
 control run: of the n entries that the words select (the whole list without
 words), those at positions (K-1)*n//N to K*n//N - 1, counted from 0, in list
-order.  So the N parts of one split hold every entry exactly once.  A full
-check passes only when every part of one split has passed on the same
-commit.  Choose N so that a part ends within the time limit of the
-environment (section 6 of docs/design/pytest-waves-architecture-plan.md).
-That section also says what to check before and after each part: that no
-directory above the temporary directory has a file that pytest would read
-as its configuration, and that the control reports every test as passed.
+order.  So the N parts of one split hold every entry exactly once.  Choose N
+so that a part ends within the time limit of the environment.
+
+A verdict belongs to an entry, not to a part.  A full check has passed for a
+commit when every entry of the list has the verdict "killed" and that verdict
+holds on the commit: it was got there, or on an earlier commit since which
+neither the code nor the entry nor the tests that failed under it have
+changed.  An entry that is not killed, and the entries of a part that was
+cut off, run again by name.  Section 6 of
+docs/design/pytest-waves-architecture-plan.md has the rule in full and the
+procedure of a full check: what to look at before and after each part, and
+when a line does not count.  tests/mutation_part.py runs one part and keeps
+the record that the procedure asks for.
 
 What a line of the output says
     ok        the control passed
@@ -960,6 +966,12 @@ MUTATIONS = [
         "plugin.py",
         "            self._channel.write_configuration_error(self.worker, str(error))\n",
         "            pass\n",
+    ),
+    Mutation(
+        "worker writes the configuration error into the channel and ends with it as well",
+        "plugin.py",
+        "            self._channel.write_configuration_error(self.worker, str(error))\n            return\n",
+        "            self._channel.write_configuration_error(self.worker, str(error))\n            raise\n",
     ),
     Mutation(
         "worker does not put its classification into the channel",

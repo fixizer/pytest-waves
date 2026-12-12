@@ -133,8 +133,9 @@ class WaveScheduling:
     def add_node_collection(self, node: WorkerController, collection: Sequence[str], *_: object) -> None:
         """Take the test list of a worker, and end the run if it differs from the first one.
 
-        The development version of pytest-xdist passes another argument,
-        which this scheduler does not need (open item 9).
+        From 3.9.0 on, pytest-xdist passes another argument, the names of
+        the groups of --dist loadgroup, which this scheduler does not need
+        (open item 9).
         """
         tests = list(collection)
         if self._collections:
@@ -199,6 +200,14 @@ class WaveScheduling:
         item sent after that command would be left, but it never started, so
         there is none for it either, and pytest-xdist's check at a normal
         exit, which expects none, does not notice it.
+
+        An accepted limit (open item 27): a worker that ends its session by
+        itself, as pytest.exit() in one of its hooks does, exits normally as
+        well, and it may not have started the tests that it was sent.  They
+        are left, and nothing sends them to another worker.  The run then
+        does not end while another worker waits for the verdict of their
+        wave, and where none waits, it ends with pytest-xdist's internal
+        error for a run that has no worker left.
         """
         crash_item = self.crash_item(node)
         del self._sent[node]

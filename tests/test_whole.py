@@ -13,7 +13,9 @@ that is not whole that compare with what pytest does in a sequential run,
 and those with a plugin that ends a collection more than once, by collecting
 again or by calling pytest_collection_finish once more: a worker would send
 its test list again, which the scheduler does not expect (open item 26).
-The case that one worker alone finds is in test_parallel.py.  No test
+The case that one worker alone finds is in test_parallel.py, and so is a
+parallel run in which collection errors reach the limit of -x or --maxfail
+beside another configuration error, which pytest-xdist ends.  No test
 depends on how pytest orders the markers of a class and of its base classes,
 which differs between the supported versions of pytest (open item 24), and
 none asserts an accepted limit: decisions 12 and 17 and the filters of a
