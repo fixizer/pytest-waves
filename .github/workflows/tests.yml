@@ -1,7 +1,9 @@
 # The tests of pytest-waves with the lowest supported versions, the latest versions and the
 # development version of pytest-xdist.  The latest versions run on every declared Python version
-# on Linux; Windows runs the lowest and the latest Python.  The versions are decided in open item
-# 13 of docs/design/pytest-waves-architecture-open-items.md; section 6 of
+# on Linux; Windows runs the lowest and the latest Python.  One more job runs the latest pytest
+# with the lowest supported pytest-xdist: the latest jobs follow the latest pytest-xdist, so
+# without it nothing would run that pair.  The versions are decided in open item 13 of
+# docs/design/pytest-waves-architecture-open-items.md; section 6 of
 # docs/design/pytest-waves-architecture-plan.md describes this workflow.
 name: tests
 
@@ -68,6 +70,11 @@ jobs:
             os: windows-latest
             pytest: pytest
             xdist: pytest-xdist
+          - versions: lowest pytest-xdist
+            python: "3.15"
+            os: ubuntu-latest
+            pytest: pytest
+            xdist: pytest-xdist==3.8.0
           - versions: development
             python: "3.15"
             os: ubuntu-latest

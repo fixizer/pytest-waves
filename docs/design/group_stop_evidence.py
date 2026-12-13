@@ -14,10 +14,13 @@ from it).  It exits with status 1 if a case did not behave as recorded.  With
 CASE, it runs only the cases whose names start with CASE, such as C5.
 
 It needs pytest-waves, pytest-xdist and pytest-dependency in the environment
-that runs it (pip install pytest-dependency in the test environment of plan
-section 6) and takes about 80 seconds.  It is the record of the evidence for
-the decision, not a check of the code: it is not among the checks that
-CLAUDE.md lists for every change, and CI does not run it (plan section 6).
+that runs it: the test environment of plan section 6 with pytest-dependency
+added (pip install pytest-dependency), or an environment of its own.  The
+environment of a full mutation check does not get pytest-dependency, since
+every run of its tests would load the plugin (plan section 6).  The script
+takes about 80 seconds.  It is the record of the evidence for the decision,
+not a check of the code: it is not among the checks that CLAUDE.md lists for
+every change, and CI does not run it (plan section 6).
 
 The cases try the two ways of stopping a group without pytest-waves doing it:
 a conftest hook adapted from pytest's recipe "Incremental testing - test
