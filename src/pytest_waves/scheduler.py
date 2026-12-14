@@ -193,21 +193,30 @@ class WaveScheduling:
         """A worker has exited, or it went down with an error.
 
         Return the test that pytest-xdist reports as failed for the worker,
-        or None (see crash_item).  A worker that exits normally has finished
-        the items it was sent before the shutdown command, so there is none:
-        a parked test that the shutdown command releases without a verdict
-        is left out, not run, and its completion event arrives as well.  An
-        item sent after that command would be left, but it never started, so
-        there is none for it either, and pytest-xdist's check at a normal
-        exit, which expects none, does not notice it.
+        or None (see crash_item).  A worker that exits normally after the
+        shutdown command has finished the items it was sent before that
+        command, so there is none: a parked test that the shutdown command
+        releases without a verdict is left out, not run, and its completion
+        event arrives as well.  An item sent after that command would be
+        left, but it never started, so there is none for it either, and
+        pytest-xdist's check at a normal exit, which expects none, does not
+        notice it.
 
-        An accepted limit (open item 27): a worker that ends its session by
-        itself, as pytest.exit() in one of its hooks does, exits normally as
-        well, and it may not have started the tests that it was sent.  They
-        are left, and nothing sends them to another worker.  The run then
-        does not end while another worker waits for the verdict of their
-        wave, and where none waits, it ends with pytest-xdist's internal
-        error for a run that has no worker left.
+        An accepted limit (open item 27): a worker can end its session by
+        itself before the shutdown command, as pytest.exit() in one of its
+        hooks makes it do, and exit normally.  How the run ends depends on
+        what the worker held, and so on the order of the workers' events.
+        The tests that it was sent and had not started are left, and nothing
+        sends them to another worker: the run does not end while another
+        worker is parked on a later wave, whose verdict waits for theirs,
+        and where none is parked, it ends with pytest-xdist's internal error
+        for a run that has no worker left.  A test that it had started is
+        returned here, and pytest-xdist's check at a normal exit ends the
+        run with an internal error.  A worker that ends after it has sent
+        its test list and before it is sent a test is sent nothing, and the
+        run passes.  pytest.exit() without a return code, or with 2, ends
+        the worker with the exit status of an interrupt instead, and with 4
+        the controller of pytest-xdist 3.9.0 takes it for a usage error.
         """
         crash_item = self.crash_item(node)
         del self._sent[node]

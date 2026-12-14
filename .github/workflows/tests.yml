@@ -2,7 +2,8 @@
 # development version of pytest-xdist.  The latest versions run on every declared Python version
 # on Linux; Windows runs the lowest and the latest Python.  One more job runs the latest pytest
 # with the lowest supported pytest-xdist: the latest jobs follow the latest pytest-xdist, so
-# without it nothing would run that pair.  The versions are decided in open item 13 of
+# without it nothing would run that pair.  The latest job on Python 3.15 on Linux also checks the
+# documents and the list of the mutation check.  The versions are decided in open item 13 of
 # docs/design/pytest-waves-architecture-open-items.md; section 6 of
 # docs/design/pytest-waves-architecture-plan.md describes this workflow.
 name: tests
@@ -105,3 +106,7 @@ jobs:
       - name: Check the rules of the sequential run
         if: ${{ !cancelled() && matrix.documents }}
         run: python docs/design/verify_order_hook.py
+      # Every entry of the mutation check has to apply exactly once (section 6 of the plan document).
+      - name: Check the list of the mutation check
+        if: ${{ !cancelled() && matrix.documents }}
+        run: python -B tests/mutation_list.py

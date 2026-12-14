@@ -25,12 +25,14 @@ A verdict belongs to an entry, not to a part.  A full check has passed for a
 commit when every entry of the list has the verdict "killed" and that verdict
 holds on the commit: it was got there, or on an earlier commit since which
 neither the code nor the entry nor the tests that failed under it have
-changed.  An entry that is not killed, and the entries of a part that was
-cut off, run again by name.  Section 6 of
+changed.  An entry that is not killed, and the entries without a line of a
+part that was cut off, run again by name.  Section 6 of
 docs/design/pytest-waves-architecture-plan.md has the rule in full and the
 procedure of a full check: what to look at before and after each part, and
 when a line does not count.  tests/mutation_part.py runs one part and keeps
-the record that the procedure asks for.
+the record that the procedure asks for; tests/mutation_records.py reads the
+records; and tests/mutation_list.py checks that every entry applies exactly
+once, and compares the code with that of an earlier commit.
 
 What a line of the output says
     ok        the control passed
@@ -59,6 +61,12 @@ Keeping the list
     condition, use a neighboring value instead of the right one.  Look at the
     killed entries as well: if nearly all tests fail, the change broke the
     plugin as a whole rather than one rule.
+
+The runs of the tests get the environment of the script.  Some variables
+change what they do: with FORCE_COLOR or PY_COLORS=1 set, for example, pytest
+colours its summary, the script finds no failing test in it, and every entry
+is BROKEN while the control passes.  tests/mutation_part.py takes out of its
+environment the variables that are known to change the runs.
 
 The tests run against the copy because PYTHONPATH points to it: Python looks
 there before it looks where "pip install -e ." put the package.  The script checks
