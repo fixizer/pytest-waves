@@ -208,15 +208,16 @@ class WaveScheduling:
         what the worker held, and so on the order of the workers' events.
         The tests that it was sent and had not started are left, and nothing
         sends them to another worker: the run does not end while another
-        worker is parked on a later wave, whose verdict waits for theirs,
-        and where none is parked, it ends with pytest-xdist's internal error
-        for a run that has no worker left.  A test that it had started is
-        returned here, and pytest-xdist's check at a normal exit ends the
-        run with an internal error.  A worker that ends after it has sent
-        its test list and before it is sent a test is sent nothing, and the
-        run passes.  pytest.exit() without a return code, or with 2, ends
-        the worker with the exit status of an interrupt instead, and with 4
-        the controller of pytest-xdist 3.9.0 takes it for a usage error.
+        worker is parked on a later wave, whose verdict waits for that of
+        their wave, and where none is parked, it ends with pytest-xdist's
+        internal error for a run that has no worker left.  A test that it
+        had started is returned here, and pytest-xdist's check at a normal
+        exit ends the run with an internal error.  A worker that ends after
+        it has sent its test list and before it is sent a test is sent
+        nothing, and the run passes.  pytest.exit() without a return code,
+        or with 2, ends the worker with the exit status of an interrupt
+        instead, and with 4 the controller of pytest-xdist 3.9.0 takes it
+        for a usage error.
         """
         crash_item = self.crash_item(node)
         del self._sent[node]
