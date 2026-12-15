@@ -32,11 +32,13 @@ that an entry got on the commit is to hold on the working tree:
     name does not carry over
   * which files of tests/ differ, among those that git does not ignore.
 
-The list of the commit is read with git show: nothing is checked out.  A
-commit that is not an ancestor of HEAD is named as such.  The script does not
-judge whether a test that failed under an entry was changed or removed, nor
-what such a test uses from tests/conftest.py or from its own module: that is
-judged by hand, from the files of tests/ that it names.
+The list of the commit is read with git show: nothing is checked out.  git runs
+without the variables of git of the environment (GIT_DIR, GIT_WORK_TREE and
+the others), which would point it at another repository.  A commit that is not
+an ancestor of HEAD is named as such.  The script does not judge whether a test
+that failed under an entry was changed or removed, nor what such a test uses
+from tests/conftest.py or from its own module: that is judged by hand, from the
+files of tests/ that it names.
 
 The exit code is 0 when every entry applies exactly once, the names are
 distinct and, with a commit, src/ has the same files with the same syntax
@@ -52,6 +54,7 @@ from __future__ import annotations
 import ast
 import fnmatch
 import importlib.util
+import os
 import subprocess
 import sys
 import types
@@ -269,9 +272,14 @@ def _tree(source: bytes, path: str) -> str:
     return ast.dump(tree)
 
 
+def _environment() -> dict[str, str]:
+    """The environment without the variables of git, which would point git at another repository or index."""
+    return {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+
 def _git(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     try:
-        done = subprocess.run(["git", *arguments], cwd=REPO, capture_output=True, text=True)
+        done = subprocess.run(["git", *arguments], cwd=REPO, capture_output=True, text=True, env=_environment())
     except OSError as error:
         raise Unusable(f"git cannot be run: {error}") from error
     if check and done.returncode != 0:
@@ -280,7 +288,7 @@ def _git(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str
 
 
 def _git_bytes(*arguments: str) -> bytes:
-    done = subprocess.run(["git", *arguments], cwd=REPO, capture_output=True)
+    done = subprocess.run(["git", *arguments], cwd=REPO, capture_output=True, env=_environment())
     if done.returncode != 0:
         raise Unusable(f"git {' '.join(arguments)}: {done.stderr.decode(errors='replace').strip()}")
     return done.stdout

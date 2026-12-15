@@ -2,11 +2,24 @@
 """Helpers for the trials of tests/mutation_part.py (section 6 of pytest-waves-architecture-plan.md).
 
 Usage, from the root of a clone of its own that is used for nothing else
-    python docs/design/part_trials.py narrow NUMBER ...
-    python docs/design/part_trials.py deadlock RECORD [ARGUMENT ...]
-    python docs/design/part_trials.py tempdir DIRECTORY RECORD [OPTION ...] -- [ARGUMENT ...]
-    python docs/design/part_trials.py limits
-    python docs/design/part_trials.py conditions DIRECTORY RECORD [OPTION ...] -- [ARGUMENT ...]
+    python -B docs/design/part_trials.py narrow NUMBER ...
+    python -B docs/design/part_trials.py deadlock RECORD [ARGUMENT ...]
+    python -B docs/design/part_trials.py part RECORD [OPTION ...] -- [ARGUMENT ...]
+    python -B docs/design/part_trials.py tempdir DIRECTORY RECORD [OPTION ...] -- [ARGUMENT ...]
+    python -B docs/design/part_trials.py limits
+    python -B docs/design/part_trials.py conditions DIRECTORY RECORD [OPTION ...] -- [ARGUMENT ...]
+    python -B docs/design/part_trials.py inject POINT RECORD [ARGUMENT ...]
+    python -B docs/design/part_trials.py blocked pipe|pty WAIT RECORD -- COMMAND ...
+    python -B docs/design/part_trials.py blockmark RECORD [ARGUMENT ...]
+    python -B docs/design/part_trials.py output pipe|pty|stopped
+    python -B docs/design/part_trials.py standin SECONDS
+
+Run it with ``-B``, so that Python writes no __pycache__/ into the clone.  A
+run of tests/mutation_part.py that the helper makes is a trial: its record
+begins with the command line of the helper that was typed, and
+tests/mutation_records.py takes every such run for a trial.  A Python that runs
+this helper is a process of tests/mutation_part.py to that script, so a trial
+does not start beside a part, nor a part beside a trial.
 
 narrow changes tests/mutation_check.py of this clone into the narrowed check:
 it runs tests/test_registration.py and tests/test_failure.py for the entries
@@ -19,13 +32,20 @@ tests/mutation_part.py, and sends SIGTERM to this process at the moment when
 the main thread writes the line of the control into RECORD and holds the lock
 of the record.  The script has to write "cut off by signal 15" and the state
 after the part, and end.  If it has not ended 60 seconds after the signal,
-the helper says so, ends the processes below it and exits with 3.
+the helper says so, ends the processes below it and exits with 5, a code of
+its own (3 is that of a failure of the script).
+
+part runs tests/mutation_part.py in this process, as the command of a part
+runs it, but with the command line of the helper at the start of RECORD: a
+trial.  blocked and blockmark start their parts with it.
 
 tempdir runs tests/mutation_part.py with DIRECTORY as its temporary directory,
 given on purpose, so that files and directories can be put there and above it
 without touching /tmp or /.  The state says that the directory was given by
 this helper, so that the run is taken for a trial, and the directory is no
-reason to refuse it.  The check that the script starts still uses /tmp.
+reason to refuse it.  The check that the script starts finds its own
+temporary directory, as Python's tempfile module does: /tmp where it can be
+used, otherwise another, such as /var/tmp.
 
 limits gives the function of tests/mutation_part.py that marks a run samples
 at each of its boundaries, and with a wall clock that is set back or forward,
@@ -42,26 +62,103 @@ more (which stays), nothing, and a pytest.ini in the temporary directory for 8
 seconds right after a sample.  It has to run as root in a mount namespace of
 its own (``unshare -m``): it mounts a tmpfs of 700 MB on DIRECTORY/sub and binds
 copies of /proc/meminfo and /proc/vmstat over the real ones, keeping a second
-copy of each, taken before the bind, to write them back from.  It prints what
-the "this run" line of each run showed.
+copy of each, taken before the bind, to write them back from (the copy of
+/proc/vmstat is not written back: the kill stays).  It refuses a DIRECTORY that
+is a temporary directory of the system (/tmp, /var/tmp and /usr/tmp, which
+Python's tempfile module tries once TMPDIR is taken out, and the one that it
+answers now) or a directory below or above one of them, / among them, since it
+writes DIRECTORY/tox.ini on the real file system.  It starts the part with
+``python -B``, and the record names the command of the helper that was typed.
+It prints what the "this run" line of each run showed.
+
+inject runs a part of the narrowed check through the real code of
+tests/mutation_part.py, as deadlock does, and brings about one fault or one
+signal at POINT; everything else happens for real.  POINT is early (SIGTERM
+when the run looks for a cut line at the end of RECORD, which every run does
+before its first line), stateafter (SIGTERM at
+the first command of the state after a normal end), betweenloop (the sampling
+thread cannot be started, after the command: line and the start of the
+check), reader (the thread that reads the lines of the check fails at its
+third line), stateafterfail (at the state after a normal end a stand-in of a
+process of the script is started below it, and the list of the processes
+fails; the stand-in sleeps for 60 seconds, and until it has ended no part
+starts), failinside (the sampling thread fails at its second sample, and the
+write of the line that says so fails as well), signalinfail (the sampling
+thread fails at its second sample, and SIGTERM comes when that failure begins
+to end the processes) or samplerfail (the sampling thread fails at its second
+sample).  Its own lines, "INJECT ...", go to the error output as the script
+writes its output, never waiting.  If the script has not ended 120 seconds
+after the moment, it ends the processes below it, writes the stacks of the
+threads into RECORD.stacks, and exits with 5.
+
+blocked starts COMMAND, a command line of this helper that writes RECORD (part
+or inject, so that the run is a trial), with its output a pipe that nobody
+reads, filled but for 400 bytes (pipe), or a terminal (pty, a pseudo-terminal)
+that nobody reads, filled to the brim.  COMMAND runs in a process group of its
+own, so that a signal can go to its process alone: blocked passes on to that
+group SIGTERM, SIGINT and SIGHUP that it gets itself, and kills the group when
+it ends before COMMAND, so that a stop of blocked reaches the part.  WAIT
+seconds after the line of the control in RECORD, or 300 seconds after the
+start when no such line comes, it sends SIGTERM to the process of COMMAND alone
+(none: no signal).  When COMMAND has not ended 200 seconds after the signal, or
+after its start without one, it kills the group.  It prints the exit code, what
+ran below the process at the signal, the lines of RECORD from the line of the
+control on, but samples and states, and how much of the output reached the
+pipe or terminal.
+
+blockmark, as root in a mount namespace of its own (``unshare -m``), runs a part
+of the narrowed check through part, in a process group of its own as blocked
+does, with NARROW_SLEEP=10 and its output a pipe that it reads
+until the "this run" line of the control, then fills and stops reading; during
+the run of the second entry it sets the memory available to 1023 MB for 20
+seconds in a copy of /proc/meminfo bound over the real one, and when the run
+of the fourth entry has started it reads the pipe again.  It prints when each
+run of the tests really started and ended, the lines of the check with their
+times in RECORD, and the "this run" lines: the run of the second entry has to
+be marked for memory, and the others not.  It keeps the copy of /proc/meminfo
+in a directory beside RECORD, which it removes at its end, and refuses a RECORD
+in or below a temporary directory of the system.
+
+output writes 2000 lines of 150 bytes through the function with which
+tests/mutation_part.py writes its output into a pipe that nobody reads (pipe),
+a terminal that nobody reads (pty), or a terminal whose output is stopped, as
+by Ctrl-S (stopped), and says how long the longest write took and how much
+went through: the script never waits for its output; the exit code is 1 when
+a write waited, or when the descriptor that the script shares ended up not
+blocking.  A terminal that nobody
+reads takes a write while it has any room, and a write of more than that room
+waits, which select alone does not see.
+
+standin sleeps for SECONDS: a Python that runs this helper, which the command
+of a part tells as a process of itself, for trials (v) and (w).
 """
 from __future__ import annotations
 
+import faulthandler
+import fcntl
 import importlib.util
+import json
 import os
+import pty
+import queue
 import re
+import select
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / "tests" / "mutation_check.py"
 PART = ROOT / "tests" / "mutation_part.py"
 NARROWED = ("tests/test_registration.py", "tests/test_failure.py")
+#: The command line of the helper that was typed, which conditions hands to the run that it starts.
+SHOWN = "PART_TRIALS_SHOWN"
 
 
 def main(argv: list[str]) -> int:
@@ -70,14 +167,30 @@ def main(argv: list[str]) -> int:
         return _narrow([int(argument) for argument in arguments])
     if command == "deadlock" and arguments:
         return _deadlock(arguments, argv)
+    if command == "part" and arguments:
+        return _script().main([str(PART), *arguments], shown=argv)
     if command == "tempdir" and len(arguments) >= 2:
         script = _script()
         script.GIVEN_TEMPORARY = Path(arguments[0]).resolve()
-        return script.main([str(PART), *arguments[1:]], shown=argv)
+        shown = json.loads(os.environ.pop(SHOWN)) if SHOWN in os.environ else argv
+        return script.main([str(PART), *arguments[1:]], shown=shown)
     if command == "limits" and not arguments:
         return _limits()
     if command == "conditions" and len(arguments) >= 2:
         return _conditions(Path(arguments[0]).resolve(), Path(arguments[1]), arguments[2:])
+    if command == "inject" and len(arguments) >= 2 and arguments[0] in POINTS:
+        return _inject(arguments[0], Path(arguments[1]), arguments[2:], argv)
+    if (command == "blocked" and len(arguments) >= 5 and arguments[0] in ("pipe", "pty") and arguments[3] == "--"
+            and (arguments[1] == "none" or re.fullmatch(r"\d+(\.\d+)?", arguments[1]))):
+        return _blocked(arguments[0], None if arguments[1] == "none" else float(arguments[1]), Path(arguments[2]),
+                        arguments[4:])
+    if command == "blockmark" and arguments:
+        return _blockmark(Path(arguments[0]), arguments[1:])
+    if command == "output" and len(arguments) == 1 and arguments[0] in ("pipe", "pty", "stopped"):
+        return _output(arguments[0])
+    if command == "standin" and len(arguments) == 1 and re.fullmatch(r"\d+", arguments[0]):
+        time.sleep(int(arguments[0]))
+        return 0
     print(__doc__.split("\n\n")[1])
     return 2
 
@@ -147,7 +260,7 @@ def _deadlock(arguments: list[str], argv: list[str]) -> int:
                   flush=True)
             script._end_processes()
         finally:
-            os._exit(3)
+            os._exit(5)
 
     threading.Thread(target=watchdog, daemon=True).start()
     record, rest = arguments[0], arguments[1:]
@@ -199,7 +312,27 @@ def _limits() -> int:
     return 1 if wrong else 0
 
 
+def _refused_directory(directory: Path) -> str:
+    """Why conditions does not take DIRECTORY, whose tox.ini it writes on the real file system, or nothing.
+
+    Not a temporary directory of the system, nor one below or above it: /tmp, /var/tmp and /usr/tmp, which Python's
+    tempfile module tries once TMPDIR is taken out, as the command of a part takes it out, and the one that it
+    answers now (the current directory, which it tries last, is not refused).
+    """
+    resolved = directory.resolve()
+    for place in (Path("/tmp"), Path("/var/tmp"), Path("/usr/tmp"), Path(tempfile.gettempdir())):
+        place = place.resolve()
+        if resolved == place or resolved in place.parents or place in resolved.parents:
+            return (f"{directory} is {place}, or a directory below or above it: the files of the trial would be put "
+                    "there")
+    return ""
+
+
 def _conditions(directory: Path, record: Path, rest: list[str]) -> int:
+    refused = _refused_directory(directory)
+    if refused:
+        print(refused)
+        return 2
     if os.readlink("/proc/self/ns/mnt") == os.readlink("/proc/1/ns/mnt"):
         print("run it in a mount namespace of its own: unshare -m python docs/design/part_trials.py conditions ...")
         return 2
@@ -236,7 +369,10 @@ def _conditions(directory: Path, record: Path, rest: list[str]) -> int:
             time.sleep(0.2)
         time.sleep(wait)
 
-    part = subprocess.Popen([sys.executable, str(Path(__file__)), "tempdir", str(sub), str(record), *rest])
+    part = subprocess.Popen(
+        [sys.executable, "-B", str(Path(__file__)), "tempdir", str(sub), str(record), *rest],
+        env={**os.environ, SHOWN: json.dumps(sys.argv)},  # the record names the command that was typed
+    )
     after(1, 5)
     (directory / "tox.ini").write_text("[tox]\n")
     say(f"run 1: {directory / 'tox.ini'}, above the temporary directory, for 20 s")
@@ -283,6 +419,430 @@ def _conditions(directory: Path, record: Path, rest: list[str]) -> int:
             reasons = line.split("; DOES NOT COUNT: ", 1)[1] if "; DOES NOT COUNT: " in line else "not marked"
             print(f"    {line[:21]}{line.split(' this run: ', 1)[1].split(',', 1)[0]}: {reasons}")
     return 0
+
+#: The moments of inject.
+POINTS = ("early", "stateafter", "betweenloop", "reader", "stateafterfail", "failinside", "signalinfail",
+          "samplerfail")
+
+
+def _inject(point: str, record: Path, rest: list[str], argv: list[str]) -> int:
+    script = _script()
+    real_end_processes = script._end_processes  # taken before any point patches it
+    moment: list[float] = []
+    armed = {"after": False, "done": False, "puts": 0, "samples": 0}
+
+    def say(text: str) -> None:
+        script._say(f"INJECT {text}", descriptor=2)
+
+    def fire(what: str) -> None:
+        moment.append(time.monotonic())
+        say(f"{what}: SIGTERM to this process now")
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    def fault(what: str) -> None:
+        moment.append(time.monotonic())
+        say(f"{what}: it fails now")
+        raise RuntimeError(f"brought about by part_trials.py inject: {what}")
+
+    if point == "early":
+        real_end = script._Writer.end_cut_line
+
+        def end_cut_line(self):
+            if not armed["done"]:
+                armed["done"] = True
+                fire("the run ends a cut line, before its first line")
+            return real_end(self)
+
+        script._Writer.end_cut_line = end_cut_line
+    elif point in ("stateafter", "stateafterfail"):
+        real_write, real_command, real_processes = script._Writer.write, script._command, script._processes
+
+        def write(self, text, **options):
+            line = real_write(self, text, **options)
+            if text.startswith("exit code: "):
+                armed["after"] = True
+            return line
+
+        def command(*words, **options):
+            if point == "stateafter" and armed["after"] and not armed["done"]:
+                armed["done"] = True
+                fire(f"the first command of the state after a normal end, {' '.join(words[:4])}")
+            return real_command(*words, **options)
+
+        def processes():
+            if point == "stateafterfail" and armed["after"] and not armed["done"]:
+                armed["done"] = True
+                standin = subprocess.Popen([sys.executable, "-B", str(Path(__file__)), "standin", "60"],
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                           stderr=subprocess.DEVNULL)
+                say(f"{standin.pid}, a stand-in of a process of the script, runs below it")
+                fault("the list of the processes in the state after a normal end")
+            return real_processes()
+
+        script._Writer.write, script._command, script._processes = write, command, processes
+    elif point == "betweenloop":
+        class Thread(threading.Thread):
+            def start(self):
+                if getattr(self, "_target", None) is not None and self._target.__name__ == "sample":
+                    fault("the start of the sampling thread, after the check has started")
+                return super().start()
+
+        script.threading = types.SimpleNamespace(**{name: getattr(threading, name) for name in dir(threading)
+                                                    if not name.startswith("__")})
+        script.threading.Thread = Thread
+    elif point == "reader":
+        class Queue(queue.Queue):
+            def put(self, item, *more, **options):
+                if threading.current_thread() is not threading.main_thread() and isinstance(item, str):
+                    armed["puts"] += 1
+                    if armed["puts"] == 3 and not armed["done"]:
+                        armed["done"] = True
+                        fault("the thread that reads the lines of the check, at its third line")
+                return super().put(item, *more, **options)
+
+        script.queue = types.SimpleNamespace(Queue=Queue, Empty=queue.Empty)
+    else:  # failinside, signalinfail, samplerfail
+        real_sample, real_write, real_end = script._sample, script._Writer.write, script._end_processes
+
+        def sample(temporary):
+            if threading.current_thread() is not threading.main_thread():
+                armed["samples"] += 1
+                if armed["samples"] == 2 and not armed["done"]:
+                    armed["done"] = True
+                    fault("the second sample of the sampling thread")
+            return real_sample(temporary)
+
+        def write(self, text, **options):
+            if point == "failinside" and text.startswith("tests/mutation_part.py failed"):
+                say("the write of the line of the failure fails now")
+                raise ValueError("brought about by part_trials.py inject: the write of the line of the failure")
+            return real_write(self, text, **options)
+
+        def end_processes():
+            if point == "signalinfail" and threading.current_thread() is not threading.main_thread():
+                say("the failure begins to end the processes: SIGTERM to this process now")
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(0.5)
+            return real_end()
+
+        script._sample, script._Writer.write, script._end_processes = sample, write, end_processes
+
+    def watchdog() -> None:
+        deadline = time.monotonic() + 900
+        while not moment and time.monotonic() < deadline:
+            time.sleep(0.2)
+        time.sleep(max(0.0, (moment[0] if moment else time.monotonic()) + 120 - time.monotonic()))
+        try:
+            real_end_processes()
+            say(f"WATCHDOG: the script had not ended 120 seconds after the moment; its processes are ended, and the "
+                f"stacks of its threads are in {record}.stacks")
+            with open(f"{record}.stacks", "w") as file:  # never the output, which may be blocked
+                faulthandler.dump_traceback(file, all_threads=True)
+        finally:
+            os._exit(5)
+
+    threading.Thread(target=watchdog, daemon=True).start()
+    return script.main([str(PART), str(record), "--", *rest], shown=argv)
+
+
+def _family(root: int) -> list[str]:
+    """What runs below the process ``root``: the check, runs of the tests, workers and others."""
+    table = {}
+    for directory in Path("/proc").iterdir():
+        if directory.name.isdigit():
+            try:
+                fields = (directory / "stat").read_bytes().rsplit(b")", 1)[1].split()
+                words = (directory / "cmdline").read_bytes().decode(errors="replace").replace("\0", " ")
+            except (OSError, IndexError):
+                continue
+            table[int(directory.name)] = (int(fields[1]), fields[0].decode(), words)
+    family, grew = {root}, True
+    while grew:
+        more = {pid for pid, (parent, *_rest) in table.items() if parent in family} - family
+        family |= more
+        grew = bool(more)
+    return sorted(("check" if "mutation_check.py" in table[pid][2] else "run" if "-m pytest" in table[pid][2]
+                   else "worker" if " -c " in table[pid][2] else "other") + (" (ended)" if table[pid][1] == "Z" else "")
+                  for pid in family - {root} if pid in table)
+
+
+def _blocked(how: str, wait: float | None, record: Path, command: list[str]) -> int:
+    if how == "pipe":
+        reader, output = os.pipe()
+        size = fcntl.fcntl(output, fcntl.F_GETPIPE_SZ)
+        os.set_blocking(output, False)
+        filled = 0
+        while filled < size - 400:
+            try:
+                filled += os.write(output, b"x" * min(4096, size - 400 - filled))
+            except BlockingIOError:
+                break
+        os.set_blocking(output, True)
+        print(f"the output: a pipe of {size} bytes that holds {filled}, and nobody reads it", flush=True)
+    else:
+        reader, output = pty.openpty()
+        filler = os.open(os.ttyname(output), os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY)
+        filled = 0
+        try:
+            while True:
+                filled += os.write(filler, b"x" * 1024)
+        except BlockingIOError:
+            pass
+        os.close(filler)
+        print(f"the output: a terminal that holds {filled} bytes, to the brim, and whose other side nobody reads",
+              flush=True)
+    size = record.stat().st_size if record.exists() else 0
+    start = time.monotonic()
+    process = _grouped(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
+    os.close(output)
+    try:
+        return _watched(process, wait, record, size, start, reader, filled)
+    finally:
+        _end_group(process)
+
+
+def _grouped(command: list[str], **options) -> subprocess.Popen:
+    """COMMAND in a process group of its own, to which SIGTERM, SIGINT and SIGHUP of this helper are passed on."""
+    process = subprocess.Popen(command, process_group=0, **options)
+
+    def passed_on(number: int, _frame: object) -> None:
+        try:
+            os.killpg(process.pid, number)
+        except OSError:
+            pass
+
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, passed_on)
+    return process
+
+
+def _end_group(process: subprocess.Popen) -> None:
+    """Kill what is left of the process group of COMMAND."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    process.wait()
+
+
+def _watched(process: subprocess.Popen, wait: float | None, record: Path, size: int, start: float, reader: int,
+             filled: int) -> int:
+    def lines() -> list[str]:
+        try:
+            return record.read_bytes()[size:].decode(errors="replace").splitlines()
+        except FileNotFoundError:
+            return []
+
+    signalled = None
+    if wait is not None:
+        while not any(re.match(r"^\S+ \| (ok|FAILED) +control ", line) for line in lines()):
+            if process.poll() is not None:
+                break
+            if time.monotonic() > start + 300:
+                print("no line of the control 300 seconds after the start", flush=True)
+                wait = 0
+                break
+            time.sleep(0.2)
+        time.sleep(wait)
+        if process.poll() is None:
+            print(f"below the process of the command: {_family(process.pid)}; SIGTERM to it alone", flush=True)
+            process.send_signal(signal.SIGTERM)
+            signalled = time.monotonic()
+    try:
+        code = process.wait(timeout=max(0.0, (signalled or start) + 200 - time.monotonic()))
+        print(f"the command ended with exit code {code}, {time.monotonic() - (signalled or start):.1f} s after "
+              f"{'the signal' if signalled else 'its start'}", flush=True)
+    except subprocess.TimeoutExpired:
+        _end_group(process)
+        print("the command had not ended 200 seconds later: SIGKILL to its process group", flush=True)
+    found = lines()
+    first = next((index for index, line in enumerate(found) if re.match(r"^\S+ \| (ok|FAILED) +control ", line)), 0)
+    print("the lines of the record from the line of the control on, but samples and states:")
+    for line in found[first:]:
+        if " sample: " not in line and not line.startswith("    ") and not line[21:].startswith("state "):
+            print("    " + line[:150])
+    os.set_blocking(reader, False)
+    got = b""
+    try:
+        while True:
+            chunk = os.read(reader, 65536)
+            if not chunk:
+                break
+            got += chunk
+    except OSError:
+        pass
+    os.close(reader)
+    print(f"what reached the output after the {filled} bytes put in first: {len(got) - filled} bytes, the last of "
+          f"them {got[filled:][-200:]!r}")
+    return 0
+
+
+def _blockmark(record: Path, rest: list[str]) -> int:
+    if os.readlink("/proc/self/ns/mnt") == os.readlink("/proc/1/ns/mnt"):
+        print("run it in a mount namespace of its own: unshare -m python docs/design/part_trials.py blockmark ...")
+        return 2
+    folder = record.resolve().parent
+    for place in (Path("/tmp"), Path("/var/tmp"), Path("/usr/tmp"), Path(tempfile.gettempdir())):
+        if folder == place.resolve() or place.resolve() in folder.parents:
+            print(f"the record is refused: it lies in or below {place}, a temporary directory of the system")
+            return 2
+    started = time.monotonic()
+
+    def say(text: str) -> None:
+        print(f"[{time.monotonic() - started:6.1f}] {text}", flush=True)
+
+    copies = record.parent / "proc-copies-blockmark"
+    copies.mkdir(exist_ok=True)
+    shutil.copyfile("/proc/meminfo", copies / "meminfo")
+    real = (copies / "meminfo").read_text()
+    subprocess.run(["mount", "--bind", str(copies / "meminfo"), "/proc/meminfo"], check=True)
+
+    def put(text: str) -> None:
+        with open(copies / "meminfo", "r+") as file:  # in place: the bind holds the file, not its name
+            file.write(text)
+            file.truncate()
+
+    reader, output = os.pipe()
+    reading = threading.Event()
+    reading.set()
+    got: list[bytes] = []
+
+    def read() -> None:
+        while True:
+            if not reading.is_set():
+                time.sleep(0.05)
+                continue
+            if not select.select([reader], [], [], 0.1)[0]:
+                continue
+            data = os.read(reader, 65536)
+            if not data:
+                return
+            got.append(data)
+
+    threading.Thread(target=read, daemon=True).start()
+    size = record.stat().st_size if record.exists() else 0
+    part = _grouped([sys.executable, "-B", str(Path(__file__)), "part", str(record), "--", *rest], cwd=ROOT,
+                    stdin=subprocess.DEVNULL, stdout=output, stderr=output, env={**os.environ, "NARROW_SLEEP": "10"})
+    runs: dict[int, list[float | None]] = {}
+
+    def watch() -> None:
+        while part.poll() is None:
+            table = {}
+            for directory in Path("/proc").iterdir():
+                if directory.name.isdigit():
+                    try:
+                        fields = (directory / "stat").read_bytes().rsplit(b")", 1)[1].split()
+                        words = (directory / "cmdline").read_bytes()
+                    except (OSError, IndexError):
+                        continue
+                    table[int(directory.name)] = (int(fields[1]), fields[0], words)
+            family, grew = {part.pid}, True
+            while grew:
+                more = {pid for pid, (parent, *_rest) in table.items() if parent in family} - family
+                family |= more
+                grew = bool(more)
+            alive = {pid for pid in family if pid in table and b"-m\0pytest" in table[pid][2] and table[pid][1] != b"Z"}
+            for pid in alive:
+                runs.setdefault(pid, [time.time(), None])
+            for pid, times in runs.items():
+                if times[1] is None and pid not in alive:
+                    times[1] = time.time()
+            time.sleep(0.05)
+
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        while b"this run: " not in b"".join(got):
+            if part.poll() is not None:
+                print(f"the part ended before the 'this run' line of its control, with exit code {part.returncode}")
+                return 1
+            time.sleep(0.05)
+        reading.clear()
+        time.sleep(0.3)
+        os.set_blocking(output, False)
+        filled = 0
+        for piece in (4096, 1):
+            try:
+                while True:
+                    filled += os.write(output, b"#" * piece)
+            except BlockingIOError:
+                pass
+        os.set_blocking(output, True)
+        say(f"the 'this run' line of the control was read; the pipe is full now ({filled} bytes of this helper)")
+
+        def run(count: int) -> None:
+            while len(runs) < count and part.poll() is None:
+                time.sleep(0.05)
+
+        run(3)
+        time.sleep(1)
+        put(re.sub(r"(?m)^MemAvailable:.*$", "MemAvailable:    1048000 kB", real))
+        say("the third run of the tests, that of the second entry, runs: MemAvailable 1048000 kB for 20 s")
+        time.sleep(20)
+        put(real)
+        say("MemAvailable is back")
+        run(5)
+        time.sleep(2)
+        say("the run of the fourth entry has started: the pipe is read again")
+        reading.set()
+        code = part.wait()
+        say(f"the part ended with exit code {code}")
+    finally:
+        _end_group(part)
+        os.close(output)
+        subprocess.run(["umount", "/proc/meminfo"])
+        shutil.rmtree(copies, ignore_errors=True)
+    print("when each run of the tests really started and ended (UTC):")
+    for index, (_pid, (begin, end)) in enumerate(sorted(runs.items(), key=lambda item: item[1][0])):
+        print(f"    {'control' if index == 0 else f'entry {index}'}: {time.strftime('%H:%M:%S', time.gmtime(begin))} "
+              f"to {time.strftime('%H:%M:%S', time.gmtime(end)) if end else '?'}")
+    print("the lines of the check in the record, its samples with the memory, and its 'this run' lines:")
+    for line in record.read_bytes()[size:].decode(errors="replace").splitlines():
+        if line[20:23] == " | " and not line[23:].startswith("    "):
+            print("    " + line[:110])
+        elif " sample: " in line:
+            found = re.search(r"memory available (\d+) MB", line)
+            print(f"    {line[:20]} sample: memory available {found[1] if found else '?'} MB")
+        elif " this run: " in line:
+            marked = line.split("; DOES NOT COUNT: ", 1)[1] if "; DOES NOT COUNT: " in line else "not marked"
+            print(f"    {line[:20]} this run: {line.split(' this run: ', 1)[1].split(',', 1)[0]}: {marked}")
+    return 0
+
+
+def _output(how: str) -> int:
+    script = _script()
+    if how == "pipe":
+        reader, output = os.pipe()
+    else:
+        reader, output = pty.openpty()
+        if how == "stopped":
+            import termios
+            termios.tcflow(output, termios.TCOOFF)
+    descriptor = os.dup(output)  # the script's own descriptor of the output, as 1 is in the script
+    longest, written, line = 0.0, 0, "y" * 149
+    for _ in range(2000):
+        started = time.monotonic()
+        done = threading.Event()
+        threading.Thread(target=lambda: (script._say(line, descriptor), done.set()), daemon=True).start()
+        if not done.wait(10):
+            print(f"{how}: a write of a line waited more than 10 seconds, after {written} bytes: the output made the "
+                  "script wait", flush=True)
+            os._exit(1)
+        longest = max(longest, time.monotonic() - started)
+        written += 150
+    os.set_blocking(reader, False)
+    through = 0
+    try:
+        while True:
+            chunk = os.read(reader, 65536)
+            if not chunk:
+                break
+            through += len(chunk)
+    except OSError:
+        pass
+    blocking = os.get_blocking(descriptor)
+    print(f"{how}: {written} bytes given in 2000 lines, {through} went through, the longest write took "
+          f"{longest * 1000:.2f} ms; the shared descriptor is {'blocking' if blocking else 'NOT blocking'} afterwards")
+    return 0 if blocking else 1
 
 
 if __name__ == "__main__":

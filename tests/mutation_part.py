@@ -5,30 +5,50 @@ Usage
     python tests/mutation_part.py RECORD [--nice N] [--cores LIST] [--start-anyway] -- ARGUMENT ...
     python tests/mutation_part.py RECORD --state LABEL
     Exit codes: 0 and 1 are the check's (every entry that ran was killed, or
-    not); 2 a start that is refused, a command line that is not understood, a
-    RECORD that is refused or that another run of this script is writing; 3 a
-    failure of this script itself, as a record that cannot be written; 4 a
-    check that ended otherwise, by a signal or with another exit code than 0
-    or 1; 128 + N after signal N.
+    not); 2 a start that is refused, a command line that is not understood or
+    that holds a control character, a RECORD that is refused or that another
+    run of this script is writing, a priority or cores that cannot be set; 3 a
+    failure of this script itself, which from the command: line until the check
+    has ended first ends the processes of the part, and whose traceback stands
+    in the error output, but when the record cannot be written or the ending
+    of the failure fails itself; 4 a check that ended otherwise, by a signal or
+    with another exit code than 0 or 1; 128 + N after signal N.
 
 The first form runs ``python tests/mutation_check.py ARGUMENT ...`` (``--part
 K/N``, words from the names of entries, or both) and appends to the file
 RECORD, which it creates if need be:
 
-  * the command line of this script, with the form of the record (3)
+  * the command line of this script, with the form of the record (4)
   * the state of the repository and of the machine before the part and after it
   * the command of the check, and every line that the check prints, with the
-    time at which the line came and the mark "| " in front of it, which no
-    line of this script has
+    time at which the script took the line and the mark "| " in front of it,
+    which no line of this script has
   * a sample of the machine at the start, every 15 seconds while the part runs,
     and at the line of the control and of each entry
   * after the line of the control and of each entry, what the samples of that
     run showed
   * the exit code of the check.
 
-The second form appends the command line and a state alone.  The lines of the
-check are printed as well.  All times are written in UTC, from the wall clock.
-tests/mutation_records.py reads the records of this form only.
+The second form appends its command line and a state alone.  All times are
+written in UTC, from the wall clock.  tests/mutation_records.py reads records
+of form 4 of the record only, which both forms write.  The lines of the check
+are shown in the output as well, but the script never waits for its output: it
+writes a terminal or a pipe through a descriptor of its own, opened anew in a
+mode in which no write waits (the descriptor that it shares with the shell
+keeps its mode), and another output only when select says that it can take a
+write; a line that the output cannot take at once (a pipe or a terminal that
+nobody reads, a terminal that is stopped) is left out of the output, or the
+rest of it, never out of the record, and a terminal that cannot be opened anew
+(another user's) gets no output at all.  Run in the background of a shell
+whose terminal has tostop set, the script is stopped by its first write to the
+terminal, as any process is: start it in the foreground or with its output
+elsewhere.  In the values of the record each name, path and process is made
+plain by itself, a character that would end or break a line (a control
+character of ASCII, U+0085, U+2028 or U+2029) standing as "?", so that a value
+keeps its lines; the command lines are written as they are, since
+tests/mutation_records.py reads their words, so a command line, or a path of
+the Python or of the clone, that holds such a character is refused before
+anything is written.
 
 RECORD is refused before anything starts when it lies below /tmp or below the
 temporary directory that the script found, when it is not a regular file and
@@ -42,20 +62,21 @@ without its end, as a record that filled leaves it, first writes at the end of
 that line the mark " <<the line was cut here>>" and ends it, and so does a run
 before it writes again after a write of its own that failed; a mark that is cut
 itself leaves the line still without its end, and the next write marks it
-again.
-The procedure of a full check (section 6 of
+again.  Nothing else of a run is written before its command line.  The
+procedure of a full check (section 6 of
 docs/design/pytest-waves-architecture-plan.md) gives each part a record of its
 own, and each run again of a part or of entries a record of its own as well.
 
 The check passes its environment on to every run of the tests, so this script
 first takes out of its own environment what is known to change those runs: CI,
-TMPDIR, TEMP, TMP, every variable whose name begins with PYTEST or PYTHON, and
-FORCE_COLOR, PY_COLORS and NO_COLOR, which pytest reads for colour.  With
-FORCE_COLOR set, for example, pytest colours its summary, the check finds no
-failing test in it, and every entry is BROKEN.  A variable that changes the
-runs and is not in this list shows in the line of the control or in a line
-BROKEN.  The record names the variables that were set, never their values or
-the rest of the environment.
+TMPDIR, TEMP, TMP, every variable whose name begins with PYTEST, PYTHON or GIT_
+(those of git would change what the state reads of the clone; this environment
+sets GIT_EDITOR, which each state then names), and FORCE_COLOR, PY_COLORS and
+NO_COLOR, which pytest reads for colour.  With FORCE_COLOR set, for example,
+pytest colours its summary, the check finds no failing test in it, and every
+entry is BROKEN.  A variable that changes the runs and is not in this list
+shows in the line of the control or in a line BROKEN.  The record names the
+variables that were set, never their values or the rest of the environment.
 
 ``--nice N`` runs the part at that niceness (a negative one needs the right
 to raise the priority), and ``--cores LIST`` on those cores only, for example
@@ -67,95 +88,138 @@ first, and a part does not start when Python's tempfile module answers another
 directory, as it does when /tmp is full or cannot be written.  The check finds
 its own temporary directory a moment later, in the same way; that the two agree
 is not checked.  docs/design/part_trials.py gives the script another directory
-on purpose, for a trial: the state says so, and the directory is then no reason
-to refuse.  The second form writes its state whatever directory it finds, and
-says when that is not /tmp: it did not look where the check works.
+on purpose, for a trial, by setting it in the code of this script: the state
+says so, and the directory is then no reason to refuse.  The second form writes
+its state whatever directory it finds, and says when that is not /tmp: it did
+not look where the check works.
 
 Before it starts the check, the script refuses to start, with exit code 2 and
 the reasons in its output and in RECORD, when the state before shows
 
   * a tree that is not clean: ``git status`` is not empty, or a file is hidden
     from it, being tracked and marked assume-unchanged or skip-worktree, or
-    untracked and ignored other than by a .gitignore file (by .git/info/exclude
-    or by the excludes file of git's configuration)
+    untracked and ignored by git, whatever ignores it, but for those below a
+    __pycache__/ directory and below src/pytest_waves.egg-info/, which Python
+    and ``pip install -e .`` make.  A .pytest_cache/, the cache of a tool with
+    a .gitignore of its own (.mypy_cache/, .ruff_cache/), an environment inside
+    the clone, a .claude/settings.local.json that a global ignore file of git
+    hides, and an untracked .gitignore that ignores itself and what lies beside
+    it, all refuse a start
   * a file that pytest would read as its configuration in the temporary
     directory or above it
   * a directory of a check in the temporary directory
   * a process of a check, of its runs or of another run of this script
   * a temporary directory of the system that is not /tmp
+  * no setpriv (util-linux) on the PATH, with which every command of the state
+    runs
   * a command of the state that could not be read.
 
 A process of a check or of this script is told by what it runs: a Python (a
-program whose name is python, with a version or without) whose script, its
-first argument that is no option, is a file named mutation_check.py or
-mutation_part.py.  The processes of the runs of a check are told by their
-TMPDIR, which lies beside the check's control/.  A reader, an editor, a search,
-a pathspec or a shell that has the name in its arguments is none.  Not told
-are a Python that runs ``-m mutation_part`` or ``-c``, and
-docs/design/part_trials.py, which runs the code of this script for a trial: no
-trial runs beside a part or beside another trial.  This script
-and its ancestors are passed over.  ``nice`` and ``taskset`` run the command in
-their own process, so a run started through them shows as the one process of
-the Python; ``timeout`` stays in front of it as a process of its own, which is
-not listed.  ``--start-anyway`` starts the part all the same: the state says
-so, and a part started with it does not count for a full check.
+program whose name is python, with a version or without, and with the letters
+of its build, as python3.15t and python3.15d) whose script, its first argument
+that is no option, is a file named mutation_check.py, mutation_part.py or
+part_trials.py.  The helper of the trials runs the code of this script: a part
+does not start beside a trial, nor a trial beside a part.  The processes of the
+runs of a check are told by their TMPDIR, which lies beside the check's
+control/.  A reader, an editor, a search, a pathspec or a shell that has the
+name in its arguments is none, and a Python that runs ``-m mutation_part`` or
+``-c`` is not told.  This script and its ancestors are passed over.  ``nice``
+and ``taskset`` run the command in their own process, so a run started through
+them shows as the one process of the Python; ``timeout`` stays in front of it
+as a process of its own, which is not listed.  ``--start-anyway`` starts the
+part all the same: the state says so, and a part started with it does not
+count for a full check.
 
 Start the script with the time limit of the environment and do not detach it
 (no setsid, no nohup): a stop has to reach the whole process group.  When the
-script is ended by a signal that it catches (SIGTERM, SIGINT or SIGHUP), it
-writes to RECORD only, never to its output, which could be blocked: first what
-the samples of the last run showed, if that line was still held back for the
-failing tests of its entry, and "cut off by signal N"; then it sends SIGTERM to
-the check and to every process of the part, the orphans of the part included,
-whose subreaper it is, kills what is left after about a second, writes the
-state after the part and exits with 128 + N.  The commands of a state run in a
-process group of their own, so that a second signal to the group of the script
-does not end them.  The state takes about half a second, so a time limit that
-kills soon after its SIGTERM may cut it off as well.  A record whose
-"cut off by signal" line is not followed by that state gets it from the second
-form, which is run before anything else is done, with the Python that ran the
-part (a state that another Python writes differs from the state before):
+script is ended by a signal that it catches (SIGTERM, SIGINT or SIGHUP) while
+the check runs, it writes to RECORD only: first what the samples of the last
+run showed, if that line was still held back for the failing tests of its
+entry, and "cut off by signal N"; then it sends SIGTERM to the check and to
+every process of the part, the orphans of the part included, whose subreaper it
+is, kills what is left after about a second, writes the state after the part
+and exits with 128 + N.  From the first line of a run until its command: line,
+the handler writes only "cut off by signal N" and exits with 128 + N: nothing
+runs that it could end, and the run has no state after.  After the
+check has ended, a signal ends nothing and writes no state: the script writes
+the exit code and the state after as at a normal end, then the line "signal N
+came after the end of the check: tests/mutation_part.py exits with 128 + N",
+and exits with that code.  Before the first line of a run, and after its last
+line, a signal ends the script as it ends any Python: SIGINT, SIGTERM and SIGHUP
+by the signal, without a line in RECORD.
+
+The commands of a state run in a process group of their own, so that a second
+signal to the group of the script does not end them, and through ``setpriv
+--pdeathsig KILL``, started by the thread that then waits for the command, so
+that a command ends with the script, also when the script is killed.  Each has
+60 seconds: one that has not ended by then is ended with its whole process
+group and named "not read: ... did not end within 60 s".  A command that is
+started in the moment before its parent-death signal is set can outlive a
+script that is killed in that moment; the signal reaches the command and not
+what that starts (git, pip and df start nothing here); a state in which git
+hangs takes three limits, since the files hidden from git status are not looked
+for further once the first command of them has failed; and under a time limit
+that kills soon after its SIGTERM, as that of this environment (1.5 s), a
+command that hangs leaves the state after cut off, and the second form then
+writes it with "not read" for that command.  Otherwise the state takes about
+half a second, so such a time limit may cut off the state after a cut-off as
+well, which the handler writes after up to a second of ending the processes.  A
+record whose "cut off by signal" line is not followed by that state gets it
+from the second form, which is run before anything else is done, with the
+Python that ran the part (a state that another Python writes differs from the
+state before):
 
     PYTHON tests/mutation_part.py RECORD --state "after the part was cut off"
 
-The same holds after a kill of the whole group, which writes nothing.  A kill
-of this script alone does not stop the part: the check goes on to the end of
-the run in progress, which is up to one run (6 to 17 minutes for the full
-suite at the raised priority), and then ends and removes its directory.  After
-every other cut-off the check's directory, the one that holds control/, is
-left in the temporary directory, unless the check had ended already, after its
-last entry.  It is removed, when no process of a check is running, before the
-next part starts, since the script does not start beside it.  When a signal
-comes right after the line of an entry, its failing tests that still wait to be
-read are lost: the line then has none listed, and tests/mutation_records.py
-does not count it.  Once the check has ended, and at the start, before the
-script holds RECORD, a signal ends the script as it ends any Python: SIGINT,
-SIGTERM and SIGHUP by the signal, without a line in RECORD.
+The same holds after a kill of the whole group, which writes nothing, and after
+a kill in the moment after the check has ended.  A kill of this script alone
+does not stop the part: the check goes on to the end of the run in progress,
+which is up to one run (6 to 17 minutes for the full suite at the raised
+priority), and then ends and removes its directory.  After every other cut-off
+the check's directory, the one that holds control/, is left in the temporary
+directory, unless the check had ended already, after its last entry.  It is
+removed, when no process of a check is running, before the next part starts,
+since the script does not start beside it.  When a signal or a failure comes,
+the lines of the check that the script has not taken yet, in its queue or still
+in the pipe, are lost; so, when a signal comes right after the line of an
+entry, its failing tests can be lost: the line then has none listed, and
+tests/mutation_records.py does not count it.
 
-When RECORD cannot be written any more, in the main thread or in the one that
-samples, the script ends the processes of the part as the handler does, says in
-its output what failed, without a traceback, and exits with 3, as for any other
-failure of the script itself.  When the check ends by a signal or with another
-exit code than 0 or 1 (2 when Python cannot open it), the record has its exit
-code and says so, and the script exits with 4.
+From the command: line until the check has ended, whatever fails in the script,
+also in the thread that samples and in the one that reads the lines of the
+check, ends the processes of the part as the handler does: the record gets the
+lines that the script had taken, the "this run" line that it held, the line
+"tests/mutation_part.py failed: ..." and the state after; the script says in
+its output what failed, with the traceback in its error output unless the
+record could not be written, and exits with 3.  After the check has ended, a
+failure ends no process: what the part left stays for the state after, which
+is written as at a normal end, unless the failure came in it, and then the
+second form writes it.  Before the command: line nothing runs that could be
+ended: a record that cannot be written is said in one line, any other failure
+with its traceback, and the exit code is 3 as well.  Of a signal and a failure,
+whichever comes first ends a part, and the other does nothing, so a record gets
+one state after at most.  When the check ends by a signal or with another exit
+code than 0 or 1 (2 when Python cannot open it), the record has its exit code
+and says so, and the script exits with 4.
 
 What the state holds
     the commit; ``git status --porcelain --untracked-files=all``, which has to
-    be empty, and the files hidden from it; the Python and ``python -m pip
-    list``; the names of the variables taken out (for a state alone, those of
-    the list that are set in the environment of the command); in the state
+    be empty, and the files hidden from it (above); the Python and ``python -m
+    pip list``; the names of the variables taken out (for a state alone, those
+    of the list that are set in the environment of the command); in the state
     before a part, the niceness, the cores and whether it was started with
     --start-anyway; the temporary directory; the files in it and above it that
     pytest would read as its configuration, whatever they hold; ``df -h`` of
     the temporary directory; the number of out-of-memory kills; and what an
     earlier part left behind: directories of a check in the temporary
-    directory, and processes of a check, of its runs or of this script.  A
-    command of the state that cannot be started, ends with another exit code
-    than 0 or is ended by a signal is named, with how it ended, where its
-    answer would stand ("not read: ..."): a state never says what it has not
-    read.  A clean tree is what git says of it; the clone made for a full
-    check has no file marked assume-unchanged or skip-worktree and nothing in
-    its .git/info/exclude, and the state looks for both.
+    directory, and processes of a check, of its runs or of this script.  The
+    commands of git run with ``-c core.fsmonitor=false``, so that no hook of
+    the configuration hides a change.  A command of the state that cannot be
+    started, ends with another exit code than 0, is ended by a signal or does
+    not end within its limit, and ``git status`` that writes to its error
+    output (the user's decision of 2026-12-15), is named, with how it ended,
+    where its answer would stand ("not read: ..."): a state never says what it
+    has not read.
 
 A sample holds the 1-minute load average, the time that tasks have waited for
 a processor (the total of "some" in /proc/pressure/cpu), the memory that is
@@ -181,16 +245,23 @@ a sample of the run shows
 
 Such an entry runs again by name (plan section 6).  After a line SURVIVED,
 the words hold only where a file that pytest would read is among the reasons:
-the other conditions can make a test fail, not pass.  A failure at the time
-limit of a test reads like any failed assertion, so the output of the check
-alone cannot show that load or a full disk killed an entry.  The limits do not
-catch a condition shorter than the 15 seconds between two samples, such as a
-file that comes and goes between them or a short burst of load; and the load
-and the waiting for a processor are those of the whole machine, so busy
-processes on other cores mark a part as well.
+the other conditions can make a test fail, not pass.  A
+failure at the time limit of a test reads like any failed assertion, so the
+output of the check alone cannot show that load or a full disk killed an entry.
+The limits do not catch a condition shorter than the 15 seconds between two
+samples, such as a file that comes and goes between them or a short burst of
+load; and the load and the waiting for a processor are those of the whole
+machine, so busy processes on other cores mark a part as well.  The script
+tells the line of an entry by its first nine characters, which without their
+spaces are the word of a verdict, followed by a space, as the check writes it,
+so a line of pytest's output that begins so, as can follow a line BROKEN, gets
+a sample and a "this run" line as well; no verdict and no mark changes by it,
+since tests/mutation_records.py reads such a "this run" line as none, and the
+next run begins in the same moment.
 
 The script needs Linux: it reads /proc and sets the priority and the cores
-of its own process, which the check and its runs inherit.
+of its own process, which the check and its runs inherit; and setpriv of
+util-linux, with which the commands of its state run.
 """
 from __future__ import annotations
 
@@ -200,7 +271,9 @@ import math
 import os
 import queue
 import re
+import select
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -217,7 +290,7 @@ CHECK = Path(__file__).resolve().with_name("mutation_check.py")
 SCRIPT = Path(__file__).resolve()
 
 #: The form of the record that this script writes, in its first line; tests/mutation_records.py reads this form.
-FORM = 3
+FORM = 4
 HEADER = f"tests/mutation_part.py, form {FORM}, "
 #: The mark in front of every line of the check in the record.
 MARK = "| "
@@ -225,6 +298,9 @@ MARK = "| "
 CUT = " <<the line was cut here>>"
 #: Where the answer of a command of the state would stand when it could not be read.
 UNREAD = "not read: "
+#: The characters that would end or break a line of the record: in a value of the record each stands as "?", and a
+#: command line, or a path of the Python or of the clone, that holds one is refused.
+CONTROL = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029]")
 
 #: The temporary directory of the system for a part.
 TEMPORARY = Path("/tmp")
@@ -245,7 +321,16 @@ CONFIGURATION_FILES = (
 #: Taken out of the environment, with every variable whose name begins with one of PREFIXES: what is known to
 #: change the runs of the tests.  pytest reads the last three for colour.
 VARIABLES = ("CI", "TMPDIR", "TEMP", "TMP", "FORCE_COLOR", "PY_COLORS", "NO_COLOR")
-PREFIXES = ("PYTEST", "PYTHON")
+PREFIXES = ("PYTEST", "PYTHON", "GIT_")
+
+#: git as the state runs it: without a hook of the configuration that could hide a change from it.
+GIT = ("git", "-c", "core.fsmonitor=false")
+#: Seconds that a command of the state may take: well above what ``pip list`` takes on a loaded machine.
+LIMIT = 60
+#: The tool of util-linux that ends a command of the state with the script (its parent-death signal).
+SETPRIV = "setpriv"
+#: The file of the helper of the trials, whose runs run the code of this script.
+HELPER = "part_trials.py"
 
 #: When a line of the check does not count (plan section 6).  The limits are those of the machine of the
 #: check, far from where a test would reach its time limit of 20 seconds.
@@ -289,7 +374,10 @@ OTHERWISE = 4
 #: The keys of a state, in the order in which they are written.
 COMMIT = "commit:"
 STATUS = "git status --porcelain --untracked-files=all:"
-HIDDEN = "hidden from git status (assume-unchanged, skip-worktree, ignored other than by a .gitignore file):"
+HIDDEN = (
+    "hidden from git status (files marked assume-unchanged or skip-worktree, and untracked files that git ignores, "
+    "but those below __pycache__/ and src/pytest_waves.egg-info/):"
+)
 PYTHON = "python:"
 PIP = "python -m pip list:"
 TAKEN_OUT = "variables taken out of the environment:"
@@ -331,6 +419,10 @@ class State(NamedTuple):
     #: The temporary directory, when it is not /tmp and was not given by the helper.
     elsewhere: str
     unread: list[str]
+    #: Whether setpriv of util-linux, with which the commands of the state run, is on the PATH.
+    setpriv: bool
+    #: The line that shows the state in the output: its label, the commit and whether the tree is clean.
+    shown: str
 
 
 class RecordError(Exception):
@@ -339,31 +431,52 @@ class RecordError(Exception):
 
 def main(argv: list[str], shown: list[str] | None = None) -> int:
     """Run the script with the arguments of ``argv``; ``shown`` is the command line that the record names."""
+    _standard_descriptors()
     try:
         return _main(argv, shown or argv)
     except (SystemExit, KeyboardInterrupt):
         raise  # SIGINT where the script does not catch it ends it as it ends any Python: by the signal
-    except BaseException as error:  # a failure of the script itself, which the check's exit codes must not hide
-        traceback.print_exc()
-        print(f"tests/mutation_part.py failed: {error!r}", flush=True)
+    except BaseException as error:  # a failure before the command: line, which has nothing to end: its traceback
+        _say(traceback.format_exc().rstrip("\n"), descriptor=2)
+        _say(f"tests/mutation_part.py failed: {error!r}")
         return FAILED
+
+
+def _standard_descriptors() -> None:
+    """Open /dev/null onto a closed descriptor 0, 1 or 2: the record would take its number otherwise, and the output
+    and the error output would go into the record."""
+    for number in (0, 1, 2):
+        try:
+            os.fstat(number)
+        except OSError:
+            opened = os.open(os.devnull, os.O_RDWR)
+            if opened != number:
+                os.dup2(opened, number, inheritable=True)
+                os.close(opened)
+            else:
+                os.set_inheritable(number, True)
 
 
 def _main(argv: list[str], shown: list[str]) -> int:
     if not sys.platform.startswith("linux"):
-        print("this script needs Linux: it reads /proc and sets the priority and the cores of its process")
+        _say("this script needs Linux: it reads /proc and sets the priority and the cores of its process")
         return REFUSED
     try:
         record, label, nice, cores, anyway, arguments = _arguments(argv[1:])
+        if any(CONTROL.search(text) for text in (*shown, sys.executable, str(REPO))):
+            raise ValueError(
+                "the command line, the path of the Python or the path of the clone holds a character that would end "
+                "or break a line of the record"
+            )
     except ValueError as error:
-        print(error)
-        print(__doc__.split("\n\n")[1])
+        _say(str(error))
+        _say(__doc__.split("\n\n")[1])
         return REFUSED
     unset = _clean_environment()
     temporary = Path(GIVEN_TEMPORARY) if GIVEN_TEMPORARY is not None else Path(tempfile.gettempdir())
     refused = _record_refused(record, temporary)
     if refused:
-        print(f"the record is refused: {refused}")
+        _say(f"the record is refused: {_plain(refused)}")
         return REFUSED
     if label is None:
         try:
@@ -374,64 +487,69 @@ def _main(argv: list[str], shown: list[str]) -> int:
             if nice is not None:
                 os.setpriority(os.PRIO_PROCESS, 0, nice)
         except (OSError, OverflowError, ValueError) as error:
-            print(f"the priority or the cores cannot be set: {error}")
+            _say(f"the priority or the cores cannot be set: {error}")
             return REFUSED
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(record, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o644)
     except OSError as error:
-        print(f"the record is refused: it cannot be opened: {error}")
+        _say(f"the record is refused: it cannot be opened: {error}")
         return REFUSED
     if not stat.S_ISREG(os.fstat(descriptor).st_mode):
         os.close(descriptor)
-        print("the record is refused: it is not a regular file")
+        _say("the record is refused: it is not a regular file")
         return REFUSED
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         os.close(descriptor)
-        print(f"another run of tests/mutation_part.py is writing {record}: nothing was written into it")
+        _say(f"another run of tests/mutation_part.py is writing {_plain(str(record))}: nothing was written into it")
         return REFUSED
-    sys.stdout.flush()
     writer = _Writer(descriptor)
-
-    def early(number: int, _frame: object) -> None:
-        """A signal before the check has started: there is nothing to end."""
-        writer.quiet = True
-        writer.owner = threading.get_ident()
-        try:
-            writer.write(f"cut off by signal {number}")
-        except RecordError:
-            pass
-        os._exit(128 + number)
-
-    previous = {number: signal.signal(number, early) for number in SIGNALS}
     try:
         writer.end_cut_line()
         kind = "a part" if label is None else "a state alone"
         writer.write(HEADER + f"{kind}: {shlex.join([sys.executable, *shown])}")
+    except RecordError as error:  # nothing of the run is in the record, and nothing runs: nothing to end
+        _say(f"tests/mutation_part.py failed: the record cannot be written: {error}")
+        return FAILED
+    # Nothing of a run but the mark of a cut line is written before its header, so its handlers come after it.
+    ending = _Ending(writer, unset, temporary)
+    previous = {number: signal.signal(number, ending.early) for number in SIGNALS}
+
+    def give_back() -> None:
+        """After the last line of a run, a signal ends the script as it ends any Python."""
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+    try:
         if label is not None:
-            writer.state(label, unset, temporary, "alone")
-            _say(f"the state is in {record}")
+            shown = writer.state(label, unset, temporary, "alone").shown
+            give_back()
+            _say(shown)
+            _say(f"the state is in {_plain(str(record))}")
             return 0
         niceness = os.getpriority(os.PRIO_PROCESS, 0)
         state = writer.state("before", unset, temporary, "before", niceness=niceness, anyway=anyway)
+        _say(state.shown)
         hindrances = _hindrances(state)
         if hindrances and not anyway:
-            writer.write("start refused, exit code 2: " + "; ".join(hindrances), show=True)
+            refusal = writer.write("start refused, exit code 2: " + "; ".join(hindrances))
+            give_back()
+            _say(refusal)
             _say(f"Deal with it and start the part again, or start it with {ANYWAY} if it is no part of a full check.")
             return REFUSED
         if hindrances:
             writer.write(f"started with {ANYWAY} although: " + "; ".join(hindrances), show=True)
-        return _part(writer, arguments, unset, temporary, previous)
+        return _part(writer, arguments, ending, give_back)
     except RecordError as error:
-        _fail(writer, f"the record cannot be written: {error}")
-        return FAILED  # not reached: _fail exits
+        ending.fail(f"the record cannot be written: {error}")
+        return FAILED  # not reached: fail exits
 
 
 def _arguments(arguments: list[str]) -> tuple[Path, str | None, int | None, set[int] | None, bool, list[str]]:
     """The record, the label of a state alone, the niceness, the cores, the option and the arguments of the check."""
-    if any(re.search(r"[\x00-\x1f\x7f]", argument) for argument in arguments):
+    if any(CONTROL.search(argument) for argument in arguments):
         raise ValueError("an argument holds a character that would end or break a line of the record")
     if not arguments or arguments[0].startswith("-"):
         raise ValueError("the first argument is the file of the record")
@@ -503,12 +621,62 @@ def _clean_environment() -> list[str]:
     return names
 
 
-def _say(text: str) -> None:
-    """Print a line straight to the output."""
+def _say(text: str, descriptor: int = 1) -> None:
+    """Show a line in the output (or in the error output) only as far as it can take the line at once.
+
+    The script never waits for its output.  A terminal or a pipe it writes through a descriptor of its own (_own),
+    on which a write that would wait fails at once; another output, a file or a socket, through the descriptor that
+    it shares with the shell, after asking ``select`` whether it can take a write, in pieces that a pipe takes whole.
+    What the output does not take is left out of it; the record has every line all the same.
+    """
+    data = (text + "\n").encode("utf-8", "replace")
+    own = _own(descriptor)
+    if own == NOTHING:
+        return
     try:
-        _write_all(1, (text + "\n").encode("utf-8", "replace"))
-    except OSError:
+        if own is not None:
+            while data:
+                data = data[os.write(own, data) :]
+            return
+        while data:
+            if not select.select([], [descriptor], [], 0)[1]:
+                return
+            data = data[os.write(descriptor, data[: select.PIPE_BUF]) :]
+    except (OSError, ValueError):  # BlockingIOError among them: the output does not take the rest now
         pass
+
+
+#: For each descriptor of the output that the script shares with the shell, one of its own, or None (_own).
+_OWN: dict[int, int | None] = {}
+#: In _OWN: a terminal that gets no output.
+NOTHING = -1
+
+
+def _own(descriptor: int) -> int | None:
+    """A descriptor of the script's own for a terminal or a pipe of its output, whose writes never wait, or None.
+
+    The output is opened anew through /proc/self/fd with O_NONBLOCK: a new open file description, so that the one
+    that the script shares with the shell keeps its mode.  ``select`` is not enough there: it says that a terminal
+    can take a write when it has any room, and the write then waits for the rest.  A regular file never makes a write
+    wait, a socket cannot be opened anew, and neither can a named pipe that nobody reads: those are written through
+    the shared descriptor (a pipe whose reader has gone can be opened anew, and a write to it fails at once).  A
+    terminal that cannot be opened anew (another user's, or one opened for one process only) gets no output at all
+    (NOTHING): the record has every line all the same.
+    """
+    if descriptor not in _OWN:
+        own: int | None = None
+        try:
+            mode = os.fstat(descriptor).st_mode
+            if stat.S_ISCHR(mode) or stat.S_ISFIFO(mode):
+                try:
+                    own = os.open(f"/proc/self/fd/{descriptor}",
+                                  os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
+                except OSError:
+                    own = NOTHING if os.isatty(descriptor) else None
+        except OSError:
+            own = None
+        _OWN[descriptor] = own
+    return _OWN[descriptor]
 
 
 def _write_all(descriptor: int, data: bytes) -> None:
@@ -517,8 +685,8 @@ def _write_all(descriptor: int, data: bytes) -> None:
 
 
 def _plain(text: str) -> str:
-    """A text with no character that would end or break a line of the record."""
-    return re.sub(r"[\x00-\x1f\x7f\x85  ]", "?", text)
+    """A text with no character that would end or break a line of the record: each stands as "?"."""
+    return CONTROL.sub("?", text)
 
 
 class _Writer:
@@ -561,14 +729,16 @@ class _Writer:
             self._failed = True
             raise RecordError(str(error)) from error
 
-    def write(self, text: str, *, show: bool = False, moment: float | None = None, check: bool = False) -> None:
+    def write(self, text: str, *, show: bool = False, moment: float | None = None, check: bool = False) -> str:
+        """Write a line into the record, and show it when asked; return the line."""
         line = f"{_utc(time.time() if moment is None else moment)} {MARK if check else ''}{text}"
         with self._lock:
             if self.owner is not None and threading.get_ident() != self.owner:
-                return
+                return line
             self._record((line + "\n").encode("utf-8", "replace"))
         if show and not self.quiet:
             _say(line)
+        return line
 
     def state(
         self, label: str, unset: list[str], temporary: Path, form: str, *, niceness: int | None = None,
@@ -579,13 +749,14 @@ class _Writer:
 
         def answer(key: str, value: str, failure: str | None) -> str:
             if failure is not None:
-                unread.append(f"{key} {failure}")
-                return f"{key} {UNREAD}{failure}"
+                unread.append(_plain(f"{key} {failure}"))
+                return f"{key} {UNREAD}{_plain(failure)}"
             return key + value if not value or value.startswith("\n") else f"{key} {value}"
 
-        commit, failure = _command("git", "rev-parse", "HEAD")
+        commit, failure = _command(*GIT, "rev-parse", "HEAD")
         lines = [f"state {label}", answer(COMMIT, commit, failure)]
-        status, failure = _command("git", "status", "--porcelain", "--untracked-files=all", errors_matter=True)
+        # git quotes a name with a control character in this form; each line is made plain all the same, below.
+        status, failure = _command(*GIT, "status", "--porcelain", "--untracked-files=all", errors_matter=True)
         lines.append(answer(STATUS, "empty" if not status else "NOT EMPTY\n" + status, failure))
         hidden, failure = _hidden()
         lines.append(answer(HIDDEN, "none" if not hidden else "\n" + "\n".join(hidden), failure))
@@ -594,7 +765,7 @@ class _Writer:
             sys.executable, "-m", "pip", "list", extra={"PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_NO_INPUT": "1"}
         )
         lines.append(answer(PIP, "\n" + packages if packages else "", failure))
-        lines.append(f"{TAKEN_OUT if form != 'alone' else SET_HERE} {', '.join(unset) or 'none'}")
+        lines.append(f"{TAKEN_OUT if form != 'alone' else SET_HERE} {_names(unset)}")
         if form == "before":
             lines += [
                 f"{NICENESS} {niceness}; cores: {_listed(os.sched_getaffinity(0))}",
@@ -606,68 +777,96 @@ class _Writer:
             where = ""
         else:
             where = " (not /tmp)" if form != "alone" else " (not /tmp: this state did not look where the check works)"
-        lines.append(f"{DIRECTORY} {temporary}{where}")
+        lines.append(f"{DIRECTORY} {_plain(str(temporary))}{where}")
         files = _configuration_files(temporary)
-        lines.append(f"{FILES} {', '.join(files) or 'none'}")
+        lines.append(f"{FILES} {_names(files)}")
         space, failure = _command("df", "-h", str(temporary))
-        lines.append(answer(f"{DF} {temporary}:", "\n" + space if space else "", failure))
+        lines.append(answer(f"{DF} {_plain(str(temporary))}:", "\n" + space if space else "", failure))
         try:
             kills, failure = str(_kills()), None
         except (OSError, ValueError) as error:
             kills, failure = "", f"/proc/vmstat could not be read: {error}"
         lines.append(answer(KILLS, kills, failure))
         directories = _directories(temporary)
-        lines.append(f"{DIRECTORIES} {', '.join(directories) or 'none'}")
+        lines.append(f"{DIRECTORIES} {_names(directories)}")
         processes = _processes()
         lines.append(PROCESSES + (" none" if not processes else "\n" + "\n".join(processes)))
         self.write("\n    ".join(_plain(part) for text in lines for part in text.split("\n")))
         clean = None if any(item.startswith((STATUS, HIDDEN)) for item in unread) else not status and not hidden
-        if not self.quiet:
-            tree = "not read" if clean is None else "clean" if clean else "NOT CLEAN"
-            _say(f"{_utc(time.time())} state {label}: {lines[1]}; tree {tree}")
+        tree = "not read" if clean is None else "clean" if clean else "NOT CLEAN"
+        shown = f"{_utc(time.time())} state {_plain(label)}: {_plain(lines[1])}; tree {tree}"
         elsewhere = str(temporary) if where.startswith(" (not") else ""
-        return State(clean, files, directories, processes, elsewhere, unread)
+        return State(
+            clean, files, directories, processes, elsewhere, unread, shutil.which(SETPRIV) is not None, shown
+        )
 
 
 def _command(*command: str, extra: dict[str, str] | None = None, errors_matter: bool = False) -> tuple[str, str | None]:
     """The answer of a command of the state, or how it failed.
 
-    It runs in a process group of its own, so that a signal to the group of the script does not end it.
+    It runs in a process group of its own, so that a signal to the group of the script does not end it, and through
+    ``setpriv --pdeathsig KILL`` of util-linux, which the thread that waits for it starts, so that it ends when the
+    script ends; a command that has not ended within LIMIT seconds is ended with its whole process group.
     """
     shown = shlex.join(command)
     try:
-        done = subprocess.run(
-            command, cwd=REPO, capture_output=True, text=True, errors="replace",
+        process = subprocess.Popen(
+            [SETPRIV, "--pdeathsig", "KILL", "--", *command], cwd=REPO, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
             env={**os.environ, **(extra or {})}, process_group=0,
         )
     except OSError as error:
-        return "", f"`{shown}` could not be started: {error}"
-    first = next((line for line in done.stderr.splitlines() if line.strip()), "")
-    if done.returncode < 0:
-        return "", f"`{shown}` was ended by signal {-done.returncode}"
-    if done.returncode > 0:
-        return "", f"`{shown}` ended with exit code {done.returncode}" + (f": {first}" if first else "")
+        return "", f"`{shown}` could not be started through {SETPRIV} (util-linux): {error}"
+    try:
+        stdout, stderr = process.communicate(timeout=LIMIT)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)  # the command leads its group: what it started goes with it
+        except OSError:
+            pass
+        process.communicate()
+        return "", f"`{shown}` did not end within {LIMIT} s"
+    first = next((line for line in stderr.splitlines() if line.strip()), "")
+    if process.returncode < 0:
+        return "", f"`{shown}` was ended by signal {-process.returncode}"
+    if process.returncode > 0:
+        return "", f"`{shown}` ended with exit code {process.returncode}" + (f": {first}" if first else "")
     if errors_matter and first:
         return "", f"`{shown}` wrote to its error output: {first}"
-    return done.stdout.strip("\n"), None
+    return stdout.strip("\n"), None
 
 
-def _hidden() -> tuple[list[str], str | None]:
-    """The files that git status does not show: tracked and marked, or ignored other than by a .gitignore file."""
-    listed, failure = _command("git", "ls-files", "-v", "-z")
+def _hidden(command=None) -> tuple[list[str], str | None]:
+    """The files that git status does not show, each on a line of its own.
+
+    The files that are tracked and marked assume-unchanged or skip-worktree, and the untracked files that git
+    ignores, by whatever .gitignore, exclude file or ignore file, but those below a __pycache__/ directory and below
+    src/pytest_waves.egg-info/, which Python and ``pip install -e .`` make.  A directory that git ignores as a
+    whole is one entry.  ``command`` runs a command and gives its answer or how it failed (_command, by default).
+    """
+    command = command or _command
+    listed, failure = command(*GIT, "ls-files", "-v", "-z")
     if failure is not None:
         return [], failure
     marked = [
-        f"{entry[:1]} {entry[2:]}" for entry in listed.split("\0") if entry and (entry[:1].islower() or entry[:1] == "S")
+        f"{entry[:1]} {_plain(entry[2:])}"
+        for entry in listed.split("\0") if entry and (entry[:1].islower() or entry[:1] == "S")
     ]
-    every, failure = _command("git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+    ignored, failure = command(*GIT, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
     if failure is not None:
         return [], failure
-    usual, failure = _command("git", "ls-files", "-z", "--others", "--ignored", "--exclude-per-directory=.gitignore")
-    if failure is not None:
-        return [], failure
-    ignored = sorted(set(every.split("\0")) - set(usual.split("\0")) - {""})
-    return marked + [f"ignored {path}" for path in ignored], None
+    kept = sorted(path for path in ignored.split("\0") if path and not _made_by_python(path))
+    return marked + [f"ignored {_plain(path)}" for path in kept], None
+
+
+def _made_by_python(path: str) -> bool:
+    """Whether a path lies below a __pycache__/ directory or below src/pytest_waves.egg-info/."""
+    return "__pycache__" in path.split("/")[:-1] or path.startswith("src/pytest_waves.egg-info/")
+
+
+def _names(names: list[str]) -> str:
+    """A list of names in a value of the record, each made plain by itself."""
+    return ", ".join(_plain(name) for name in names) or "none"
 
 
 def _hindrances(state: State) -> list[str]:
@@ -676,14 +875,16 @@ def _hindrances(state: State) -> list[str]:
         reason
         for reason, holds in (
             ("the tree is not clean", state.clean is False),
-            ("a file that pytest would read as its configuration: " + ", ".join(state.files), bool(state.files)),
-            ("a directory of a check: " + ", ".join(state.directories), bool(state.directories)),
+            ("a file that pytest would read as its configuration: " + _names(state.files), bool(state.files)),
+            ("a directory of a check: " + _names(state.directories), bool(state.directories)),
             (
                 "a process of a check, of its runs or of tests/mutation_part.py: "
                 + ", ".join(line.split()[0] for line in state.processes),
                 bool(state.processes),
             ),
-            (f"the temporary directory of the system is {state.elsewhere}, not /tmp", bool(state.elsewhere)),
+            (f"the temporary directory of the system is {_plain(state.elsewhere)}, not /tmp", bool(state.elsewhere)),
+            (f"{SETPRIV} of util-linux, with which every command of the state runs, is not on the PATH",
+             not state.setpriv),
             ("a command of the state could not be read: " + "; ".join(state.unread), bool(state.unread)),
         )
         if holds
@@ -717,94 +918,174 @@ class _Samples:
             return _run(self.taken[first : last + 1], list(self.resumed))
 
 
-def _fail(writer: _Writer, reason: str) -> None:
-    """The script itself failed: end the processes of the part, say what failed, and exit with 3."""
-    writer.quiet = True
-    writer.owner = threading.get_ident()
-    _end_processes()
-    try:
-        writer.write(f"tests/mutation_part.py failed: {_plain(reason)}")
-    except RecordError:
-        pass
-    _say(f"tests/mutation_part.py failed: {reason}")
-    os._exit(FAILED)
+class _Ending:
+    """How a run of the script ends when it does not end by itself: the handlers of a signal and ``fail`` share it.
 
+    A run is ended once: whichever starts first, a handler or ``fail``, ends it, and the other does nothing, so that
+    a record gets one state after at most.  Neither takes a sample or anything out of the queue of the lines of the
+    check, since the main thread may hold their locks at the moment of a signal, and neither waits for the output.
+    """
 
-def _part(
-    writer: _Writer, arguments: list[str], unset: list[str], temporary: Path, previous: dict[int, object]
-) -> int:
-    command = [sys.executable, str(CHECK), *arguments]
-    ending: list[int] = []
-    #: What the samples of the last run showed, held back for a moment: the check lists the failing tests
-    #: of an entry right after its line, and they come first.  The handler of a signal writes it as well.
-    pending: list[str] = []
+    def __init__(self, writer: _Writer, unset: list[str], temporary: Path) -> None:
+        self.writer = writer
+        self.unset = unset
+        self.temporary = temporary
+        #: What the samples of the last run showed, held back for a moment: the check lists the failing tests of an
+        #: entry right after its line, and they come first.
+        self.pending: list[str] = []
+        #: From the command: line on.
+        self.started = False
+        #: From the command: line until the check has ended.
+        self.running = False
+        #: A signal that came after the check had ended and before its state after was written.
+        self.late: list[int] = []
+        self._once = threading.Lock()
+        self._taker: int | None = None
 
-    def cut_off(number: int, _frame: object) -> None:
-        # A stop often signals the process group after the process (GNU timeout does): the handler runs once, and a
-        # second signal that comes while it runs is passed over.  It writes to the record only.
-        if ending:
+    def _take(self) -> bool:
+        """Whether this thread ends the run: the first that asks does, and the record is then its alone."""
+        if not self._once.acquire(blocking=False):
+            return False
+        self._taker = threading.get_ident()
+        self.writer.quiet = True
+        self.writer.owner = self._taker
+        return True
+
+    def wait_if_taken(self) -> None:
+        """Wait for ever where another thread ends the run: it exits the process."""
+        if self._once.locked() and self._taker != threading.get_ident():
+            threading.Event().wait()
+
+    def early(self, number: int, _frame: object) -> None:
+        """A signal from the header of the run until its command: line: there is nothing to end."""
+        if not self._take():
             return
-        ending.append(number)
-        writer.quiet = True
-        writer.owner = threading.get_ident()
         try:
-            if pending:
-                writer.write(pending.pop())
-            writer.write(f"cut off by signal {number}")
-        except RecordError:
+            self.writer.write(f"cut off by signal {number}")
+        except BaseException:
             pass
-        _end_processes()
-        try:
-            writer.state("after the part was cut off", unset, temporary, "after")
-        except RecordError:
-            pass
-        os._exit(128 + number)
+        finally:
+            os._exit(128 + number)
 
-    for number in SIGNALS:
-        signal.signal(number, cut_off)
+    def cut_off(self, number: int, _frame: object) -> None:
+        """A signal while the check runs: write what is held and the signal, end the part, write the state after."""
+        # A stop often signals the process group after the process (GNU timeout does): the run is ended once, and a
+        # second signal that comes meanwhile is passed over.
+        if not self._take():
+            return
+        try:
+            for text in [*self.pending[-1:], f"cut off by signal {number}"]:
+                try:
+                    self.writer.write(text)
+                except RecordError:
+                    pass
+            _ending_processes()
+            try:
+                self.writer.state("after the part was cut off", self.unset, self.temporary, "after")
+            except BaseException:  # the record or the state fails: the second form writes the state
+                pass
+        finally:
+            os._exit(128 + number)
+
+    def note(self, number: int, _frame: object) -> None:
+        """A signal after the check has ended: the state after is written all the same, and then the script exits."""
+        if not self.late:
+            self.late.append(number)
+
+    def fail(self, reason: str, details: str = "", *, in_state_after: bool = False) -> None:
+        """The script itself failed: end the part while the check runs, say what failed, and exit with 3.
+
+        The record gets the "this run" line that is held, the line that says what failed and, from the command: line
+        on, the state after, unless the failure came in that state; the output gets the line, and the details (a
+        traceback) in the error output, as far as they can take them at once.
+        """
+        if not self._take():
+            return
+        try:
+            # The held line first, as the handler writes it: the main thread may go on to take it meanwhile, and its
+            # write would be left out, since the record is this thread's now.
+            for text in self.pending[-1:]:
+                try:
+                    self.writer.write(text)
+                except BaseException:
+                    pass
+            if self.running:
+                _ending_processes()
+            try:
+                self.writer.write(f"tests/mutation_part.py failed: {_plain(reason)}")
+            except RecordError:
+                pass
+            if self.started and not in_state_after:
+                try:
+                    self.writer.state("after the script failed", self.unset, self.temporary, "after")
+                except BaseException:  # the record or the state fails as well: it stays without a state after
+                    pass
+            _say(f"tests/mutation_part.py failed: {reason}")
+            if details:
+                _say(details.rstrip("\n"), descriptor=2)
+        finally:
+            os._exit(FAILED)
+
+
+def _part(writer: _Writer, arguments: list[str], ending: _Ending, give_back) -> int:
+    command = [sys.executable, str(CHECK), *arguments]
+    pending = ending.pending
     # A process of the part whose parent ends, as a run of the tests when the check ends, then stays below this one.
     _subreaper()
     writer.write("command: " + shlex.join(command), show=True)
-    samples = _Samples(writer, temporary)
-    start = samples.take()
-    check = subprocess.Popen(
-        command, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace"
-    )
+    # From the command: line on, a signal ends the part (cut_off).
+    ending.started = ending.running = True
+    for number in SIGNALS:
+        signal.signal(number, ending.cut_off)
+    lines: queue.Queue[str | None | BaseException] = queue.Queue()
     done = threading.Event()
-
-    def sample() -> None:
-        following = time.monotonic() + INTERVAL
-        try:
-            while not done.wait(max(0.0, following - time.monotonic())):
-                samples.take()
-                following += INTERVAL
-                if following < time.monotonic():  # the machine stood still: the gap shows in the record
-                    following = time.monotonic() + INTERVAL
-        except RecordError as error:
-            _fail(writer, f"the record cannot be written: {error}")
-        except BaseException as error:  # a sample that cannot be taken: the part is not watched any more
-            _fail(writer, f"a sample cannot be taken: {error!r}")
-
-    sampler = threading.Thread(target=sample, daemon=True)
-    sampler.start()
-    lines: queue.Queue[str | None] = queue.Queue()
-
-    def read() -> None:
-        assert check.stdout is not None
-        for line in check.stdout:
-            lines.put(line)
-        lines.put(None)
-
-    threading.Thread(target=read, daemon=True).start()
+    sampler: threading.Thread | None = None
     code = None
+    # From the command: line until the check has ended, whatever fails ends the part (fail).
     try:
+        samples = _Samples(writer, ending.temporary)
+        start = samples.take()
+        check = subprocess.Popen(
+            command, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace"
+        )
+
+        def sample() -> None:
+            following = time.monotonic() + INTERVAL
+            try:
+                while not done.wait(max(0.0, following - time.monotonic())):
+                    samples.take()
+                    following += INTERVAL
+                    if following < time.monotonic():  # the machine stood still: the gap shows in the record
+                        following = time.monotonic() + INTERVAL
+            except RecordError as error:
+                ending.fail(f"the record cannot be written: {error}")
+            except BaseException as error:  # a sample that cannot be taken: the part is not watched any more
+                ending.fail(f"a sample cannot be taken: {error!r}", traceback.format_exc())
+
+        def read() -> None:
+            try:
+                assert check.stdout is not None
+                for line in check.stdout:
+                    lines.put(line)
+                lines.put(None)
+            except BaseException as error:  # raised by the main thread, after every line that this thread read
+                lines.put(error)
+
+        sampler = threading.Thread(target=sample, daemon=True)
+        sampler.start()
+        threading.Thread(target=read, daemon=True).start()
         while True:
             try:
                 line = lines.get() if not pending else lines.get(timeout=1)
             except queue.Empty:
                 line = ""
+            if isinstance(line, BaseException):
+                raise line
             if pending and not (line or "").startswith(" " * 12):
-                writer.write(pending.pop(), show=True)
+                # Written, then taken off: a signal or a failure that comes in between writes it once more, which
+                # tests/mutation_records.py reads as none, where taking it off first could lose it.
+                writer.write(pending[-1], show=True)
+                pending.pop()
             if line is None:
                 break
             if not line:
@@ -817,22 +1098,52 @@ def _part(
                 start = end
         code = check.wait()
     except RecordError as error:
-        _fail(writer, f"the record cannot be written: {error}")
-    except BaseException as error:  # a failure of the script while the check runs
-        _fail(writer, repr(error))
-    assert code is not None
-    for number, handler in previous.items():
-        signal.signal(number, handler)
+        ending.fail(f"the record cannot be written: {error}")
+    except BaseException as error:  # a failure of the script while the check runs, also one of the reading thread
+        ending.fail(repr(error), traceback.format_exc())
+    # The check has ended.  Until its state after is written, a signal ends nothing and writes no state: it is noted,
+    # and the script exits with 128 + N afterwards; a failure ends no process (what the part left stays for the
+    # state after, as at a normal end).
+    for number in SIGNALS:
+        signal.signal(number, ending.note)
+    ending.running = False
     done.set()
-    sampler.join()
+    if sampler is not None:
+        sampler.join()  # a failure that the sampling thread is ending exits the process meanwhile
+    ending.wait_if_taken()
+    assert code is not None
     try:
         writer.write(f"exit code: {code}", show=True)
         if code not in (0, 1):
             how = f"by signal {-code}" if code < 0 else f"with exit code {code}"
             writer.write(f"the check ended otherwise, {how}: tests/mutation_part.py exits with {OTHERWISE}", show=True)
-        writer.state("after", unset, temporary, "after")
     except RecordError as error:
-        _fail(writer, f"the record cannot be written: {error}")
+        ending.fail(f"the record cannot be written: {error}")
+    except BaseException as error:
+        ending.fail(repr(error), traceback.format_exc())
+    try:
+        _say(writer.state("after", ending.unset, ending.temporary, "after").shown)
+    except RecordError as error:
+        ending.fail(f"the record cannot be written: {error}", in_state_after=True)
+    except BaseException as error:
+        ending.fail(repr(error), traceback.format_exc(), in_state_after=True)
+    # The signals wait while the handlers are given back, so that a signal noted until then gets its line, and one
+    # that comes afterwards ends the script after it, as it ends any Python.
+    late: list[int] = []
+    signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+    try:
+        give_back()
+        late = ending.late[:1]
+        if late:
+            try:
+                writer.write(f"signal {late[0]} came after the end of the check: tests/mutation_part.py exits with "
+                             f"{128 + late[0]}", show=True)
+            except RecordError:
+                pass
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
+    if late:
+        return 128 + late[0]
     return code if code in (0, 1) else OTHERWISE
 
 
@@ -865,7 +1176,7 @@ def _shown(sample: Sample) -> str:
     return (
         f"load {sample.load:.2f}, waited for a processor {stalled}, memory available {sample.memory} MB, "
         f"out-of-memory kills {sample.kills}, temporary directory {sample.space} MB free, "
-        f"configuration files: {', '.join(sample.files) or 'none'}"
+        f"configuration files: {_names(list(sample.files))}"
     )
 
 
@@ -883,7 +1194,7 @@ def _run(samples: list[Sample], resumed: list[float]) -> str:
         f"{last.clock - first.clock:.0f} s, {len(samples)} samples at most {math.ceil(gap * 10) / 10:.1f} s apart, "
         f"load at most {load:.2f}, "
         f"waited for a processor {stalled}, memory available at least {memory} MB, out-of-memory kills {kills}, "
-        f"temporary directory at least {space} MB free, configuration files: {', '.join(files) or 'none'}"
+        f"temporary directory at least {space} MB free, configuration files: {_names(files)}"
     )
     holds = (
         space < LEAST_SPACE,
@@ -893,7 +1204,7 @@ def _run(samples: list[Sample], resumed: list[float]) -> str:
         gap > LONGEST_GAP,
         any(0 <= first.clock - moment < AFTER_GAP for moment in resumed),
     )
-    reasons = [FILE_REASON.format(", ".join(files))] if files else []
+    reasons = [FILE_REASON.format(_names(files))] if files else []
     reasons += [reason for reason, held in zip(REASONS, holds) if held]
     return text + ("; DOES NOT COUNT: " + "; ".join(reasons) if reasons else "")
 
@@ -941,11 +1252,11 @@ def _table() -> dict[int, tuple[int, str, list[str], str]]:
 
 
 def _runs_a_script(arguments: list[str]) -> bool:
-    """Whether the arguments are those of a Python that runs tests/mutation_check.py or tests/mutation_part.py.
+    """Whether the arguments are those of a Python that runs mutation_check.py, mutation_part.py or part_trials.py.
 
     The script is the first argument that is no option; ``-c``, ``-m`` and ``-`` run none.
     """
-    if not arguments or re.fullmatch(r"python[0-9.]*", Path(arguments[0]).name) is None:
+    if not arguments or re.fullmatch(r"python(?:\d+(?:\.\d+)*[a-z]*)?", Path(arguments[0]).name) is None:
         return False
     rest = iter(arguments[1:])
     for argument in rest:
@@ -964,7 +1275,7 @@ def _runs_a_script(arguments: list[str]) -> bool:
                         next(rest, None)
                     break
             continue
-        return Path(argument).name in (CHECK.name, SCRIPT.name)
+        return Path(argument).name in (CHECK.name, SCRIPT.name, HELPER)
     return False
 
 
@@ -1054,6 +1365,14 @@ def _end_processes() -> None:
             time.sleep(0.05)
         if not left:
             return
+
+
+def _ending_processes() -> None:
+    """_end_processes for a handler or a failure, which go on with the record whatever happens here."""
+    try:
+        _end_processes()
+    except BaseException:
+        pass
 
 
 def _utc(moment: float) -> str:
