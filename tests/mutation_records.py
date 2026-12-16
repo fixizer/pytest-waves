@@ -6,9 +6,10 @@ Usage
     Exit codes: 0 when the runs without words of the commit of the check, with
     its versions, neither started with --start-anyway nor a trial, hold every
     entry of the list, every entry has the verdict "killed", no entry is to run
-    again by name and no line of a run of the commit of the check, but those
-    started with --start-anyway and the trials, has a name that the list
-    lacks; 1 when not; 2 when the script cannot do its work.
+    again by name and no line of a run of the commit of the check or without a
+    state before, but those started with --start-anyway and the trials, has a
+    name that the list lacks; 1 when not; 2 when the script cannot do its
+    work, as with a list that holds no entry.
 
 The records are those that tests/mutation_part.py of this commit writes (the
 form 4 of the record).  N is the number of tests of the suite at the commit of
@@ -34,57 +35,67 @@ entry whether it counts, with the reasons when it does not.
 How a record is read.  Every line of a record is a line of
 tests/mutation_part.py in a form that it writes (a sample and a "this run" line
 whole, with the reasons that the script gives, so that a line that a later
-write continued is none of them), a line of the check with the
-mark "| " in front of it, a line of a state, or a line that was cut: a line
-that ends with the mark " <<the line was cut here>>", or the last line of a
-record without its end.  A file with any other line is no record, and so is a
-file whose first line that was not cut is no command line of
-tests/mutation_part.py.  The script's own lines are read as what they are
-wherever they stand, and the lines of the check by their mark: among those,
-the line of the control and of an entry, the failing tests that follow the
-line of an entry "killed" (up to the next line of the check that is no failing
-test, a "this run" line between them or not), the first line (the first of the
-form "part K/N: entries ..." before the line of the control) and the tally are
-read by the forms that the check prints, and all else is output and read as
-nothing.  A line of pytest's output that reads like one of those forms cannot
-be told from one, and one that ends with the mark of a cut is counted among the
-lines that were cut of its run, which changes nothing else.
-The first "this run" line after the line of the control or of an entry, and
-before the next such line, is that line's.  A line that was cut is no line of
-its run: a line of an entry whose "this run" line was cut has none, a state
-that was cut is none, and a run whose ``command:`` line was cut, or cannot be
-split, did not start its check.  A state is one only with every line that
-tests/mutation_part.py writes for its kind, in that order, and with no answer
-that could not be read ("not read: ...").  An empty file holds no run, and the
-script says so.  A file that is an output of this script is left out, and the
-script says so.  A record of an older tests/mutation_part.py, whose first line
-names no form or an older one, or is its state before (32206b2 and 696098a),
-is not read, and neither is a record of another form.
+write continued is none of them), a line of the check with the mark "| " in
+front of it, a line of a state, or a line that was cut: a line that ends with
+the mark " <<the line was cut here>>", or the last line of a record without its
+end.  A file with any other line is no record, and so is a file whose first
+line that was not cut is no command line of tests/mutation_part.py.  The
+script's own lines are read as what they are wherever they stand, and the lines
+of the check by their mark: among those, the line of the control and of an
+entry, the failing tests that follow the line of an entry "killed" (up to the
+next line of the check that is no failing test, a "this run" line between them
+or not), the first line (the first of the form "part K/N: entries ..." before
+the line of the control) and the tally are read by the forms that the check
+prints, and all else is output and read as nothing.  A line of a late signal N
+is one of the script only with the exit code 128 + N, a command line only where
+it can be split, into three words at least (the Python, the script and RECORD),
+and a line that was not cut only where it is UTF-8, which the script writes
+with what cannot be written replaced.  The script lists the files of the eight
+names of a sample or a "this run" line separated by ", ", so a path that holds
+a "," reads, and one that holds ", " is read as the paths that its pieces are,
+or makes the file no record.  Of a state alone, its state and its lines
+"tests/mutation_part.py failed" are read.  A line of pytest's output that reads
+like one of those forms cannot be told from one, and one that ends with the
+mark of a cut is counted among the lines that were cut of its run, which
+changes nothing else.  The first "this run" line after the line of the control
+or of an entry, and before the next such line, is that line's.  A line that was
+cut is no line of its run: a line of an entry whose "this run" line was cut has
+none, a state that was cut is none, and a run whose ``command:`` line was cut,
+or cannot be split, did not start its check.  A state is one only with every
+line that tests/mutation_part.py writes for its kind, in that order, and with
+no answer that could not be read ("not read: ...").  An empty file holds no
+run, and the script says so.  A file that is an output of this script is left
+out, and the script says so.  A record of an older tests/mutation_part.py,
+whose first line names no form or an older one, or is its state before (32206b2
+and 696098a), is not read, and neither is a record of another form.
 
 Lines are ordered across records by what the records hold: by their times, and
-in one second by the start of their runs, their places in their records and
-the first lines of their runs, never by the names of the files; the order
-across runs is that of the wall clock, which is assumed not to go back between
-two runs.
+in one second by the start of their runs, their places in their records, the
+first lines of their runs and last all the lines of their runs as they stand,
+never by the names of the files; the order across runs is that of the wall
+clock, which is assumed not to go back between two runs.
 
-The measure of the versions is the run without words that started first, a
-part or a run of the whole list, of the commit of the check, neither started
-with --start-anyway nor a trial; where the records hold no such run, it is the
-run that started its check first, of those with a state before, neither
-started with --start-anyway nor a trial.  A run with the same version of Python and the same
-``pip list`` has the versions of the check; a run whose ``pip list`` differs
-from it in pytest-xdist 3.8.0 only is a run with 3.8.0, whose lines are listed
-apart and do not count for a verdict; and no line of any other run counts.
-Runs of another commit than the checkout's are listed apart as well and get no
-verdict: their lines hold only by the rule of plan section 6 for a later
-commit, which tests/mutation_list.py and a look at the tests judge.  A run
-started with --start-anyway and a trial, which are told by their command line
-as well, also where the state before is none, are listed with their lines and
-used in no rule: what their states show of the machine is still named, what
+The measure of the versions is the run without words that started first, a part
+or a run of the whole list, of the commit of the check, neither started with
+--start-anyway nor a trial; where the records hold no such run, it is the run
+that started its check first, of those with a state before, neither started
+with --start-anyway nor a trial.  A run with the same version of Python and the
+same ``pip list`` has the versions of the check; a run whose ``pip list``
+differs from it in pytest-xdist 3.8.0 only is a run with 3.8.0, whose lines are
+listed apart and do not count for a verdict; and no line of any other run
+counts.  Runs of another commit than the checkout's are listed apart as well
+and get no verdict: their lines hold only by the rule of plan section 6 for a
+later commit, which tests/mutation_list.py and a look at the tests judge.  A
+run started with --start-anyway and a trial, which are told by their command
+line as well, also where the state before is none, are listed with their lines
+and used in no rule: what their states show of the machine is still named, what
 concerns their lines is not.  Every run whose command line is that of
 docs/design/part_trials.py is a trial.  A line STALE of any other run of the
 commit of the check, with whatever versions, reports its entry; that of a run
-of another commit is only listed.
+of another commit is only listed.  A run without a state before (records
+changed by hand: a run without the option does not start without one) is read
+as a run of the commit of the check for its lines STALE and for a name that the
+list lacks, the safe side (the user's decision of 2026-12-16).
 
 A part that was cut off before the line of its control (by a signal, by a kill
 of its group or a restart, or by a record that filled before it) is a part that
@@ -92,30 +103,49 @@ is cut off: its entries run again by name.  A crash of tests/mutation_part.py
 that writes nothing reads the same, which only the exit code of its command
 shows.  A control that failed, that is ``ok`` with a test less, or that is
 missing because the check ended with an exit code before it or because
-tests/mutation_part.py failed before it, is named until the part has run again.
-A failure of tests/mutation_part.py after the line of the control is reported
-to the user, and the lines before it count.  A run by name with pytest-xdist
-3.8.0 that was cut off is named until a run of the commit of the check with the
+tests/mutation_part.py failed before it, is named until its part has run again:
+until a later run of the commit of the check with the same arguments and
+versions, neither started with --start-anyway nor a trial, has started its
+check, whatever the control of that run shows, which this rule names in turn
+(the user's decision of 2026-12-16).  A run that selects no entry (a --part
+that the check refuses, an empty part, words that select nothing) needs no
+control and gets no name for a missing one: no line of it can count, and no run
+with the same arguments can show a control (the user's decision of 2026-12-16).
+Every line "tests/mutation_part.py failed" of a run neither started with
+--start-anyway nor a trial is reported to the user, wherever it stands (before
+the command: line, before the line of the control or after it, after the check
+ended, or in a state alone), since the same script runs every part (the user's
+decision of 2026-12-16).  Besides, a failure before the line of the control is
+also a control that failed, one before the command: line also a run that did
+not start its check, and after the line of the control the lines before the
+failure are read as those of any run.  A run by name with pytest-xdist 3.8.0
+that was cut off is named until a later run of the commit of the check with the
 same arguments and versions, neither started with --start-anyway nor a trial,
 has ended with its exit code.  A run that did not start its check is named
 until a run of the same command line, but for its record, neither started with
---start-anyway nor a trial, has started its check.
+--start-anyway nor a trial, has started its check.  A run without a state
+before is reported, and nothing more is named for it but the reports of its
+failure lines and its lines STALE (the user's decision of 2026-12-16); what its
+state after and its samples show is named as for any run.
 
 Then it names what is to be dealt with before the next part starts, with or
 without a report to the user, and the entries that are to run again by name,
-each with its rule; and over all records: whether the runs without words
-together hold every entry of the list, which of them hold the same entries,
-whether every name of the list has a line that counts and no line has a name
-that the list lacks, the verdict of each entry, the entries that are reported
-to the user without a verdict, and for each part what architecture section 7
-records of it.  What is to be dealt with does not change the exit code by
-itself.
+each with its rule; and over all records: whether the runs without words of the
+commit of the check, with its versions, neither started with --start-anyway nor
+a trial, together hold every entry of the list, which of them hold the same
+entries, whether every name of the list has a line that counts, whether a line
+of a run of the commit of the check or without a state before, but those
+started with --start-anyway and the trials, has a name that the list lacks, the
+verdict of each entry, the entries that are reported to the user without a
+verdict, and for each part what architecture section 7 records of it.  What is
+to be dealt with does not change the exit code by itself.
 
 The exit code is 2, with one line that says why, when the script cannot do
 its work: git cannot be run, the tree of its own checkout is not clean (read
 as tests/mutation_part.py reads it, without a lock in .git, without the
 variables of git of the environment, with ``-c core.fsmonitor=false`` and with
-the limit of a command of the state), a file is no
+the limit of a command of the state and the wait after it), the list of its
+checkout holds no entry (the user's decision of 2026-12-16), a file is no
 record or a record of an older tests/mutation_part.py, or a run that started
 its check stands twice among what was given (the same start, the same command
 line, and the lines of one those of the other or their beginning, the last of
@@ -131,7 +161,6 @@ import importlib.util
 import os
 import re
 import shlex
-import signal
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -161,7 +190,7 @@ TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) (.*)")
 HEADER = re.compile(r"tests/mutation_part\.py, form (\d+), (a part|a state alone): (.*)")
 OLD_HEADER = re.compile(r"tests/mutation_part\.py, (a part|a state alone): .*")
 #: A file of the eight names, and the files of a sample or of a run as the script lists them.
-_FILE = r"/(?:[^,]*/)?(?:" + "|".join(re.escape(name) for name in part.CONFIGURATION_FILES) + r")"
+_FILE = r"/(?:(?:[^,]|,(?! ))*/)?(?:" + "|".join(re.escape(name) for name in part.CONFIGURATION_FILES) + r")"
 _FILES = rf"(?:none|{_FILE}(?:, {_FILE})*)"
 #: A reason why a run does not count, as the "this run" line gives it.
 _REASON = "|".join(
@@ -189,10 +218,12 @@ SCRIPT_LINES = {
         r"the check ended otherwise, (by signal \d+|with exit code -?\d+): tests/mutation_part\.py exits with 4"
     ),
     "failed": re.compile(r"tests/mutation_part\.py failed: (.*)"),
-    "late": re.compile(r"signal (\d+) came after the end of the check: tests/mutation_part\.py exits with \d+"),
+    "late": re.compile(r"signal (\d+) came after the end of the check: tests/mutation_part\.py exits with (\d+)"),
 }
 #: Marks the line of a run that was cut, among the lines with which _twice compares two runs.
 PARTIAL = "\0"
+#: What a byte that is not UTF-8 reads as.
+NOT_UTF8 = re.compile("[\udc80-\udcff]")
 #: The first line of an output of this script: of a reading, of one that could not do its work, or of its usage.
 OUTPUT = re.compile(
     r"checkout: [0-9a-f]{40,64}, the commit of the check; .*|cannot read: .*|cannot read the records: .*"
@@ -239,14 +270,16 @@ class Item:
     check: bool
     more: list[str] = field(default_factory=list)
     cut: bool = False
-    #: The start of its run and the first line of its run.
+    #: The start of its run, the first line of its run, and the lines of its run.
     start: str = ""
     first: str = ""
+    whole: str = ""
 
     @property
-    def order(self) -> tuple[str, str, int, str]:
-        """The order across records: the time, the start of the run, the place in its record, the run's first line."""
-        return self.time, self.start, self.position, self.first
+    def order(self) -> tuple[str, str, int, str, str]:
+        """The order across records: the time, the start of the run, the place in its record, the run's first line,
+        and last the lines of the run, so that no name or path of a file decides."""
+        return self.time, self.start, self.position, self.first, self.whole
 
 
 @dataclass
@@ -389,8 +422,11 @@ class Run:
     exit_code: int | None = None
     cut_off: int | None = None
     otherwise: str | None = None
+    #: What the first failure line of the run says, and every failure line.
     failed: str | None = None
-    failed_item: Item | None = None
+    failures: list[Item] = field(default_factory=list)
+    #: The first line that says that the check ended: by a signal, or with its exit code.
+    ended: Item | None = None
     late: int | None = None
     cut_lines: int = 0
     end: str = ""
@@ -409,11 +445,8 @@ class Run:
 
     @property
     def shown(self) -> list[str]:
-        """The words of the command line of the run, or none where it cannot be split."""
-        try:
-            return shlex.split(self.command_text)
-        except ValueError:
-            return []
+        """The words of the command line of the run, which a record holds only where they can be split."""
+        return _words(self.command_text) or []
 
     @property
     def anyway(self) -> bool:
@@ -440,13 +473,17 @@ class Run:
             and not self.part_refused
         )
 
-    @property
-    def failed_after_control(self) -> bool:
-        """The script failed after the line of its control."""
-        return (
-            self.failed_item is not None and self.control is not None
-            and self.failed_item.position > self.control.position
-        )
+    def where_failed(self, item: Item) -> str:
+        """Where a failure line of the run stands."""
+        if self.kind != "a part":
+            return "in a state alone (the --state form)"
+        if self.command is None or item.position < self.command.position:
+            return "before the command: line of the run"
+        if self.ended is not None and item.position > self.ended.position:
+            return "after the check ended"
+        if self.control is not None and item.position > self.control.position:
+            return "after the line of its control"
+        return "before the line of its control"
 
     @property
     def key(self) -> tuple[str, ...] | None:
@@ -529,9 +566,10 @@ def _answer(*command: str, errors_matter: bool = False) -> tuple[str, str | None
 
     As tests/mutation_part.py reads a clone: without the variables of git of the environment (GIT_DIR and the
     others would point it elsewhere), with ``-c core.fsmonitor=false`` for git, within the limit of a command of the
-    state, after which its whole process group is ended, and, with ``errors_matter``, a command that writes to its
-    error output read as one that failed, as git status is; but without setpriv, since it starts no part: a command
-    that hangs outlives this script when a signal ends the script before the limit.
+    state, after which its whole process group is ended and it is waited for at most AFTER_KILL seconds more, and,
+    with ``errors_matter``, a command that writes to its error output read as one that failed, as git status is; but
+    without setpriv, since it starts no part: a command that hangs outlives this script when a signal ends the script
+    before the limit.
     """
     if command[0] == "git" and "core.fsmonitor=false" not in command:
         command = ("git", "-c", "core.fsmonitor=false", *command[1:])
@@ -547,11 +585,7 @@ def _answer(*command: str, errors_matter: bool = False) -> tuple[str, str | None
     try:
         stdout, stderr = process.communicate(timeout=part.LIMIT)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        process.communicate()
+        part._end_group(process)  # its group killed, and a bounded wait after it, as for a command of the state
         return "", f"{shown} did not end within {part.LIMIT} s"
     first = next((line.strip() for line in stderr.splitlines() if line.strip()), "")
     if process.returncode != 0:
@@ -580,9 +614,12 @@ def _list() -> list[str]:
     module = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(module)
-        return [entry.name for entry in module.MUTATIONS]
+        entries = [entry.name for entry in module.MUTATIONS]
     except Exception as error:
         raise Unreadable(f"{CHECK}: {error!r}") from error
+    if not entries:
+        raise Unreadable(f"{CHECK}: its list MUTATIONS holds no entry")
+    return entries
 
 
 def _items(path: Path, number: int, notes: list[str]) -> list[Item]:
@@ -594,8 +631,9 @@ def _items(path: Path, number: int, notes: list[str]) -> list[Item]:
     if not data:
         notes.append(f"{path} is empty: it holds no run")
         return []
-    text = data.decode("utf-8", "replace")
-    pieces = text.split("\n")
+    # The script writes UTF-8, with what cannot be written replaced: a byte that is not UTF-8 stands only in a line
+    # that was cut, perhaps inside a character, where it reads as U+FFFD.
+    pieces = data.decode("utf-8", "surrogateescape").split("\n")
     ended = pieces[-1] == ""
     if ended:
         pieces.pop()
@@ -620,9 +658,11 @@ def _items(path: Path, number: int, notes: list[str]) -> list[Item]:
         if cut(position):
             if state is not None and piece.startswith(" "):
                 state.cut = True  # a line of the state was cut, also inside its indentation: the state is none
-            items.append(Item(number, position, "", piece, False, cut=True))
+            items.append(Item(number, position, "", NOT_UTF8.sub("\ufffd", piece), False, cut=True))
             state = None
             continue
+        if NOT_UTF8.search(piece):
+            raise Unreadable(f"{path}, line {position + 1}: a line that is not UTF-8, which the script does not write")
         if piece.startswith("    "):
             if state is None:
                 raise Unreadable(f"{path}, line {position + 1}: a line that continues none")
@@ -637,15 +677,32 @@ def _items(path: Path, number: int, notes: list[str]) -> list[Item]:
             state = None
             continue
         header = HEADER.fullmatch(content)
-        if not (
-            (header and int(header[1]) == part.FORM) or content.startswith("state ")
-            or any(form.fullmatch(content) for form in SCRIPT_LINES.values())
-        ):
+        if not ((header and int(header[1]) == part.FORM) or content.startswith("state ") or _written(content)):
             raise Unreadable(f"{path}, line {position + 1}: no line of tests/mutation_part.py in a form that it writes")
+        if header and len(_words(header[3]) or []) < 3:
+            raise Unreadable(f"{path}, line {position + 1}: a command line that is none of tests/mutation_part.py "
+                             "(it cannot be split, or lacks the Python, the script and RECORD)")
         item = Item(number, position, found[1], content, False)
         items.append(item)
         state = item if content.startswith("state ") else None
     return items
+
+
+def _written(content: str) -> bool:
+    """A line of the script besides its command line and its states; that of a late signal N exits with 128 + N."""
+    for kind, form in SCRIPT_LINES.items():
+        found = form.fullmatch(content)
+        if found is not None and (kind != "late" or int(found[2]) == 128 + int(found[1])):
+            return True
+    return False
+
+
+def _words(text: str) -> list[str] | None:
+    """The words of a command line, or None where it cannot be split."""
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return None
 
 
 def _time(text: str) -> bool:
@@ -691,8 +748,6 @@ def _run(path: Path, number: int, items: list[Item]) -> Run:
     found = HEADER.fullmatch(header.text)
     assert found is not None
     run = Run(path, number, header, found[2], found[3])
-    for item in items:
-        item.start, item.first = header.time, header.text
     # The physical lines of the run as they stand in the record, a line that was cut marked as partial.
     run.raw = []
     for item in items:
@@ -701,6 +756,9 @@ def _run(path: Path, number: int, items: list[Item]) -> Run:
         else:
             run.raw.append(f"{item.time} {part.MARK if item.check else ''}{item.text}")
             run.raw += ["    " + more for more in item.more]
+    whole = "\n".join(run.raw)
+    for item in items:
+        item.start, item.first, item.whole = header.time, header.text, whole
     run.end = next((item.time for item in reversed(items) if item.time), header.time)
     states = [item for item in items[1:] if not item.cut and not item.check and item.text.startswith("state ")]
     run.states_seen = len(states)
@@ -714,6 +772,11 @@ def _run(path: Path, number: int, items: list[Item]) -> Run:
             run.after = None  # more states than a part writes: none is taken for its state after
             break
     if run.kind != "a part":
+        for item in items[1:]:  # of a state alone, its failure lines are read as well
+            if not item.cut and not item.check and SCRIPT_LINES["failed"].fullmatch(item.text):
+                run.failures.append(item)
+        if run.failures:
+            run.failed = SCRIPT_LINES["failed"].fullmatch(run.failures[0].text)[1]
         return run
     #: The line of the control, or the line of an entry, that waits for its "this run" line.
     waiting: Line | Item | None = None
@@ -769,12 +832,16 @@ def _run(path: Path, number: int, items: list[Item]) -> Run:
                 waiting = None  # the failing tests that follow are still its entry's
             elif kind == "cut off":
                 run.cut_off = int(matched[1])
+                run.ended = run.ended or item
             elif kind == "exit code":
                 run.exit_code = int(matched[1])
+                run.ended = run.ended or item
             elif kind == "otherwise":
                 run.otherwise = matched[1]
             elif kind == "failed":
-                run.failed, run.failed_item = matched[1], item
+                run.failures.append(item)
+                if run.failed is None:
+                    run.failed = matched[1]
             elif kind == "late":
                 run.late = int(matched[1])
             break
@@ -861,9 +928,15 @@ def _state(item: Item, kind: str) -> State | None:
             current += 1
             value = line[len(following) :]
             if following == part.DF:
-                if ":" not in value:
+                # The key holds the directory of the line before it, without its note, which may hold ":" itself.
+                directory = fields[part.DIRECTORY][0]
+                for note in (part.GIVEN, part.ELSEWHERE_ALONE, part.ELSEWHERE):
+                    if directory.endswith(note):
+                        directory = directory[: -len(note)]
+                        break
+                if not value.startswith(f" {directory}:"):
                     return None
-                value = value.split(":", 1)[1]
+                value = value[len(f" {directory}:") :]
             if value and not value.startswith(" "):
                 return None
             fields[following] = [value[1:] if value else ""]
@@ -1006,6 +1079,14 @@ def _in_rules(run: Run, head: str) -> bool:
     )
 
 
+def _of_the_check(run: Run, head: str) -> bool:
+    """A run whose lines STALE and whose names that the list lacks count: it started its check, of the commit of the
+    check or without a state before, and was neither started with --start-anyway nor a trial."""
+    return (
+        run.started and (run.before is None or run.before.commit == head) and not run.anyway and not run.trial
+    )
+
+
 def _report(entries: list[str], head: str, tests: int, paths: list[Path], runs: list[Run], notes: list[str]) -> int:
     known = set(entries)
     out: list[str] = []
@@ -1051,11 +1132,10 @@ def _report(entries: list[str], head: str, tests: int, paths: list[Path], runs: 
     sent: dict[str, Line] = {}
     twice: dict[str, list[Line]] = {}
     # A line STALE tells of the code: it reports its entry from any run of the commit of the check, with whatever
-    # versions, but not from a run started with --start-anyway or a trial, which are used in no rule.
+    # versions, but not from a run started with --start-anyway or a trial, which are used in no rule.  A run without
+    # a state before is read as one of the commit of the check here, the safe side.
     stale = {
-        line.name for run in runs
-        if run.started and run.before is not None and run.before.commit == head and not run.anyway and not run.trial
-        for line in run.lines if line.verdict == "STALE"
+        line.name for run in runs if _of_the_check(run, head) for line in run.lines if line.verdict == "STALE"
     }
     for line in lines:
         line.why = list(line.run.voids)
@@ -1103,11 +1183,7 @@ def _report(entries: list[str], head: str, tests: int, paths: list[Path], runs: 
                 held.setdefault(number, []).append(run)
     missing = [number for number in range(1, len(entries) + 1) if number not in held]
     shared = sorted({tuple(run.name for run in holders) for holders in held.values() if len(holders) > 1})
-    unknown = [
-        line for run in runs
-        if run.started and run.before is not None and run.before.commit == head and not run.anyway and not run.trial
-        for line in run.lines if not line.known
-    ]
+    unknown = [line for run in runs if _of_the_check(run, head) for line in run.lines if not line.known]
     verdicts: dict[str, str] = {}
     reported: dict[str, str] = {}
     for name in entries:
@@ -1297,7 +1373,19 @@ def _dealt(
     def later(run: Run) -> list[State]:
         return [state for order, state in befores if order > run.header.order]
 
+    def stale(run: Run) -> list[str]:
+        return [f"{run.name}: STALE {line.name!r}: the list does not fit the code of the commit of the check: stop"
+                for line in run.lines if line.verdict == "STALE"]
+
     for run in runs:
+        if not run.anyway and not run.trial:
+            for item in run.failures:
+                where = run.where_failed(item)
+                report.append(
+                    f"{run.name}: tests/mutation_part.py failed {where} ({SCRIPT_LINES['failed'].fullmatch(item.text)[1]})"
+                    ": the same script runs every part, so the work stops until the cause is found"
+                    + ("; its lines before the failure are read as those of any run" if where.startswith("after") else "")
+                )
         if run.taken:
             continue  # its state is the state after of the run before it, and is read there
         following = later(run)
@@ -1352,7 +1440,10 @@ def _dealt(
         if not run.started or run.anyway or run.trial:
             continue
         if run.before is None:
+            # Read as a run of the commit of the check for its lines STALE and its names that the list lacks; nothing
+            # more is named for it (the next state before shows what its state after would show).
             report.append(f"{run.name}: no state before: no line of it counts")
+            report += stale(run)
             continue
         hindrances = run.before.hindrances()
         if hindrances:
@@ -1377,10 +1468,6 @@ def _dealt(
         if run.versions == "other versions":
             report.append(f"{run.name}: its Python or pip list is neither that of the measure nor differs from it in "
                           "pytest-xdist 3.8.0 only: no line of it counts")
-        if run.failed_after_control:
-            report.append(f"{run.name}: the script failed after the line of its control ({run.failed}): its lines "
-                          "before the failure are read as those of any run; the same script runs every part, so the "
-                          "work stops until the cause is found")
         if run.words and run.versions == "pytest-xdist 3.8.0" and run.exit_code is None and run.failed is None:
             again = [
                 other for other in runs
@@ -1392,20 +1479,17 @@ def _dealt(
                 dealt.append(f"{run.name}: a run by name with pytest-xdist 3.8.0 that was cut off: run it again "
                              "with pytest-xdist 3.8.0")
         if run.before.commit == head and run.held and not _control_good(run, tests) and not run.cut_before_control:
-            again = [
+            again = [  # its part has run again, whatever the control of that run shows (named by this rule itself)
                 other for other in runs
                 if other.started and other.header.order > run.header.order and other.arguments == run.arguments
                 and other.versions == run.versions and not other.anyway and not other.trial
-                and other.before is not None and other.before.commit == head and _control_good(other, tests)
+                and other.before is not None and other.before.commit == head
             ]
             if not again:
                 dealt.append(f"{run.name}: {_control_text(run, tests)}: no line of it counts; find the cause and run "
                              "the part again")
         if run.before.commit == head:
-            for line in run.lines:
-                if line.verdict == "STALE":
-                    report.append(f"{run.name}: STALE {line.name!r}: the list does not fit the code of the commit of "
-                                  "the check: stop")
+            report += stale(run)
         if run in in_rules:
             if run.first_numbers is not None and not run.words and run.part is not None:
                 k, n, a, b, m = run.first_numbers
@@ -1479,6 +1563,8 @@ def _describe(run: Run, head: str, tests: int, say) -> None:
             say(f"    state (a state alone) [{state.time}]: commit {state.commit[:12]} ({commit}); tree "
                 f"{'clean' if state.clean else 'NOT CLEAN'}; Python {state.python}; temporary directory "
                 f"{state.directory}" + (f"; the state after of {run.record} at {state.time}" if run.taken else ""))
+        for item in run.failures:
+            say(f"    {item.text}")
         return
     for state, where in (
         (run.before, "state before"),
@@ -1494,11 +1580,11 @@ def _describe(run: Run, head: str, tests: int, say) -> None:
             f"{'clean' if state.clean else 'NOT CLEAN'}; Python {state.python}; pytest-xdist {_xdist(state.pip)}; "
             f"temporary directory {state.directory}; files {len(state.files)}; directories {len(state.directories)}; "
             f"processes {len(state.processes)}")
-    if run.refused is not None:
-        say(f"    {run.refused}")
-        return
-    if not run.started:
-        say("    the check was not started" + (": its command line was cut" if run.command_cut else ""))
+    if run.refused is not None or not run.started:
+        say(f"    {run.refused}" if run.refused is not None else
+            "    the check was not started" + (": its command line was cut" if run.command_cut else ""))
+        for item in run.failures:
+            say(f"    {item.text}")
         return
     say(f"    arguments of the check: {shlex.join(run.arguments or [])}; versions: {run.versions}")
     say(f"    first line of the check: {run.first.text if run.first else 'none'}")
@@ -1512,8 +1598,7 @@ def _describe(run: Run, head: str, tests: int, say) -> None:
     end.append(f"exit code {run.exit_code}" if run.exit_code is not None else "no exit code")
     if run.otherwise:
         end.append(f"the check ended otherwise, {run.otherwise}")
-    if run.failed:
-        end.append(f"tests/mutation_part.py failed: {run.failed}")
+    end += [item.text for item in run.failures]
     if run.late is not None:
         end.append(f"signal {run.late} came after the end of the check")
     if run.cut_lines:

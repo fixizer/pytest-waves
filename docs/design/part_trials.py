@@ -16,8 +16,10 @@ Usage, from the root of a clone of its own that is used for nothing else
 
 Run it with ``-B``, so that Python writes no __pycache__/ into the clone.  A
 run of tests/mutation_part.py that the helper makes is a trial: its record
-begins with the command line of the helper that was typed, and
-tests/mutation_records.py takes every such run for a trial.  A Python that runs
+begins with the command line of the helper that was typed (conditions, blocked
+and blockmark hand it to the command of the helper that they start, through
+the environment variable PART_TRIALS_SHOWN), and tests/mutation_records.py
+takes every such run for a trial.  A Python that runs
 this helper is a process of tests/mutation_part.py to that script, so a trial
 does not start beside a part, nor a part beside a trial.
 
@@ -37,7 +39,8 @@ its own (3 is that of a failure of the script).
 
 part runs tests/mutation_part.py in this process, as the command of a part
 runs it, but with the command line of the helper at the start of RECORD: a
-trial.  blocked and blockmark start their parts with it.
+trial.  blockmark starts its part with it, and blocked a part that is given to
+it so.
 
 tempdir runs tests/mutation_part.py with DIRECTORY as its temporary directory,
 given on purpose, so that files and directories can be put there and above it
@@ -73,23 +76,37 @@ It prints what the "this run" line of each run showed.
 
 inject runs a part of the narrowed check through the real code of
 tests/mutation_part.py, as deadlock does, and brings about one fault or one
-signal at POINT; everything else happens for real.  POINT is early (SIGTERM
-when the run looks for a cut line at the end of RECORD, which every run does
-before its first line), stateafter (SIGTERM at
-the first command of the state after a normal end), betweenloop (the sampling
-thread cannot be started, after the command: line and the start of the
-check), reader (the thread that reads the lines of the check fails at its
-third line), stateafterfail (at the state after a normal end a stand-in of a
-process of the script is started below it, and the list of the processes
-fails; the stand-in sleeps for 60 seconds, and until it has ended no part
-starts), failinside (the sampling thread fails at its second sample, and the
-write of the line that says so fails as well), signalinfail (the sampling
-thread fails at its second sample, and SIGTERM comes when that failure begins
-to end the processes) or samplerfail (the sampling thread fails at its second
-sample).  Its own lines, "INJECT ...", go to the error output as the script
-writes its output, never waiting.  If the script has not ended 120 seconds
-after the moment, it ends the processes below it, writes the stacks of the
-threads into RECORD.stacks, and exits with 5.
+signal at POINT; everything else happens for real.  POINT is
+  early         SIGTERM when the run looks for a cut line at the end of RECORD,
+                which every run does before its first line
+  header        SIGTERM right after the first line of the run
+  stateafter    SIGTERM at the first command of the state after a normal end
+  afterlast     SIGINT once the handlers are given back after the state after
+                of a normal end
+  betweenloop   the sampling thread cannot be started, after the command: line
+                and the start of the check
+  reader        the thread that reads the lines of the check fails at its third
+                line
+  stateafterfail  at the state after a normal end a stand-in of a process of
+                the script is started below it, and the list of the processes
+                fails; the stand-in sleeps for 60 seconds, and until it has
+                ended no part starts
+  failinside    the sampling thread fails at its second sample, and the write
+                of the line that says so fails as well
+  signalinfail  the sampling thread fails at its second sample, and SIGTERM
+                comes when that failure begins to end the processes
+  samplerfail   the sampling thread fails at its second sample
+  bothfail      after the line of the control the sampling thread fails at its
+                next sample, its failure waits 20 seconds once it has taken the
+                run, and the main thread fails at its next line of the check
+                meanwhile
+  failbefore    the list of the processes of the state before fails
+  failcmd       the write of the command: line fails.
+Its own lines, "INJECT ...", go to the error output as the script writes its
+output, never waiting.  Its watchdog blocks SIGTERM, SIGINT and SIGHUP, so that
+a signal to the process goes to the main thread, as in the script.  If the
+script has not ended 120 seconds after the moment, it ends the processes below
+it, writes the stacks of the threads into RECORD.stacks, and exits with 5.
 
 blocked starts COMMAND, a command line of this helper that writes RECORD (part
 or inject, so that the run is a trial), with its output a pipe that nobody
@@ -108,16 +125,18 @@ pipe or terminal.
 
 blockmark, as root in a mount namespace of its own (``unshare -m``), runs a part
 of the narrowed check through part, in a process group of its own as blocked
-does, with NARROW_SLEEP=10 and its output a pipe that it reads
-until the "this run" line of the control, then fills and stops reading; during
+does, with NARROW_SLEEP=10 and its output a pipe that it reads until the "this
+run" line of the control, then fills and stops reading; during
 the run of the second entry it sets the memory available to 1023 MB for 20
 seconds in a copy of /proc/meminfo bound over the real one, and when the run
 of the fourth entry has started it reads the pipe again.  It prints when each
 run of the tests really started and ended, the lines of the check with their
 times in RECORD, and the "this run" lines: the run of the second entry has to
 be marked for memory, and the others not.  It keeps the copy of /proc/meminfo
-in a directory beside RECORD, which it removes at its end, and refuses a RECORD
-in or below a temporary directory of the system.
+in a directory beside RECORD, which it removes at its end, and refuses, before
+it writes anything, a RECORD whose directory is a temporary directory of the
+system or lies below or above one, / among them, as conditions refuses its
+DIRECTORY.
 
 output writes 2000 lines of 150 bytes through the function with which
 tests/mutation_part.py writes its output into a pipe that nobody reads (pipe),
@@ -157,35 +176,38 @@ ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / "tests" / "mutation_check.py"
 PART = ROOT / "tests" / "mutation_part.py"
 NARROWED = ("tests/test_registration.py", "tests/test_failure.py")
-#: The command line of the helper that was typed, which conditions hands to the run that it starts.
+#: The command line of the helper that was typed, which conditions, blocked and blockmark hand to the command of the
+#: helper that they start, so that its record names the command that was typed.
 SHOWN = "PART_TRIALS_SHOWN"
 
 
 def main(argv: list[str]) -> int:
     command, arguments = (argv[1], argv[2:]) if len(argv) > 1 else ("", [])
+    # The command line that the record of a run names: the one that was typed, handed down by the command of the
+    # helper that started this one, or this one.
+    shown = json.loads(os.environ.pop(SHOWN)) if SHOWN in os.environ else argv
     if command == "narrow" and arguments and all(argument.isdigit() for argument in arguments):
         return _narrow([int(argument) for argument in arguments])
     if command == "deadlock" and arguments:
-        return _deadlock(arguments, argv)
+        return _deadlock(arguments, shown)
     if command == "part" and arguments:
-        return _script().main([str(PART), *arguments], shown=argv)
+        return _script().main([str(PART), *arguments], shown=shown)
     if command == "tempdir" and len(arguments) >= 2:
         script = _script()
         script.GIVEN_TEMPORARY = Path(arguments[0]).resolve()
-        shown = json.loads(os.environ.pop(SHOWN)) if SHOWN in os.environ else argv
         return script.main([str(PART), *arguments[1:]], shown=shown)
     if command == "limits" and not arguments:
         return _limits()
     if command == "conditions" and len(arguments) >= 2:
         return _conditions(Path(arguments[0]).resolve(), Path(arguments[1]), arguments[2:])
     if command == "inject" and len(arguments) >= 2 and arguments[0] in POINTS:
-        return _inject(arguments[0], Path(arguments[1]), arguments[2:], argv)
+        return _inject(arguments[0], Path(arguments[1]), arguments[2:], shown)
     if (command == "blocked" and len(arguments) >= 5 and arguments[0] in ("pipe", "pty") and arguments[3] == "--"
             and (arguments[1] == "none" or re.fullmatch(r"\d+(\.\d+)?", arguments[1]))):
         return _blocked(arguments[0], None if arguments[1] == "none" else float(arguments[1]), Path(arguments[2]),
-                        arguments[4:])
+                        arguments[4:], shown)
     if command == "blockmark" and arguments:
-        return _blockmark(Path(arguments[0]), arguments[1:])
+        return _blockmark(Path(arguments[0]), arguments[1:], shown)
     if command == "output" and len(arguments) == 1 and arguments[0] in ("pipe", "pty", "stopped"):
         return _output(arguments[0])
     if command == "standin" and len(arguments) == 1 and re.fullmatch(r"\d+", arguments[0]):
@@ -250,6 +272,9 @@ def _deadlock(arguments: list[str], argv: list[str]) -> int:
     script._write_all = write_all
 
     def watchdog() -> None:
+        # It blocks the signals of a stop, as the script's main thread has no other thread to take them while it
+        # blocks them itself: a signal to the process goes to the main thread.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT, signal.SIGHUP})
         # 60 seconds from the signal, and at most 10 minutes for the check to reach the line of its control.
         deadline = time.monotonic() + 600
         while not sent and time.monotonic() < deadline:
@@ -421,8 +446,8 @@ def _conditions(directory: Path, record: Path, rest: list[str]) -> int:
     return 0
 
 #: The moments of inject.
-POINTS = ("early", "stateafter", "betweenloop", "reader", "stateafterfail", "failinside", "signalinfail",
-          "samplerfail")
+POINTS = ("early", "header", "stateafter", "afterlast", "betweenloop", "reader", "stateafterfail", "failinside",
+          "signalinfail", "samplerfail", "bothfail", "failbefore", "failcmd")
 
 
 def _inject(point: str, record: Path, rest: list[str], argv: list[str]) -> int:
@@ -454,6 +479,81 @@ def _inject(point: str, record: Path, rest: list[str], argv: list[str]) -> int:
             return real_end(self)
 
         script._Writer.end_cut_line = end_cut_line
+    elif point in ("header", "failcmd", "bothfail"):
+        real_write = script._Writer.write
+
+        def write(self, text, **options):
+            if point == "failcmd" and text.startswith("command: ") and not armed["done"]:
+                armed["done"] = True
+                moment.append(time.monotonic())
+                say("the write of the command: line fails now")
+                raise ValueError("brought about by part_trials.py inject: the write of the command: line")
+            if (point == "bothfail" and armed.get("mainfail") and options.get("check") and not armed.get("mainfailed")
+                    and threading.current_thread() is threading.main_thread()):
+                armed["mainfailed"] = True
+                fault("the main thread at its next line of the check, while the failure of the sampling thread waits")
+            line = real_write(self, text, **options)
+            if point == "header" and text.startswith(script.HEADER) and not armed["done"]:
+                armed["done"] = True
+                fire("the first line of the run is written")
+            if point == "bothfail" and options.get("check") and text.startswith("ok ") and not armed["done"]:
+                armed["done"] = True  # after the line of the control, the sampling thread fails at its next sample
+            return line
+
+        script._Writer.write = write
+        if point == "bothfail":
+            real_sample, real_take = script._sample, script._Ending._take
+
+            def sample(temporary):
+                if (armed["done"] and not armed.get("sampled")
+                        and threading.current_thread() is not threading.main_thread()):
+                    armed["sampled"] = True
+                    fault("a sample of the sampling thread")
+                return real_sample(temporary)
+
+            def take(self):
+                taken = real_take(self)
+                if taken and threading.current_thread() is not threading.main_thread():
+                    armed["mainfail"] = True
+                    say("the failure of the sampling thread has taken the run, and waits 20 s before it goes on")
+                    time.sleep(20)
+                    say(f"the failure of the sampling thread goes on: the check runs (running) is {self.running}")
+                return taken
+
+            script._sample, script._Ending._take = sample, take
+    elif point == "failbefore":
+        real_processes = script._processes
+
+        def processes():
+            if not armed["done"]:
+                armed["done"] = True
+                fault("the list of the processes in the state before")
+            return real_processes()
+
+        script._processes = processes
+    elif point == "afterlast":
+        real_state = script._Writer.state
+        real_mask = signal.pthread_sigmask
+
+        def state(self, label, *more, **options):
+            result = real_state(self, label, *more, **options)
+            if label == "after":
+                armed["after"] = True
+            return result
+
+        def mask(how, signals):
+            result = real_mask(how, signals)
+            if armed["after"] and how == signal.SIG_UNBLOCK and not armed["done"]:
+                armed["done"] = True
+                moment.append(time.monotonic())
+                say("the handlers are given back after the last line of the run: SIGINT to this process now")
+                os.kill(os.getpid(), signal.SIGINT)
+            return result
+
+        script._Writer.state = state
+        script.signal = types.SimpleNamespace(**{name: getattr(signal, name) for name in dir(signal)
+                                                 if not name.startswith("__")})
+        script.signal.pthread_sigmask = mask
     elif point in ("stateafter", "stateafterfail"):
         real_write, real_command, real_processes = script._Writer.write, script._command, script._processes
 
@@ -528,6 +628,9 @@ def _inject(point: str, record: Path, rest: list[str], argv: list[str]) -> int:
         script._sample, script._Writer.write, script._end_processes = sample, write, end_processes
 
     def watchdog() -> None:
+        # It blocks the signals of a stop, so that a signal to the process goes to the main thread, as in the script,
+        # which has no other thread where it blocks them itself (around its first and its last line).
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT, signal.SIGHUP})
         deadline = time.monotonic() + 900
         while not moment and time.monotonic() < deadline:
             time.sleep(0.2)
@@ -566,7 +669,7 @@ def _family(root: int) -> list[str]:
                   for pid in family - {root} if pid in table)
 
 
-def _blocked(how: str, wait: float | None, record: Path, command: list[str]) -> int:
+def _blocked(how: str, wait: float | None, record: Path, command: list[str], shown: list[str]) -> int:
     if how == "pipe":
         reader, output = os.pipe()
         size = fcntl.fcntl(output, fcntl.F_GETPIPE_SZ)
@@ -593,7 +696,8 @@ def _blocked(how: str, wait: float | None, record: Path, command: list[str]) -> 
               flush=True)
     size = record.stat().st_size if record.exists() else 0
     start = time.monotonic()
-    process = _grouped(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
+    process = _grouped(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                       env={**os.environ, SHOWN: json.dumps(shown)})  # its record names the command that was typed
     os.close(output)
     try:
         return _watched(process, wait, record, size, start, reader, filled)
@@ -677,15 +781,16 @@ def _watched(process: subprocess.Popen, wait: float | None, record: Path, size: 
     return 0
 
 
-def _blockmark(record: Path, rest: list[str]) -> int:
+def _blockmark(record: Path, rest: list[str], shown: list[str]) -> int:
+    # Its copies go beside RECORD: not in a temporary directory of the system, nor below or above one, / among them,
+    # as for conditions; refused before anything is written.
+    refused = _refused_directory(record.resolve().parent)
+    if refused:
+        print(f"the record is refused: {refused}")
+        return 2
     if os.readlink("/proc/self/ns/mnt") == os.readlink("/proc/1/ns/mnt"):
         print("run it in a mount namespace of its own: unshare -m python docs/design/part_trials.py blockmark ...")
         return 2
-    folder = record.resolve().parent
-    for place in (Path("/tmp"), Path("/var/tmp"), Path("/usr/tmp"), Path(tempfile.gettempdir())):
-        if folder == place.resolve() or place.resolve() in folder.parents:
-            print(f"the record is refused: it lies in or below {place}, a temporary directory of the system")
-            return 2
     started = time.monotonic()
 
     def say(text: str) -> None:
@@ -722,7 +827,8 @@ def _blockmark(record: Path, rest: list[str]) -> int:
     threading.Thread(target=read, daemon=True).start()
     size = record.stat().st_size if record.exists() else 0
     part = _grouped([sys.executable, "-B", str(Path(__file__)), "part", str(record), "--", *rest], cwd=ROOT,
-                    stdin=subprocess.DEVNULL, stdout=output, stderr=output, env={**os.environ, "NARROW_SLEEP": "10"})
+                    stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                    env={**os.environ, "NARROW_SLEEP": "10", SHOWN: json.dumps(shown)})
     runs: dict[int, list[float | None]] = {}
 
     def watch() -> None:

@@ -43,8 +43,9 @@ files of tests/ that it names.
 The exit code is 0 when every entry applies exactly once, the names are
 distinct and, with a commit, src/ has the same files with the same syntax
 trees; 1 when not, and the output says which of these failed; 2 when the
-script cannot do its work, as with a name that git does not know.  New, gone
-and changed entries and the files of tests/ do not change it.
+script cannot do its work, as with a name that git does not know, or with a
+list of the working tree that holds no entry, with or without a commit.  New,
+gone and changed entries and the files of tests/ do not change it.
 
 Start it with ``python -B``, which writes no bytecode beside the code.  CI runs
 it without a commit at every push.
@@ -88,6 +89,8 @@ def _check(commit: str | None) -> int:
         if _git("rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}", check=False).returncode:
             raise Unusable(f"git knows no commit {commit!r}")
     entries = _list_of_tree()
+    if not entries:
+        raise Unusable("tests/mutation_check.py: its list MUTATIONS holds no entry")
     failed = []
     print(f"tests/mutation_check.py: {len(entries)} entries")
 
