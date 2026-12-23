@@ -26,8 +26,9 @@ class Group(NamedTuple):
     #: equals the node id of a module is not the group of that module, and the group of a file is
     #: not that of the module with the same path (open item 23).
     kind: str
-    #: The node id of the module, class or function, the name of the group, or for a file group the
-    #: path part of the node id of its tests: a file, a directory, or "" directly under the session.
+    #: The node id of the module, class or function, the name of the group, or for a file group the node id
+    #: of the file or, for a test that a hook adds without a file, that of the directory it is added under or
+    #: "" directly under the session (see _file_key).
     key: str
 
 
@@ -174,14 +175,12 @@ def _wave(item: pytest.Item, waves: Sequence[str], default: str) -> str:
 def _group(item: pytest.Item) -> tuple[str, str]:
     """The kind and the key of the group given by the closest ``wave_group`` marker, or of the module or the file.
 
-    A test that no pytest.Module collected is grouped by its file, by the
-    path part of its node id (open item 23): a test that another plugin
-    collects from a file with a pytest.File of its own, as pytest-ruff and
-    pytest-mypy do, beside the module of the same path, and a test that a
-    hook adds with no file above it, whose key is the path that its node id
-    names: that of the directory it is added under, or "" directly under the
-    session.  pytest's doctest collectors are modules.  by="module" and by="class" give such a test its
-    file group.
+    A test that no pytest.Module collected is grouped by its file (open item
+    23): a test that another plugin collects from a file with a pytest.File
+    of its own, as pytest-ruff and pytest-mypy do, beside the module of the
+    same path, and a test that a hook adds with no file above it (_file_key
+    gives the key).  pytest's doctest collectors are modules.  by="module"
+    and by="class" give such a test its file group.
     """
     marker = item.get_closest_marker("wave_group")
     # Either form may have stop_on_failure and no_partial_selection as well; _stops and _whole check them.
@@ -195,8 +194,8 @@ def _group(item: pytest.Item) -> tuple[str, str]:
     else:
         raise _wrong_form(item, marker)
 
-    # The class and function keys come from the collection tree, not from splitting
-    # the node id of the test: a parametrized id may itself contain "::" or "[".
+    # The keys come from the collection tree, not from splitting the node id of the test: a
+    # parametrized id may itself contain "::" or "[", and so may the name of a directory or a file.
     if by == "function":
         if isinstance(item, pytest.Function):
             # All parametrized cases of the function.
@@ -206,8 +205,29 @@ def _group(item: pytest.Item) -> tuple[str, str]:
         cls = item.getparent(pytest.Class)
         if cls is not None:
             return "class", cls.nodeid
-    kind = "module" if item.getparent(pytest.Module) is not None else "file"
-    return kind, item.nodeid.split("::", 1)[0]
+    module = _outermost(item, pytest.Module)
+    return ("module", module.nodeid) if module is not None else ("file", _file_key(item))
+
+
+def _file_key(item: pytest.Item) -> str:
+    """The key of the file group of a test that no pytest.Module collected (open items 23 and 28).
+
+    That is the node id of its file.  For a test that a hook adds with no
+    file above it, it is the node id of the directory it is added under, or
+    "" directly under the session, where its own node id begins with that.
+    A hook can give it another node id, and then the key is the path that
+    this names.
+    """
+    file = _outermost(item, pytest.File)
+    if file is not None:
+        return file.nodeid
+    above = (item.getparent(pytest.Directory) or item.session).nodeid
+    return above if item.nodeid.startswith(f"{above}::") else item.nodeid.split("::", 1)[0]
+
+
+def _outermost(item: pytest.Item, kind: type[pytest.File]) -> pytest.File | None:
+    """The collector of this kind above the test that has none above it: a plugin can make a pytest.Module in a module."""
+    return next((node for node in item.listchain() if isinstance(node, kind)), None)
 
 
 def _stops(item: pytest.Item) -> bool:
@@ -241,8 +261,10 @@ def _whole(item: pytest.Item, kind: str) -> bool:
     open item 23, decision 4).  For a group keyed by the module, the node
     that holds the marker must be the module collector of the file, a test
     directly under it or a class directly under it, where the check can see
-    it without collecting (decisions 3 and 16).  These are errors whatever
-    the value.
+    it without collecting (decisions 3 and 16).  For a group by class, for
+    the same reason, it must not be a collector that a plugin makes in the
+    class, nor a test below one (open item 28).  These are errors whatever the
+    value.
     """
     marker = item.get_closest_marker("wave_group")
     if marker is None or _KEYWORD not in marker.kwargs:
@@ -255,9 +277,17 @@ def _whole(item: pytest.Item, kind: str) -> bool:
             f"{item.nodeid}: no_partial_selection goes with a group by module or by class, "
             f"not with {_NO_KEYWORD[kind]}: {_written(marker)}"
         )
+    holder, _ = next(item.iter_markers_with_node("wave_group"))
+    if kind == "class":
+        # A node between the class and the test is no class, since the class is the nearest one above the test.
+        cls = item.getparent(pytest.Class)
+        if item.parent is not cls and cls in holder.listchain()[:-1]:
+            raise pytest.UsageError(
+                f"{item.nodeid}: no_partial_selection of a group by class does not go on what a plugin collects inside "
+                f"the class: write it on the class, {cls.nodeid}, not on {holder.nodeid}: {_written(marker)}"
+            )
     if kind == "module":
-        holder, _ = next(item.iter_markers_with_node("wave_group"))
-        module = _module(item)
+        module = _outermost(item, pytest.Module)
         if not (holder is module or (holder.parent is module and isinstance(holder, (pytest.Item, pytest.Class)))):
             note = " (the marker may come from a base class of it)" if isinstance(holder, pytest.Class) else ""
             raise pytest.UsageError(
@@ -272,11 +302,6 @@ def _whole(item: pytest.Item, kind: str) -> bool:
 _NO_KEYWORD = {"name": "a named group", "function": 'a group by="function"', "file": "a file group"}
 
 
-def _module(item: pytest.Item) -> pytest.Module:
-    """The module collector of the file of a test in a group keyed by the module: the pytest.Module with none above it."""
-    return next(node for node in item.listchain() if isinstance(node, pytest.Module))
-
-
 def _not_selected(
     items: Sequence[pytest.Item], groups: dict[str, Group], collection: Collection
 ) -> Iterator[pytest.Item]:
@@ -285,10 +310,11 @@ def _not_selected(
     They are classified (open item 21, decisions 13, 14 and 16) in the
     module collectors of a file where a selected test is in a group keyed by
     the module and a wave_group marker at a place of decision 16 asks for no
-    partial selection for such a group, whatever its wave; and directly in
-    the class of a selected test in a group by class, when the closest marker
-    of one of the tests directly in that class asks for it for its group by
-    class.  Only True itself asks.
+    partial selection for such a group, whatever its wave; and in the class
+    of a selected test in a group by class, when a wave_group marker asks for
+    it for its group by class (_class_asks).  There they are the tests whose
+    nearest class is that class, also those below a collector that a plugin
+    made in the class (open item 28).  Only True itself asks.
     """
     seen = {item.nodeid for item in items}
     tests: list[pytest.Item] = []
@@ -299,9 +325,8 @@ def _not_selected(
                 tests += _tests(module, collection)
     classes = dict.fromkeys(item.getparent(pytest.Class) for item in items if groups[item.nodeid].kind == "class")
     for cls in classes:
-        in_class = [child for child in collection.children(cls) if isinstance(child, pytest.Item)]
-        if any(_asks(test, ("class",)) for test in in_class):
-            tests += in_class
+        if _class_asks(cls, collection):
+            tests += _tests(cls, collection, nested_classes=False)
     for test in tests:
         if test.nodeid not in seen:
             seen.add(test.nodeid)
@@ -326,6 +351,20 @@ def _module_asks(module: pytest.Module, collection: Collection) -> bool:
     return False
 
 
+def _class_asks(cls: pytest.Class, collection: Collection) -> bool:
+    """Whether a wave_group marker asks for a group by class: that of a test directly in the class or, where a plugin
+    made a collector in the class, that of the class itself.
+
+    The tests of such a collector have the class's marker as well, and the
+    keyword is an error on the collector and on its tests (_whole), so this is
+    read without collecting it.
+    """
+    children = collection.children(cls)
+    if any(isinstance(child, pytest.Item) and _asks(child, ("class",)) for child in children):
+        return True
+    return any(not isinstance(child, (pytest.Item, pytest.Class)) for child in children) and _asks(cls, ("class",))
+
+
 def _asks(node: pytest.Item | pytest.Collector, by: tuple[str, ...]) -> bool:
     """Whether the closest ``wave_group`` marker of the node asks for no partial selection with one of these ``by=``.
 
@@ -346,14 +385,14 @@ def _asks(node: pytest.Item | pytest.Collector, by: tuple[str, ...]) -> bool:
     )
 
 
-def _tests(collector: pytest.Collector, collection: Collection) -> list[pytest.Item]:
-    """Every test below the collector, as the reports list them."""
+def _tests(collector: pytest.Collector, collection: Collection, *, nested_classes: bool = True) -> list[pytest.Item]:
+    """Every test below the collector, as the reports list them: without ``nested_classes``, not those of a class below."""
     tests = []
     for child in collection.children(collector):
         if isinstance(child, pytest.Item):
             tests.append(child)
-        else:
-            tests += _tests(child, collection)
+        elif nested_classes or not isinstance(child, pytest.Class):
+            tests += _tests(child, collection, nested_classes=nested_classes)
     return tests
 
 
@@ -365,19 +404,42 @@ def _partial(config: pytest.Config, group: Group, tests: list[pytest.Item]) -> s
         names += f" and {others} other{'s' if others > 1 else ''}"
     return (
         f"{title(group)} {group.key!r} of wave {group.wave!r} allows no partial selection ({_KEYWORD}=True), "
-        f"but the run leaves out {names}: select the whole group, as with: pytest {_argument(config, group, tests[0])}"
+        f"but the run leaves out {names}: select the whole group, as with: {_command(config, group, tests[0])}"
     )
 
 
-def _argument(config: pytest.Config, group: Group, test: pytest.Item) -> str:
-    """The group as the user would give it to a run from the directory of this run.
+def _command(config: pytest.Config, group: Group, test: pytest.Item) -> str:
+    """The command that runs the whole group, as the user would type it in the directory of this run.
 
-    That is the path of the module, and for a group by class the rest of the
-    node id of the class.  The path is that of the file of the test, from the
-    directory of the run: a node id is relative to the root directory.
+    Its argument is the path of the module, and for a group by class the rest
+    of the node id of the class.  The path is that of the file of the test,
+    from the directory of the run: a node id is relative to the root
+    directory.  Where pytest does not take that path, the command is one for
+    the directory of the file: there the name of the file is enough, and where
+    pytest does not take the name either, the directory is what it takes.
     """
-    rest = group.key.partition("::")[2]
-    return _from_run(config, test.path) + (f"::{rest}" if rest else "")
+    path, name = _argument(_from_run(config, test.path)), _argument(test.path.name)
+    in_file = group.key.removeprefix(_outermost(test, pytest.File).nodeid)
+    if path is not None:
+        return f"pytest {path}{in_file}"
+    directory = _from_run(config, test.path.parent)
+    if name is not None:
+        command = f"pytest {name}{in_file} in the directory '{directory}'"
+    else:
+        command = f"pytest . in the directory '{directory}', which runs the other tests there as well"
+    return f'{command} (pytest takes no path with "[" or "::" as an argument)'
+
+
+def _argument(path: str) -> str | None:
+    """The path as an argument of pytest, or None where pytest takes none for it.
+
+    pytest reads what follows "[" or "::" as a test in the file.  It reads an
+    argument that begins with "-" as options, and one that begins with "@" as
+    a file of arguments, and "./" before the path helps there.
+    """
+    if "[" in path or "::" in path:
+        return None
+    return f"./{path}" if path.startswith(("-", "@")) else path
 
 
 def _one_node_id(config: pytest.Config, nodeid: str, first: Path, second: Path) -> str:

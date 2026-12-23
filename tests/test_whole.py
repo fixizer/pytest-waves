@@ -40,6 +40,7 @@ of pytest-xdist; decision 22).
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 import textwrap
@@ -121,29 +122,46 @@ def functions(*names: str) -> str:
 
 
 #: Logs the collectors whose collection starts, also one whose start pytest stops (Session.pytest_collectstart,
-#: which is tryfirst, raises before a plain implementation would run).  Each process writes a file of its own:
-#: two workers that append to one file may lose lines on Windows.
+#: which is tryfirst, raises before a plain implementation would run), and in a log of their own the tests that
+#: pytest_itemcollected and pytest_collection_modifyitems tell of.  Each process writes files of its own: two
+#: workers that append to one file may lose lines on Windows.
 COLLECTSTART = """
 import pathlib
 
 import pytest
 
 
+def write(log, node):
+    # A worker of the inner run has its input; the environment may name a worker of the run of this test suite.
+    process = getattr(node.config, "workerinput", {}).get("workerid", "sequential")
+    with pathlib.Path(__file__).with_name(f"{log}-{process}").open("a") as file:
+        file.write(f"{node.nodeid}\\n")
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_collectstart(collector):
-    # A worker of the inner run has its input; the environment may name a worker of the run of this test suite.
-    process = getattr(collector.config, "workerinput", {}).get("workerid", "sequential")
-    with pathlib.Path(__file__).with_name(f"collected-{process}").open("a") as log:
-        log.write(f"{collector.nodeid}\\n")
+    write("collected", collector)
     return (yield)
+
+
+def pytest_itemcollected(item):
+    write("items", item)
+
+
+def pytest_collection_modifyitems(items):
+    for item in items:
+        write("items", item)
 """
 
 
-def collected(pytester, run) -> dict[str, list[str]]:
-    """The node ids of the collectors whose collection started, for each process that collected."""
-    logs = sorted(pytester.path.glob("collected-*"))
-    assert [log.name for log in logs] == (["collected-gw0", "collected-gw1"] if run.parallel else ["collected-sequential"])
-    return {log.name.removeprefix("collected-"): log.read_text().splitlines() for log in logs}
+def collected(pytester, run, log: str = "collected") -> dict[str, list[str]]:
+    """The node ids of the collectors whose collection started, for each process that collected.
+
+    With the log "items", those of the tests that pytest_itemcollected and pytest_collection_modifyitems told of.
+    """
+    logs = sorted(pytester.path.glob(f"{log}-*"))
+    assert [path.name for path in logs] == ([f"{log}-gw0", f"{log}-gw1"] if run.parallel else [f"{log}-sequential"])
+    return {path.name.removeprefix(f"{log}-"): path.read_text().splitlines() for path in logs}
 
 
 # ------------------------------------------------------------------------------------------------ selections
@@ -168,10 +186,29 @@ def test_whole_selections_run_as_before(pytester, run):
             asks="",
         ),
     )
+    package = pytester.mkpydir("pkg")
+    (package / "test_p.py").write_text(module(functions("test_a", "test_b")))
+    (package / "test_q.py").write_text(
+        module(
+            f"""
+            @{ASKS}
+            def test_a():
+                pass
+
+
+            @{ASKS}
+            class TestC:
+                def test_c(self):
+                    pass
+            """,
+            asks="",
+        )
+    )
 
     # The whole of a group by module and of a group by class, selected as such or by node ids that
-    # together select all of its tests.  test_x is in the group of its module, which does not ask.
-    assert_passed(run(), 6)
+    # together select all of its tests.  test_x is in the group of its module, which does not ask.  In the
+    # modules of a package the keyword has the same places: the package above them is a directory, not a module.
+    assert_passed(run(), 10)
     assert_passed(run("test_m.py"), 3)
     assert_passed(run("test_m.py::test_a", "test_m.py::test_b", "test_m.py::TestC"), 3)
     assert_passed(run("test_k.py::TestK"), 2)
@@ -401,6 +438,23 @@ def test_group_is_its_wave_its_kind_and_its_key(pytester, run):
     assert_passed(run("-k", "test_x or test_y"), 2)
 
 
+@BOTH
+@pytest.mark.parametrize("part", ["test_b.py", "test_l.py::TestK"], ids=["a module", "a class"])
+def test_partial_selection_of_a_group_is_an_error_beside_groups_selected_whole(pytester, run, part):
+    asks = 'pytest.mark.wave_group(by="class", no_partial_selection=True)'
+    methods = "class TestK:\n    def test_1(self):\n        pass\n\n    def test_2(self):\n        pass\n"
+    both_kinds, class_only = module(functions("test_1", "test_2"), methods, asks=asks), module(methods, asks=asks)
+    pytester.makeini(INI)
+    pytester.makepyfile(
+        test_a=both_kinds, test_b=both_kinds, test_c=both_kinds, test_k=class_only, test_l=class_only, test_m=class_only
+    )
+
+    # Three modules hold a group keyed by the module and one by class, and three others only one by class, each with
+    # test_1 and test_2.  The run leaves out test_2 of one group, which stands between others of its kind that are
+    # selected whole.  They do not hide it: the tests of every module and of every class that is checked count.
+    assert_error(run("--deselect", f"{part}::test_2"), left_out(part, [f"{part}::test_2"], part))
+
+
 #: Stands in for pytest-ruff: a check of each test module, collected by a pytest.File of its own, in a file
 #: group with the key of the module (open item 23).  MARKERS stands for the markers that the check gets.
 CHECK_FILE = """
@@ -545,7 +599,7 @@ def test_groups_by_class(pytester, run):
     result = run("test_m.py::TestL::test_2")
     assert_error(result, disagree("test_m.py::TestL::test_1", "test_m.py::TestL::test_2", "test_m.py::TestL"))
     assert_error(run("test_s.py::test_2"), disagree("test_s.py::test_1", "test_s.py::test_2", "test_s.py"))
-    # Only the tests directly in the class are classified with it: a nested class is a group of its own.
+    # The tests of a nested class are not classified with the class around it: it is a group of its own.
     assert_passed(run("test_m.py::TestN::test_1", "test_m.py::TestN::test_2"), 2)
 
 
@@ -572,6 +626,65 @@ def test_keyword_false_written_out_is_the_default(pytester, run):
     assert run("--waves-plan", "test_f.py").plan == {"main": [("test_f.py", ["test_f.py::test_a", "test_f.py::test_b"])]}
 
 
+#: A plugin that makes a test of its own, no pytest.Function, of each function and each method whose name starts with
+#: "check_", with its markers.
+CHECK_ITEM = """
+import pytest
+
+
+class Check(pytest.Item):
+    def runtest(self):
+        pass
+
+
+def pytest_pycollect_makeitem(collector, name, obj):
+    if name.startswith("check_"):
+        item = Check.from_parent(collector, name=name)
+        item.own_markers.extend(getattr(obj, "pytestmark", []))
+        return item
+"""
+
+
+@BOTH
+def test_test_that_another_plugin_makes_directly_in_a_class_or_a_module_is_a_test_of_its_group(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(CHECK_ITEM)
+    pytester.makepyfile(
+        test_m=module(
+            """
+            @pytest.mark.wave_group(by="class", no_partial_selection=True)
+            class TestK:
+                def test_1(self):
+                    pass
+
+                def check_2(self):
+                    pass
+            """,
+            """
+            @pytest.mark.wave_group(by="class")
+            class TestL:
+                def test_1(self):
+                    pass
+
+                @pytest.mark.wave_group(by="class", no_partial_selection=True)
+                def check_2(self):
+                    pass
+            """,
+            asks="",
+        ),
+        test_n=module(functions("test_1"), f"@{ASKS}\ndef check_2():\n    pass\n", asks=""),
+    )
+
+    # Directly in the class it counts as a method does: a selection that leaves it out is a partial one, and where only
+    # its marker has the keyword, the class is checked, and it disagrees with the method.
+    result = run("test_m.py::TestK::test_1")
+    assert_error(result, left_out("test_m.py::TestK", ["test_m.py::TestK::check_2"], "test_m.py::TestK"))
+    result = run("test_m.py::TestL::test_1")
+    assert_error(result, disagree("test_m.py::TestL::check_2", "test_m.py::TestL::test_1", "test_m.py::TestL"))
+    # Directly in the module it counts as a function does.
+    assert_error(run("test_n.py::test_1"), disagree("test_n.py::check_2", "test_n.py::test_1", "test_n.py"))
+
+
 # ------------------------------------------------------------------------------------------------ the error
 
 
@@ -579,13 +692,13 @@ def test_keyword_false_written_out_is_the_default(pytester, run):
 def test_error_names_the_group_up_to_five_tests_and_how_to_run_it(pytester, run, monkeypatch):
     pytester.makeini(INI)
     pytester.makepyfile(test_m=module(functions(*(f"test_{number}" for number in range(1, 9)))))
-    sub = pytester.mkdir("sub")
+    sub = pytester.mkpydir("sub")
     (sub / "test_s.py").write_text(module(functions("test_a", "test_b")))
 
     # Seven tests left out: five named, and the number of the others.
     tests = [f"test_m.py::test_{number}" for number in range(2, 9)]
     assert_error(run("test_m.py::test_1"), left_out("test_m.py", tests, "test_m.py"))
-    # The path is that of the module from the directory of the run, as the user would type it.
+    # The path is that of the module from the directory of the run, as the user would type it, also in a package.
     assert_error(run("sub/test_s.py::test_a"), left_out("sub/test_s.py", ["sub/test_s.py::test_b"], "sub/test_s.py"))
     monkeypatch.chdir(sub)
     assert_error(run("test_s.py::test_a"), left_out("sub/test_s.py", ["sub/test_s.py::test_b"], "test_s.py"))
@@ -724,6 +837,81 @@ def test_path_in_the_error_is_that_of_the_file_also_outside_the_root_directory(p
     assert_error(result, left_out("test_m.py", ["test_m.py::test_b"], "../other/test_m.py"))
 
 
+#: Files whose path pytest takes as no argument, and the command that the error gives: the directory that it is for, and the
+#: argument.  In the directory of the file, its name is enough; where the name itself has "[" or "::", the directory is what
+#: pytest takes.  Windows allows no ":" in a name, so the cases with "::" are not defined there.
+NO_ARGUMENT = {
+    "a directory with a bracket": ("a[1]/test_p.py", "a[1]", "test_p.py"),
+    "a file with a bracket": ("sub/test_x[1].py", "sub", "."),
+    "a directory with a bracket and a file with an @ first": ("a[1]/@p_test.py", "a[1]", "./@p_test.py"),
+}
+if os.name != "nt":
+    NO_ARGUMENT |= {
+        "a directory with colons": ("api::v1/test_p.py", "api::v1", "test_p.py"),
+        "a file with colons": ("sub/test_x::y.py", "sub", "."),
+    }
+
+
+@BOTH
+@pytest.mark.parametrize("by", ["module", "class"])
+@pytest.mark.parametrize("case", list(NO_ARGUMENT))
+def test_error_gives_a_command_for_another_directory_where_pytest_takes_no_path_to_the_file(
+    pytester, run, monkeypatch, case, by
+):
+    path, directory, argument = NO_ARGUMENT[case]
+    pytester.makeini(INI)
+    if by == "module":
+        source, key = module(functions("test_1", "test_2")), path
+    else:
+        tests = "    def test_1(self):\n        pass\n\n    def test_2(self):\n        pass\n"
+        source = module(f'@pytest.mark.wave_group(by="class", no_partial_selection=True)\nclass TestK:\n{tests}', asks="")
+        key = f"{path}::TestK"
+        argument += "::TestK" if argument != "." else ""
+    file = pytester.path / path
+    file.parent.mkdir()
+    file.write_text(source)
+    (file.parent / "test_other.py").write_text(functions("test_o"))
+    others = ", which runs the other tests there as well" if argument == "." else ""
+    note = '(pytest takes no path with "[" or "::" as an argument)'
+
+    command = f"{argument} in the directory '{directory}'{others} {note}"
+    assert_error(run("-k", "test_1"), left_out(key, [f"{key}::test_2"], command))
+    # The directory is given from the directory of the run, not from the root directory.
+    monkeypatch.chdir(pytester.mkdir("elsewhere"))
+    command = f"{argument} in the directory '../{directory}'{others} {note}"
+    assert_error(run("-k", "test_1", ".."), left_out(key, [f"{key}::test_2"], command))
+    # In that directory, the command runs the whole group, and with the directory as its argument the other tests there.
+    monkeypatch.chdir(file.parent)
+    result = run(argument)
+    assert_passed(result, 3 if argument == "." else 2)
+    assert {f"{key}::test_1", f"{key}::test_2"} <= set(result.outcomes)
+
+
+@BOTH
+@pytest.mark.parametrize(
+    "path, directory, argument",
+    [
+        # From the directory of the run, the path has no "[".
+        pytest.param("a[1]/test_p.py", "a[1]/sub", "../test_p.py", id="below a directory with a bracket"),
+        # pytest reads an argument that begins with "-" as options, and one that begins with "@" as a file of arguments.
+        pytest.param("-x/test_p.py", ".", "./-x/test_p.py", id="a directory with a hyphen first"),
+        pytest.param("@scope/test_p.py", ".", "./@scope/test_p.py", id="a directory with an @ first"),
+    ],
+)
+def test_path_in_the_error_is_one_that_pytest_takes_in_the_directory_of_the_run(
+    pytester, run, monkeypatch, path, directory, argument
+):
+    pytester.makeini(INI)
+    (pytester.path / path).parent.mkdir()
+    (pytester.path / path).write_text(module(functions("test_1", "test_2")))
+    (pytester.path / directory).mkdir(exist_ok=True)
+    monkeypatch.chdir(pytester.path / directory)
+
+    result = run("-k", "test_1", *([] if directory == "." else [".."]))
+    assert_error(result, left_out(path, [f"{path}::test_2"], argument))
+    assert_passed(run(argument), 2)
+
+
 # ------------------------------------------------------------------------------------------------ the keyword's own errors
 
 #: Markers that put the keyword where it is a configuration error, whatever its value: the source of the
@@ -832,11 +1020,35 @@ def test_keyword_on_a_file_group_whatever_its_value(pytester, run, value):
 
 
 @BOTH
-@pytest.mark.parametrize("value", ["1", '"yes"'])
+def test_keyword_on_a_directory_or_a_package_above_the_module(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(
+        """
+        import pytest
+
+
+        def pytest_collectstart(collector):
+            if isinstance(collector, pytest.Directory):
+                collector.add_marker(pytest.mark.wave_group(by="module", no_partial_selection=True))
+        """
+    )
+    pytester.makepyfile(test_m=functions("test_a"))
+    (pytester.mkpydir("pkg") / "test_p.py").write_text(functions("test_a"))
+
+    # A hook can give a directory a marker, and the tests below it have it.  The keyword's places are the module and a
+    # test or a class directly in it, so nothing above the module is one.
+    place = "goes in the module's pytestmark or on a test or a class directly in the module"
+    assert_error(run("test_m.py"), "test_m.py::test_a: no_partial_selection", f"{place}, not on .:")
+    assert_error(run("pkg"), "pkg/test_p.py::test_a: no_partial_selection", f"{place}, not on pkg:")
+
+
+@BOTH
+@pytest.mark.parametrize("value", ["1", '"yes"', "None"])
 def test_keyword_with_a_value_other_than_true_or_false(pytester, run, value):
     pytester.makeini(INI)
     pytester.makepyfile(test_m=module(functions("test_a"), asks=f'pytest.mark.wave_group(by="module", no_partial_selection={value})'))
 
+    # None is a value as well: it does not mean that the keyword is not given.
     assert_error(run(), "test_m.py::test_a: wave_group marker must have the form")
 
 
@@ -860,7 +1072,8 @@ def test_keyword_on_a_method_or_a_nested_class_of_a_group_by_class(pytester, run
         )
     )
 
-    # A group by class has no limit on where the keyword is written.
+    # A group by class takes the keyword from a method and from a nested class as well.  Its only limit is
+    # for what a plugin collects inside the class (open item 28).
     assert_passed(run(), 2)
 
 
@@ -873,6 +1086,7 @@ def test_keyword_at_module_level_on_a_test_that_is_left_out(pytester, run):
     pytester.makepyfile(
         test_f=module(
             functions("test_top"),
+            "class TestOther:\n    def test_o(self):\n        pass\n",
             f"""
             @{ASKS}
             def test_k():
@@ -882,12 +1096,19 @@ def test_keyword_at_module_level_on_a_test_that_is_left_out(pytester, run):
         ),
         test_c=module(
             functions("test_top"),
+            """
+            @pytest.mark.wave_group(by="class", no_partial_selection=True)
+            class TestOther:
+                def test_o(self):
+                    pass
+            """,
             f"""
             @{ASKS}
             class TestK:
                 def test_k(self):
                     pass
             """,
+            "class TestLast:\n    def test_l(self):\n        pass\n",
             asks="",
         ),
         test_b=module(
@@ -916,7 +1137,8 @@ def test_keyword_at_module_level_on_a_test_that_is_left_out(pytester, run):
 
     # The keyword is only on a function, or on a class, at module level, which the node id leaves out:
     # the module is checked, and the test that is not selected disagrees with the one that is.  The class
-    # may inherit the marker from its base class.
+    # may inherit the marker from its base class.  A class before or after them that does not ask for the
+    # module's group, without a marker or with the keyword by="class", does not decide for the module.
     assert_error(run("test_f.py::test_top"), disagree("test_f.py::test_k", "test_f.py::test_top", "test_f.py"))
     assert_error(run("test_c.py::test_top"), disagree("test_c.py::TestK::test_k", "test_c.py::test_top", "test_c.py"))
     assert_error(run("test_b.py::test_top"), disagree("test_b.py::TestK::test_k", "test_b.py::test_top", "test_b.py"))
@@ -1074,6 +1296,69 @@ def test_disagreement_on_stop_on_failure_of_a_test_that_is_not_selected_is_no_er
 
 
 @BOTH
+def test_disagreement_on_the_keyword_in_a_group_without_a_selected_test_is_an_error(pytester, run):
+    pytester.makeini("[pytest]\nwaves = main cleanup\nwaves_default = main\n")
+    pytester.makepyfile(
+        test_w=module(
+            functions("test_a"),
+            """
+            @pytest.mark.wave("cleanup")
+            def test_y():
+                pass
+
+
+            @pytest.mark.wave("cleanup")
+            @pytest.mark.wave_group(by="module")
+            def test_z():
+                pass
+            """,
+        ),
+        test_c=module(
+            functions("test_a"),
+            """
+            class TestK:
+                @pytest.mark.wave_group(by="class", no_partial_selection=True)
+                def test_y(self):
+                    pass
+
+                @pytest.mark.wave_group(by="class")
+                def test_z(self):
+                    pass
+            """,
+        ),
+        test_k=module(
+            """
+            @pytest.mark.wave_group(by="class", no_partial_selection=True)
+            class TestK:
+                def test_a(self):
+                    pass
+
+                @pytest.mark.wave("cleanup")
+                def test_y(self):
+                    pass
+
+                @pytest.mark.wave("cleanup")
+                @pytest.mark.wave_group(by="class")
+                def test_z(self):
+                    pass
+            """,
+            asks="",
+        ),
+    )
+
+    # test_a is the whole of its group, which asks, so its module or its class is checked.  There the tests of
+    # every group must agree on the keyword, also those of a group that the run leaves out whole: the module's
+    # group in another wave, a group by class in the module, and the class's group in another wave.
+    result = run("test_w.py::test_a")
+    assert_error(result, disagree("test_w.py::test_y", "test_w.py::test_z", "test_w.py", wave="cleanup"))
+    result = run("test_c.py::test_a")
+    assert_error(result, disagree("test_c.py::TestK::test_y", "test_c.py::TestK::test_z", "test_c.py::TestK"))
+    result = run("test_k.py::TestK::test_a")
+    tests = ("test_k.py::TestK::test_y", "test_k.py::TestK::test_z")
+    assert_error(result, disagree(*tests, "test_k.py::TestK", wave="cleanup"))
+
+
+@BOTH
 def test_module_whose_selected_tests_are_only_in_a_group_by_class_without_the_keyword_is_not_checked(pytester, run):
     pytester.makeini(INI)
     pytester.makepyfile(
@@ -1130,12 +1415,32 @@ def test_trigger_does_not_look_at_the_wave(pytester, run):
                 pass
             """,
             asks="",
-        )
+        ),
+        test_k=module(
+            """
+            class TestK:
+                @pytest.mark.wave_group(by="class")
+                def test_1(self):
+                    pass
+
+                @pytest.mark.wave("cleanup")
+                @pytest.mark.wave_group(by="class", no_partial_selection=True)
+                def test_2(self):
+                    pass
+
+                @pytest.mark.wave("cleanpu")
+                def test_3(self):
+                    pass
+            """,
+            asks="",
+        ),
     )
 
     # Only test_a, in main, is selected, and only test_z, in cleanup, asks: the module is checked all
     # the same, and the undeclared wave of test_y, which is not selected, ends the run.
     assert_error(run("-k", "test_a"), "test_m.py::test_y: wave 'cleanpu' is not declared in the waves setting")
+    # So is a class: test_1, in main, is selected, only test_2, in cleanup, asks, and test_3 has the undeclared wave.
+    assert_error(run("-k", "test_1"), "test_k.py::TestK::test_3: wave 'cleanpu' is not declared in the waves setting")
 
 
 #: Modules where nothing asks for a group keyed by the module: what is written there instead.
@@ -1244,6 +1549,10 @@ def test_class_whose_own_marker_asks_is_not_checked_when_each_of_its_tests_overr
                 @pytest.mark.wave_group(by="class")
                 def test_2(self):
                     pass
+
+                class TestInner:
+                    def test_3(self):
+                        pass
             """,
             asks="",
         )
@@ -1251,7 +1560,8 @@ def test_class_whose_own_marker_asks_is_not_checked_when_each_of_its_tests_overr
 
     # What asks is the closest marker of a test directly in the class, not the marker of the class: each
     # test has a marker of its own without the keyword, so the class is not checked, and the undeclared
-    # wave of test_2, which is not selected, is no error.
+    # wave of test_2, which is not selected, is no error.  Only what a plugin collects inside the class
+    # makes the marker of the class count (open item 28), and a nested class is a group of its own.
     assert_passed(run("test_m.py::TestK::test_1"), 1)
 
 
@@ -1395,6 +1705,10 @@ def test_collector_that_pytest_collected_is_not_collected_again(pytester, run):
     for process, lines in collected(pytester, run).items():
         for cls in ("test_m.py::TestC", "test_m.py::TestD"):
             assert lines.count(cls) == 1, (process, cls, lines)
+    # pytest_itemcollected and pytest_collection_modifyitems tell plugins of the selected test only: the test of
+    # TestD is collected for the check alone.
+    for process, tests in collected(pytester, run, "items").items():
+        assert set(tests) == {"test_m.py::TestC::test_c1"}, (process, tests)
 
 
 @BOTH
@@ -1487,6 +1801,56 @@ def test_collector_that_fails_to_collect_for_the_check_is_a_configuration_error(
     # warning is an error: the node id leaves the class out, the check collects it, and it fails.
     assert_error(run("test_p.py::test_a"), "test_p.py::TestBad: ", "failed to collect", "function uses no argument 'x'")
     assert_error(run(*STRICT, "test_w.py::test_a"), "test_w.py::TestInit: ", "failed to collect", "__init__ constructor")
+
+
+#: Conftest files with which the class TestC fails to collect and the failure has no text.
+WITHOUT_A_TEXT = {
+    "no message": """
+        import pytest
+
+
+        def pytest_generate_tests(metafunc):
+            if metafunc.cls is not None:
+                pytest.fail(pytrace=False)
+    """,
+    "a blank message": """
+        import pytest
+
+
+        def pytest_generate_tests(metafunc):
+            if metafunc.cls is not None:
+                pytest.fail(" ", pytrace=False)
+    """,
+    "an empty CollectError": """
+        import pytest
+
+
+        class Failing(pytest.Collector):
+            def collect(self):
+                raise self.CollectError("")
+
+
+        def pytest_pycollect_makeitem(collector, name, obj):
+            if name == "TestC":
+                return Failing.from_parent(collector, name=name)
+    """,
+}
+
+
+@BOTH
+@pytest.mark.parametrize("case", list(WITHOUT_A_TEXT))
+def test_collector_that_fails_for_the_check_without_a_text_is_a_configuration_error(pytester, run, case):
+    pytester.makeini(INI)
+    pytester.makeconftest(WITHOUT_A_TEXT[case])
+    pytester.makepyfile(test_m=module(functions("test_a"), "class TestC:\n    def test_c(self):\n        pass\n"))
+
+    # The error names the collector and says that it failed.  It has nothing to add where pytest gives no text.
+    error = (
+        "ERROR: test_m.py::TestC: collected to find the tests of a group that allows no partial selection, "
+        "and it failed to collect"
+    )
+    assert_error(run("test_m.py::test_a"), error)
+    assert_error(run("--waves-plan", "test_m.py::test_a"), error)
 
 
 #: As the pytest_collection of pytest-xdist's --looponfail (xdist/looponfail.py): after a configuration error it
@@ -1674,17 +2038,33 @@ def test_collector_that_another_plugin_makes_inside_the_module(pytester, run):
             "    def it_works():\n        pass\n\n    return locals()\n",
             asks="",
         ),
+        test_g=module(f'@pytest.mark.wave_group(by="class", no_partial_selection=True)\n{block}', asks=""),
+        test_h=module(
+            "def describe_block():\n"
+            '    @pytest.mark.wave_group(by="class", no_partial_selection=False)\n'
+            "    def it_works():\n        pass\n\n    return locals()\n",
+            asks="",
+        ),
+        test_x=module(functions("test_top"), 'def describe_block():\n    raise ValueError("a block that fails")\n'),
     )
 
     # The tests of the block are tests of the module's group: the check collects the block.
     assert_passed(run("test_d.py"), 3)
     tests = ["test_d.py::describe_block::it_works", "test_d.py::describe_block::it_also_works"]
     assert_error(run("test_d.py::test_top"), left_out("test_d.py", tests, "test_d.py"))
+    # A block that fails to collect for the check leaves its tests unknown, as a class does (decision 4).
+    result = run("test_x.py::test_top")
+    assert_error(result, "test_x.py::describe_block: ", "failed to collect", "ValueError: a block that fails")
     # On the function of the block, or on a test in it, the keyword is in no place of decision 16.
-    assert_error(run("test_e.py"), "no_partial_selection of a group keyed by the module", "not on test_e.py::describe_block:")
+    place = "no_partial_selection of a group keyed by the module"
+    assert_error(run("test_e.py"), place, "not on test_e.py::describe_block:")
     # Nor does it ask there, also where pytest collects the block, as under -k: the module is not checked.
     assert_passed(run("-k", "test_top", "test_e.py"), 1)
-    assert_error(run("test_f.py"), "no_partial_selection of a group keyed by the module", "not on test_f.py::describe_block::it_works:")
+    assert_error(run("test_f.py"), place, "not on test_f.py::describe_block::it_works:")
+    # The functions of a block are in no class, so by="class" gives them the group of the module, and the keyword is
+    # in no place there either, whatever its value.
+    assert_error(run("test_g.py"), place, "not on test_g.py::describe_block:")
+    assert_error(run("test_h.py"), place, "not on test_h.py::describe_block::it_works:")
 
 
 #: A collector that a plugin makes inside a module, neither a pytest.Module nor a pytest.Class, with a test.
@@ -1719,6 +2099,194 @@ def test_tests_of_any_collector_inside_the_module_are_tests_of_its_group(pyteste
     assert_passed(run("test_m.py"), 2)
 
 
+#: The marker of a group by class that allows no partial selection, and one that says nothing of it.
+CLASS_ASKS = '@pytest.mark.wave_group(by="class", no_partial_selection=True)\n'
+BY_CLASS = '@pytest.mark.wave_group(by="class")\n'
+
+
+def class_k(*parts: str, marker: str = CLASS_ASKS) -> str:
+    """The class TestK, whose tests are in test_m.py::TestK, with this marker and these parts."""
+    return f"{marker}class TestK:\n" + "\n".join(textwrap.indent(textwrap.dedent(part).strip("\n"), "    ") + "\n" for part in parts)
+
+
+def block(name: str, *parts: str, marker: str = "") -> str:
+    """A function that the conftest of DESCRIBE collects as a block, with these parts in it."""
+    body = "\n".join(textwrap.dedent(part).strip("\n") + "\n" for part in (*parts, "return locals()"))
+    return f"{marker}def {name}():\n" + textwrap.indent(body, "    ")
+
+
+TEST_1 = "def test_1(self):\n    pass\n"
+IT_WORKS = "def it_works():\n    pass\n"
+KEY = "test_m.py::TestK"
+
+
+@BOTH
+def test_tests_of_a_collector_inside_a_class_are_tests_of_its_group(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    pytester.makepyfile(
+        test_m=module(class_k(TEST_1, block("describe_block", IT_WORKS, block("describe_more", "def it_is_deep():\n    pass\n"))), asks=""),
+        test_o=module(
+            "class TestO:\n" + textwrap.indent(block("describe_x", IT_WORKS) + "\n" + block("describe_y", IT_WORKS), "    "),
+            asks='pytest.mark.wave_group(by="class", no_partial_selection=True)',
+        ),
+    )
+    works, deep = f"{KEY}::describe_block::it_works", f"{KEY}::describe_block::describe_more::it_is_deep"
+
+    # The nearest class above the tests of a block is TestK, so they are in its group, those of a block in a block too, and
+    # the check collects the block that the node id leaves out.
+    assert run("--waves-plan", "test_m.py").plan == {"main": [(f"{KEY} (no partial selection)", [f"{KEY}::test_1", works, deep])]}
+    assert_passed(run("test_m.py"), 3)
+    assert_error(run(f"{KEY}::test_1"), left_out(KEY, [works, deep], KEY))
+    assert_error(run("-k", "test_1", "test_m.py"), left_out(KEY, [works, deep], KEY))
+    assert_error(run("-k", "it_works", "test_m.py"), left_out(KEY, [f"{KEY}::test_1", deep], KEY))
+    # A class that holds blocks only has no test of its own whose marker could ask: the marker of the class does, here that of
+    # the module's pytestmark.
+    result = run("test_o.py::TestO::describe_x")
+    assert_error(result, left_out("test_o.py::TestO", ["test_o.py::TestO::describe_y::it_works"], "test_o.py::TestO"))
+
+
+@BOTH
+def test_tests_of_any_collector_inside_a_class_are_tests_of_its_group(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(PLAIN_COLLECTOR)
+    plain = [f"def {name}(self):\n    pass\n" for name in ("plain_one", "plain_two")]
+    pytester.makepyfile(test_m=module(class_k(*plain), asks=""))
+
+    # No test is directly in the class, so the marker of the class asks, whatever the class of the collectors in it.
+    assert_error(run(f"{KEY}::plain_one"), left_out(KEY, [f"{KEY}::plain_two::inside"], KEY))
+    assert_passed(run("test_m.py"), 2)
+
+
+@BOTH
+def test_tests_of_a_collector_inside_a_class_count_where_only_a_method_asks(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    source = class_k(CLASS_ASKS + TEST_1, block("describe_block", IT_WORKS), marker=BY_CLASS)
+    pytester.makepyfile(test_m=module(source, asks=""))
+
+    # The closest marker of test_1 asks, and that of the block's test, the marker of the class, says nothing of the keyword.
+    assert_error(run(f"{KEY}::test_1"), disagree(f"{KEY}::test_1", f"{KEY}::describe_block::it_works", KEY))
+
+
+#: Blocks of the class TestK, which asks, and the error that comes when the node id selects test_1 alone.
+IN_A_CHECKED_CLASS = {
+    "a test that disagrees": (
+        block("describe_block", IT_WORKS, marker=BY_CLASS),
+        disagree(f"{KEY}::test_1", f"{KEY}::describe_block::it_works", KEY),
+    ),
+    "a test with an undeclared wave": (
+        block("describe_block", '@pytest.mark.wave("mian")\n' + IT_WORKS),
+        f"{KEY}::describe_block::it_works: wave 'mian' is not declared in the waves setting",
+    ),
+    "a block that fails to collect": (
+        block("describe_block", 'raise ValueError("the block fails")'),
+        f"{KEY}::describe_block: collected to find the tests of a group that allows no partial selection, and it failed to collect",
+    ),
+}
+
+
+@BOTH
+@pytest.mark.parametrize("case", list(IN_A_CHECKED_CLASS))
+def test_tests_of_a_collector_inside_a_class_count_where_the_class_is_checked(pytester, run, case):
+    source, error = IN_A_CHECKED_CLASS[case]
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    pytester.makepyfile(test_m=module(class_k(TEST_1, source), asks=""))
+
+    assert_error(run(f"{KEY}::test_1"), error)
+    # Where nothing asks in the class, nothing in it is collected or classified for the check.
+    pytester.makepyfile(test_m=module(class_k(TEST_1, source, marker=BY_CLASS), asks=""))
+    assert_passed(run(f"{KEY}::test_1"), 1)
+
+
+@BOTH
+def test_class_inside_a_collector_inside_a_class_is_a_group_of_its_own(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    inner = """
+        class TestInner:
+            __test__ = True
+
+            {method}def test_x(self):
+                pass
+
+            {method}def test_y(self):
+                pass
+    """
+    here = "@pytest.mark.wave_group(by='class', no_partial_selection=True)\n"
+    key = f"{KEY}::describe_block::TestInner"
+    # The class around the block asks for its own group, whose tests are not those of the class in the block.
+    source = textwrap.dedent(inner).format(method='@pytest.mark.wave("mian")\n    ')
+    pytester.makepyfile(test_m=module(class_k(TEST_1, block("describe_block", source)), asks=""))
+    assert_passed(run(f"{KEY}::test_1"), 1)
+    # The keyword of the class in the block may stand on that class, on its methods and above it, as on the block.
+    plain = textwrap.dedent(inner).format(method="").strip("\n") + "\n"
+    for source in (
+        block("describe_block", here + plain),
+        block("describe_block", textwrap.dedent(inner).format(method=here + "    ")),
+        block("describe_block", plain, marker=here),
+    ):
+        pytester.makepyfile(test_m=module(class_k(TEST_1, source, marker=BY_CLASS), asks=""))
+        assert_passed(run("test_m.py"), 3)
+        assert_error(run(f"{key}::test_x"), left_out(key, [f"{key}::test_y"], key))
+
+
+#: Places of the keyword in a class where a plugin collects: the block of TestK, with VALUE for the value, and the node that
+#: has the keyword and the test of the error, both below TestK.
+MARKED = '@pytest.mark.wave_group(by="class", no_partial_selection=VALUE)\n'
+ON_WHAT_A_PLUGIN_COLLECTS = {
+    "on the block": (block("describe_block", IT_WORKS, marker=MARKED), "describe_block", "describe_block::it_works"),
+    "on a test in the block": (
+        block("describe_block", MARKED + IT_WORKS),
+        "describe_block::it_works",
+        "describe_block::it_works",
+    ),
+    "on a block in the block": (
+        block("describe_block", block("describe_more", IT_WORKS, marker=MARKED)),
+        "describe_block::describe_more",
+        "describe_block::describe_more::it_works",
+    ),
+    "on a test of a block in the block": (
+        block("describe_block", block("describe_more", MARKED + IT_WORKS)),
+        "describe_block::describe_more::it_works",
+        "describe_block::describe_more::it_works",
+    ),
+}
+
+
+@BOTH
+@pytest.mark.parametrize("value", ["True", "False"])
+@pytest.mark.parametrize("place", list(ON_WHAT_A_PLUGIN_COLLECTS))
+def test_keyword_of_a_group_by_class_on_what_a_plugin_collects_inside_the_class(pytester, run, place, value):
+    source, holder, test = ON_WHAT_A_PLUGIN_COLLECTS[place]
+    source = source.replace("VALUE", value)
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    pytester.makepyfile(
+        test_m=module(class_k(TEST_1, source, marker=BY_CLASS), asks=""),
+        test_n=module(functions("test_f"), class_k(TEST_1, source, marker=BY_CLASS)),
+        test_o=module(class_k(TEST_1, source), asks=""),
+    )
+
+    def error(path: str) -> str:
+        return (
+            f"{path}::TestK::{test}: no_partial_selection of a group by class does not go on what a plugin "
+            f"collects inside the class: write it on the class, {path}::TestK, not on {path}::TestK::{holder}: "
+        )
+
+    # Whatever its value, the keyword is an error there: the check could not read it without collecting the block.
+    assert_error(run("test_m.py"), error("test_m.py"))
+    assert_error(run("-k", "it_works", "test_m.py"), error("test_m.py"))
+    # It does not ask there either, so a run that selects another test of the class alone goes on, also where pytest has
+    # collected the block, as under -k.
+    assert_passed(run("test_m.py::TestK::test_1"), 1)
+    assert_passed(run("-k", "test_1", "test_m.py"), 1)
+    # A test that is not selected counts with this error as with any of its own markers, where its module or its class is checked.
+    assert_error(run("test_n.py::test_f"), error("test_n.py"))
+    assert_error(run("test_o.py::TestK::test_1"), error("test_o.py"))
+
+
 # ------------------------------------------------------------------------------------------------ both keywords, options, reports
 
 
@@ -1731,10 +2299,18 @@ def test_both_keywords_on_one_marker(pytester, run):
             functions("test_2"),
             asks='pytest.mark.wave_group(by="module", stop_on_failure=True, no_partial_selection=True)',
         ),
-        test_p=module(functions("test_a", "test_b")),
+        test_p=module(
+            functions("test_a", "test_b"),
+            """
+            @pytest.mark.wave_group(by="class", stop_on_failure=True, no_partial_selection=True)
+            class TestK:
+                def test_1(self):
+                    pass
+            """,
+        ),
     )
 
-    # Each works as it does alone, and the plan shows both.
+    # Each works as it does alone, and the plan shows both, of a group by class as of a group by module.
     result = run("test_m.py")
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {"test_m.py::test_1": "failed", "test_m.py::test_2": "skipped"}
@@ -1743,6 +2319,7 @@ def test_both_keywords_on_one_marker(pytester, run):
         "main": [
             ("test_m.py (stop on failure, no partial selection)", ["test_m.py::test_1", "test_m.py::test_2"]),
             ("test_p.py (no partial selection)", ["test_p.py::test_a", "test_p.py::test_b"]),
+            ("test_p.py::TestK (stop on failure, no partial selection)", ["test_p.py::TestK::test_1"]),
         ]
     }
 
@@ -1778,9 +2355,11 @@ def test_collection_that_x_stops_is_not_checked(pytester, run):
     pytester.makeconftest(COLLECTSTART)
     pytester.makepyfile(
         test_bad="import a_module_that_does_not_exist\n",
+        test_worse="import a_module_that_does_not_exist\n",
         test_g=module(functions("test_a", "test_b"), "class TestC:\n    def test_c(self):\n        pass\n"),
     )
     arguments = ("test_bad.py", "test_g.py::test_a")
+    error = left_out("test_g.py", ["test_g.py::test_b", "test_g.py::TestC::test_c"], "test_g.py")
 
     # -x after a collection error in another file: pytest ends the run (exit code 2), and no class is
     # collected for the check.  Without -x, the collection is whole, and the partial selection ends it.
@@ -1788,7 +2367,12 @@ def test_collection_that_x_stops_is_not_checked(pytester, run):
     assert result.ret == pytest.ExitCode.INTERRUPTED
     assert no_partial_selection_reported(result)
     assert all("test_g.py::TestC" not in lines for lines in collected(pytester, run).values())
-    assert_error(run(*arguments), left_out("test_g.py", ["test_g.py::test_b", "test_g.py::TestC::test_c"], "test_g.py"))
+    assert_error(run(*arguments), error)
+    # One error is below the limit of --maxfail=2, so the collection is whole as well; a second one reaches the limit.
+    assert_error(run("--maxfail=2", *arguments), error)
+    result = run("--maxfail=2", "test_worse.py", *arguments)
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert no_partial_selection_reported(result)
     stopped = {options: run(*options, "-x", *arguments) for options in [("--collect-only",), ("--waves-plan",)]}
 
     # The same runs without the keyword end the same way.

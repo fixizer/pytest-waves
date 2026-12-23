@@ -74,20 +74,31 @@ def setup_and_deploy(pytester, *, ok=True):
     pytester.makepyfile(**modules)
 
 
-@WITH_AND_WITHOUT_THE_OPTION
-def test_collection_error_stops_the_run_before_any_test_runs(pytester, run, option):
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param([], id="without the option"),
+        pytest.param([OPTION], id="with it"),
+        pytest.param([OPTION, "-qq"], id="with it and -qq"),
+        pytest.param([OPTION, "test_setup_broken.py"], id="with it and no test collected"),
+        pytest.param([OPTION, "-k", "no_test_has_this_name"], id="with it and every test deselected"),
+    ],
+)
+def test_collection_error_stops_the_run_before_any_test_runs(pytester, run, args):
     setup_and_deploy(pytester)
 
-    result = run(*option)
+    result = run(*args)
 
-    # Without the stop, wave setup would pass with test_ok, and wave deploy would run.
+    # Without the stop, wave setup would pass with test_ok, and wave deploy would run.  A run that has no
+    # test to run stops the same way: left to go on, it would end with exit code 1.
     assert result.ret == pytest.ExitCode.INTERRUPTED
     assert result.order == []
     assert traces(pytester) == []
     assert result.collection_errors == ["test_setup_broken.py"]
     result.stdout.fnmatch_lines(["*Interrupted: 1 error during collection*"])
-    # A sequential run without the option is pytest's own stop.  Everywhere else a line says why the run stops.
-    assert (REASON in result.stdout.lines) is (run.parallel or bool(option))
+    # A sequential run without the option is pytest's own stop.  Everywhere else a line says why the run
+    # stops, also in a quiet run: there too, pytest says that the run was interrupted.
+    assert (REASON in result.stdout.lines) is (run.parallel or OPTION in args)
     output = result.stdout.str() + result.stderr.str()
     assert "INTERNALERROR" not in output and "crashed" not in output
 
@@ -167,6 +178,33 @@ def test_run_stops_after_the_end_of_collection(pytester, run):
     before = result.stdout.lines[: result.stdout.lines.index(REASON)]
     if not run.parallel:
         assert any(line.startswith("collected 2 items / 1 error") for line in before), before
+
+
+@pytest.mark.parametrize("plan", [[], ["--waves-plan"]], ids=["stop", "plan"])
+def test_stop_and_plan_come_before_the_run_loop_of_a_conftest(pytester, run, plan):
+    setup_and_deploy(pytester)
+    pytester.makeconftest(
+        """
+        def pytest_runtestloop(session):
+            for item, nextitem in zip(session.items, [*session.items[1:], None]):
+                item.config.hook.pytest_runtest_protocol(item=item, nextitem=nextitem)
+            return True
+        """
+    )
+
+    result = run(OPTION, *plan)
+
+    # pytest calls the implementation of a conftest before that of an installed plugin, unless the plugin asks to
+    # be first, and this one runs the tests and ends the hook.  pytest-waves stops the run, or prints the plan,
+    # before that.  Without the option, the stop is pytest's own, which such a conftest skips: an accepted limit
+    # (open item 18).
+    assert traces(pytester) == []
+    assert result.order == []
+    if plan:
+        assert result.plan == {"setup": [("test_setup_ok.py", [OK])], "deploy": [("test_deploy.py", [DEPLOYED])]}
+    else:
+        assert result.ret == pytest.ExitCode.INTERRUPTED
+        assert REASON in result.stdout.lines
 
 
 def test_collect_only_is_not_stopped(pytester, run):

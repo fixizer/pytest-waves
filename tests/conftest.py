@@ -82,6 +82,10 @@ class _Recorder:
 class Run:
     """What one pytest run did."""
 
+    #: What stands for the attribute ``waves`` of a report that does not have it.  It is not None, so that a
+    #: test tells such a report from one that has the attribute with the value None.
+    NO_ATTRIBUTE = "no attribute"
+
     def __init__(self, result: pytest.RunResult, recorder: _Recorder) -> None:
         self.ret = result.ret
         self.stdout = result.stdout
@@ -163,23 +167,25 @@ class Run:
 
     @property
     def attributes(self) -> dict[tuple[str, str], object]:
-        """The attribute ``waves`` of each test report, by node id and phase, or None for a report without it.
+        """The attribute ``waves`` of each test report, by node id and phase; ``NO_ATTRIBUTE`` for a report without it.
 
         The phase is that of the report: ``setup``, ``call`` or ``teardown``, or ``???`` for the report
         that pytest-xdist makes in the controller for the test of a worker that crashed.  In a parallel
         run these are the reports as the controller rebuilt them from what the workers sent.
         """
-        return {(report.nodeid, report.when): getattr(report, "waves", None) for report, _ in self._reports}
+        return {
+            (report.nodeid, report.when): getattr(report, "waves", self.NO_ATTRIBUTE) for report, _ in self._reports
+        }
 
     @property
     def collection_attributes(self) -> list[object]:
-        """The attribute ``waves`` of each collection report that the process of the run saw, or None.
+        """The attribute ``waves`` of each collection report that the process of the run saw, or ``NO_ATTRIBUTE``.
 
         A sequential run sees every collection report.  In a parallel run, the workers pass on to the
         controller only the collection reports that failed; the error that pytest-waves reports for a
         worker is one of them as well.
         """
-        return [getattr(report, "waves", None) for report in self._collection_reports]
+        return [getattr(report, "waves", self.NO_ATTRIBUTE) for report in self._collection_reports]
 
     @property
     def skip_reasons(self) -> dict[str, str]:

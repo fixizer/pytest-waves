@@ -32,9 +32,12 @@ pytest-xdist makes there.
 A group that allows no partial selection (stage 8, open item 21) is checked
 by the process that collects the tests, a worker as well as a sequential
 run, at the end of a whole collection: the tests of such a group come from
-a copy of the children of every collector's report, and the collectors of a
-module that is checked that node ids left uncollected are collected for the
-check.
+a copy of the children of every collector's report, and the collectors that
+node ids left uncollected in a module that is checked, or that a plugin made
+in a class that is checked, are collected for the check.
+
+A failure counts, for its wave and for the stop of its group, only if a
+plugin does not run its attempt again (state.py; open item 28).
 """
 from __future__ import annotations
 
@@ -49,7 +52,7 @@ from _pytest.runner import collect_one_node
 from pytest_waves.channel import Channel, Verdict
 from pytest_waves.classify import Classification, Group, classify, title
 from pytest_waves.scheduler import WaveScheduling
-from pytest_waves.state import WaveState, counts_as_failure
+from pytest_waves.state import Failures, WaveState
 
 if TYPE_CHECKING:
     from xdist.workermanage import WorkerController
@@ -131,8 +134,8 @@ class _Run:
         #: The worker number of this process in a parallel run.  None in every other process.
         self.worker: int | None = None if workerinput is None else workerinput[_WORKER]
         self._channel = None if workerinput is None else Channel(workerinput[_CHANNEL])
-        #: The groups of this process that have stopped, each with the node id of its first failed test.
-        self._stopped: dict[Group, str] = {}
+        #: The failures of the tests that this process ran, for the wave state and for the stop of a group.
+        self._failures = Failures()
         #: The skip of each test that this process skipped, with its cause, until the setup report takes it.
         self._skips: dict[str, dict[str, object]] = {}
         #: The children of the collectors' reports, for whole-group selection (open item 21).  The copy
@@ -222,7 +225,9 @@ class _Run:
             if self.worker is not None:
                 self._channel.write_classification(self.worker, self.classification)
             else:
-                self._state = WaveState(self.classification.waves, self.classification.continue_on_failure)
+                self._state = WaveState(
+                    self.classification.waves, self.classification.continue_on_failure, self._failures
+                )
             _put_in_order(session.items, self.classification)
 
     @property
@@ -287,9 +292,10 @@ class _Run:
             self._skips[item.nodeid] = {"kind": "blocked", "cause": _place(cause, None, None)}
             pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")
         group = self.classification.groups[item.nodeid]
-        if group in self._stopped:
-            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, self._stopped[group])}
-            pytest.skip(f"{title(group)} {group.key!r} is stopped: {self._stopped[group]} failed")
+        failed = self._failures.first(group) if group in self.classification.stops else None
+        if failed is not None:
+            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, failed)}
+            pytest.skip(f"{title(group)} {group.key!r} is stopped: {failed} failed")
 
     @pytest.hookimpl(wrapper=True, trylast=True)
     def pytest_runtest_makereport(self, item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
@@ -319,6 +325,15 @@ class _Run:
             report.waves = _attribute(group, self._skips.pop(item.nodeid, None))
         return report
 
+    def pytest_runtest_logstart(self, nodeid: str) -> None:
+        """Take the start of a test, or of an attempt that a plugin makes of it, for the failures that count.
+
+        The controller of a parallel run gets the starts of the workers'
+        tests here as well, but it takes no reports here (see
+        pytest_runtest_logreport), so nothing rests on them.
+        """
+        self._failures.start(nodeid)
+
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         """Take a report of a test that this process runs, for the wave state and for the stop of its group.
 
@@ -330,12 +345,8 @@ class _Run:
         of its own and does nothing with them.
         """
         group = self.classification.groups.get(report.nodeid) if self.classification is not None else None
-        if group is None:
-            return
-        if self._state is not None:
-            self._state.add_report(group.wave, report)
-        if group in self.classification.stops and counts_as_failure(report):
-            self._stopped.setdefault(group, report.nodeid)
+        if group is not None:
+            self._failures.add(group, report)
 
     def _wave(self, nodeid: str) -> str | None:
         if self.classification is None:
@@ -415,10 +426,10 @@ class _Collection:
             return []
         report = collect_one_node(collector)
         if report.failed:
-            error = str(report.longrepr).strip().splitlines()[-1]
+            lines = str(report.longrepr).strip().splitlines()  # none for a failure without a text
             self._failed[collector] = (
                 f"{collector.nodeid}: collected to find the tests of a group that allows no partial selection, "
-                f"and it failed to collect: {error}"
+                "and it failed to collect" + (f": {lines[-1]}" if lines else "")
             )
             raise pytest.UsageError(self._failed[collector])
         return self._children[collector]

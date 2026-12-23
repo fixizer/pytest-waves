@@ -15,7 +15,18 @@ import pytest
 from pytest_waves.channel import Channel
 
 
-def test_plan_asked_for_with_workers_is_printed_and_no_worker_is_started(pytester, run):
+@pytest.mark.parametrize(
+    "distribution",
+    [
+        ["-n", "2"],
+        *(["-n", "2", "--dist", dist] for dist in ["each", "loadscope", "loadfile", "loadgroup", "worksteal"]),
+        # Distribution can be asked for without -n as well.
+        ["--dist", "load", "--tx", "2*popen"],
+        ["--dist", "loadfile", "--tx", "2*popen"],
+    ],
+    ids=" ".join,
+)
+def test_plan_asked_for_with_workers_is_printed_and_no_worker_is_started(pytester, run, distribution):
     pytester.makeini(
         """
         [pytest]
@@ -38,16 +49,17 @@ def test_plan_asked_for_with_workers_is_printed_and_no_worker_is_started(pyteste
         """
     )
 
-    result = run("--waves-plan", "-n", "2")
+    result = run("--waves-plan", *distribution)
 
-    # The plan is that of the sequential run: the process that was asked for it collects the tests itself.
-    assert result.ret == pytest.ExitCode.OK
+    # The plan is that of the sequential run, however the distribution of the tests is asked for: the
+    # process that was asked for the plan collects the tests itself.
     assert result.plan == {
         "install": [("test_a.py", ["test_a.py::test_a2"])],
         "web": [("test_a.py", ["test_a.py::test_a1"])],
     }
     assert result.workers == []
     assert result.order == []
+    assert result.ret == pytest.ExitCode.OK
 
 
 @pytest.mark.parametrize(
@@ -194,9 +206,9 @@ def test_partial_selection_is_told_once_also_when_one_worker_alone_finds_it(pyte
 
 
 #: Three waves.  Wave a has two groups of one test each.  Wave b has a group of two tests and a
-#: named group spread over two modules.  The last test to finish in waves a and b sleeps, so
-#: that a test of the next wave that started too early would start before it ends.  A test's
-#: name begins with its wave.
+#: named group spread over two modules, which begins between those two.  The last test to finish
+#: in waves a and b sleeps, so that a test of the next wave that started too early would start
+#: before it ends.  A test's name begins with its wave.
 WAVES = {
     "test_1": """
         import time
@@ -211,6 +223,12 @@ WAVES = {
 
         @pytest.mark.wave("b")
         def test_b1():
+            pass
+
+
+        @pytest.mark.wave("b")
+        @pytest.mark.wave_group("shared")
+        def test_b3():
             pass
 
 
@@ -232,12 +250,6 @@ WAVES = {
         @pytest.mark.wave("a")
         def test_a2():
             time.sleep(0.5)
-
-
-        @pytest.mark.wave("b")
-        @pytest.mark.wave_group("shared")
-        def test_b3():
-            pass
 
 
         @pytest.mark.wave("c")
@@ -264,19 +276,20 @@ GROUPS = [
     ["test_1.py::test_a1"],
     ["test_2.py::test_a2"],
     ["test_1.py::test_b1", "test_1.py::test_b2"],
-    ["test_2.py::test_b3", "test_3.py::test_b4"],
+    ["test_1.py::test_b3", "test_3.py::test_b4"],
     ["test_1.py::test_c1"],
     ["test_2.py::test_c2"],
     ["test_3.py::test_c3"],
 ]
 
 
-@pytest.mark.parametrize("dist", ["load", "each"])
+@pytest.mark.parametrize("dist", ["load", "each", "loadscope", "loadfile", "loadgroup", "worksteal"])
 def test_wave_starts_when_the_earlier_wave_has_finished_and_a_group_runs_on_one_worker(pytester, run, dist):
     pytester.makeini("[pytest]\nwaves = a b c\n")
     pytester.makepyfile(**WAVES)
 
-    # pytest-waves distributes the tests, whatever distribution pytest-xdist is asked for.
+    # pytest-waves distributes the tests, whatever distribution pytest-xdist is asked for.  (With -n, pytest-xdist
+    # takes the only other one, "no", for "load".)
     result = run("-n", "2", "--dist", dist)
 
     assert result.ret == pytest.ExitCode.OK
@@ -296,15 +309,74 @@ def test_wave_starts_when_the_earlier_wave_has_finished_and_a_group_runs_on_one_
     result.stdout.fnmatch_lines(["2 workers [[]9 items[]]"])
 
 
+class NoteTheEventsOfTheWorkers:
+    """A plugin of the controller: it leaves a file when it hears of a worker's test list or of its going down.
+
+    ``list-of-<id of the worker>`` holds the test list; ``down-<id of the worker>`` is empty.  A worker can wait for
+    such a file before it goes on, or before it goes down itself: then the controller handles the events of the
+    workers in a fixed order, whatever the timing.
+    """
+
+    def __init__(self, directory):
+        self._directory = directory
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_xdist_node_collection_finished(self, node, ids):
+        self._directory.joinpath("list-of-" + node.workerinput["workerid"]).write_text("\n".join(ids))
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_testnodedown(self, node):
+        self._directory.joinpath("down-" + node.workerinput["workerid"]).touch()
+
+
 def test_one_worker_runs_the_tests_in_the_order_of_a_sequential_run(pytester, run):
     pytester.makeini("[pytest]\nwaves = a b c\n")
     pytester.makepyfile(**WAVES)
 
-    result = run("-n", "1")
+    result = run("-n", "1", plugins=[NoteTheEventsOfTheWorkers(pytester.path)])
 
     # The worker takes the groups of each wave in collection order.
     assert result.ret == pytest.ExitCode.OK
     assert result.order == [nodeid for group in GROUPS for nodeid in group] == run().order
+    # The test list that the worker sent has this order as well: a worker puts its tests in order before pytest-xdist
+    # sends the list.  The run does not show that: from a list in collection order, the scheduler would hand out the
+    # tests in the same order.
+    assert (pytester.path / "list-of-gw0").read_text().splitlines() == result.order
+
+
+def test_xdist_group_marker_makes_no_group(pytester, run):
+    pytester.makeini("[pytest]\nwaves = main\nwaves_default = main\n")
+    source = """
+        import pytest
+
+
+        @pytest.mark.xdist_group(name="shared")
+        def test_1():
+            pass
+
+
+        def test_2():
+            pass
+    """
+    # pytest-xdist takes the name of the group as a keyword or as an argument.
+    pytester.makepyfile(test_a=source, test_b=source.replace("name=", ""))
+    modules = {module: [f"{module}::test_1", f"{module}::test_2"] for module in ["test_a.py", "test_b.py"]}
+
+    sequential = run()
+    # The distribution that the marker is for: pytest-xdist itself would run the tests that have it on one worker.
+    parallel = run("-n", "2", "--dist", "loadgroup")
+
+    # No test has a wave_group marker, so the tests are grouped by module.  A group of the name in the marker would
+    # divide both modules and join their first tests.  With --dist loadgroup and a pytest before 9.2, pytest-xdist
+    # 3.8.0 adds "@shared" to the node ids of the tests that have the marker (open item 9).
+    assert sequential.ret == parallel.ret == pytest.ExitCode.OK
+    for result in (sequential, parallel):
+        assert {nodeid.partition("@")[0]: waves["group"] for (nodeid, _), waves in result.attributes.items()} == {
+            nodeid: {"kind": "module", "key": module} for module, tests in modules.items() for nodeid in tests
+        }
+    # In the parallel run, each worker runs the tests of one module.
+    orders = [[nodeid.partition("@")[0] for nodeid in order] for order in parallel.worker_orders]
+    assert orders == list(modules.values())
 
 
 def parking(pytester: pytest.Pytester, waves: str, slow2: str = "pass") -> None:
@@ -467,41 +539,52 @@ def test_surplus_workers_finish_first(pytester, run):
 
 
 @pytest.mark.parametrize(
-    "change, difference",
+    "different, change",
     [
-        pytest.param("del items[-1]", "-test_a.py::test_3", id="a test missing"),
-        pytest.param("items.reverse()", "+test_a.py::test_3", id="another order"),
+        pytest.param("gw1", "del items[-1]", id="a test missing"),
+        # Every list is compared with the first one: that of the second worker and that of the last one.
+        pytest.param("gw1", "items.insert(0, items.pop())", id="another order"),
+        pytest.param("gw2", "items.insert(0, items.pop())", id="another order in the last worker alone"),
     ],
 )
-def test_workers_that_collect_different_tests_end_the_run(pytester, run, change, difference):
+def test_workers_that_collect_different_tests_end_the_run(pytester, run, different, change):
     pytester.makeini("[pytest]\nwaves = main\nwaves_default = main\n")
-    pytester.makepyfile(test_a="def test_1(): pass\ndef test_2(): pass\ndef test_3(): pass\n")
-    # The second worker collects differently, and it takes a second longer.  Had the first
-    # worker received tests before the second one's list arrived, it would run them meanwhile.
+    pytester.makepyfile(test_a="def test_1(): pass\n", test_b="def test_1(): pass\n", test_c="def test_1(): pass\n")
+    # One worker collects differently: it lacks the test of test_c.py or has it in another place.  The test lists
+    # arrive in the order of the workers, since each worker waits until the controller has those of the workers before
+    # it.  The worker that collects differently takes a second longer.  Had the tests been handed out before its list
+    # arrived, the others would run theirs meanwhile: there is a group for each worker.
     pytester.makeconftest(
         f"""
+        import pathlib
         import time
 
 
         def pytest_collection_modifyitems(config, items):
-            if getattr(config, "workerinput", {{}}).get("workerid") == "gw1":
-                time.sleep(1)
+            worker = config.workerinput["workerid"]
+            deadline = time.monotonic() + 10
+            while len(list(pathlib.Path(__file__).parent.glob("list-of-*"))) < int(worker.removeprefix("gw")):
+                assert time.monotonic() < deadline, "the lists of the workers before this one have not arrived"
+                time.sleep(0.05)
+            if worker == "{different}":
                 {change}
+                time.sleep(1)
         """
     )
 
-    result = run("-n", "2")
+    result = run("-n", "3", plugins=[NoteTheEventsOfTheWorkers(pytester.path)])
 
-    # The run ends before any test runs, with one error that shows the difference.
+    # The run ends before any test runs, with one error that shows how the list of that worker differs from the first
+    # one, that of gw0.
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     assert result.order == []
     assert len(result.errors) == 1
     assert "different tests" in result.errors[0]
-    assert "gw0" in result.errors[0] and "gw1" in result.errors[0]
-    # The worker that sent its tests first is compared with the other one.
-    first = "gw0" if result.errors[0].index("gw0") < result.errors[0].index("gw1") else "gw1"
-    shown = difference if first == "gw0" else difference.translate(str.maketrans("+-", "-+"))
-    assert shown in result.stderr.lines
+    assert "gw0" in result.errors[0] and different in result.errors[0]
+    # The lines at the top of the difference, "---" and "+++", give the list of each worker a sign.  The test of
+    # test_c.py has that of gw0, since the other worker does not have the test in that place.
+    sign = "-" if "--- gw0" in result.stderr.lines else "+"
+    assert f"{sign}test_c.py::test_1" in result.stderr.lines
     assert "INTERNALERROR" not in result.stdout.str() + result.stderr.str()
 
 
@@ -904,8 +987,21 @@ class NoteTheCommands:
         node.sendcommand = note
 
 
-@pytest.mark.parametrize("phase", ["call", "setup"])
-def test_worker_crash_fails_the_test_it_was_running_and_ends_the_run(pytester, run, phase):
+@pytest.mark.parametrize(
+    "phase, options",
+    [
+        pytest.param("call", ["-n", "2"], id="call"),
+        pytest.param("setup", ["-n", "2"], id="setup"),
+        # --max-worker-restart would allow a worker in place of the one that crashed.  With waves declared, it has no
+        # effect (open item 5), whatever option starts the workers and whatever distribution is asked for.
+        pytest.param(
+            "call",
+            ["--tx", "2*popen", "--dist", "loadfile", "--max-worker-restart", "2"],
+            id="call, with --tx, --dist loadfile and --max-worker-restart",
+        ),
+    ],
+)
+def test_worker_crash_fails_the_test_it_was_running_and_ends_the_run(pytester, run, phase, options):
     pytester.makeini("[pytest]\nwaves = a b\nwaves_continue_on_failure = a\n")
     pytester.makepyfile(
         test_1=CRASH_IN[phase],
@@ -941,7 +1037,7 @@ def test_worker_crash_fails_the_test_it_was_running_and_ends_the_run(pytester, r
 
     commands = NoteTheCommands()
 
-    result = run("-n", "2", plugins=[commands])
+    result = run(*options, plugins=[commands])
 
     # One worker has test_crash and test_after_crash, the other test_slow and test_slow_next.  The
     # group of test_left and the wave of test_later are still to come when test_crash ends its
@@ -950,6 +1046,7 @@ def test_worker_crash_fails_the_test_it_was_running_and_ends_the_run(pytester, r
     # may start no worker in place of the one that crashed, it shuts the other worker down.  That
     # worker runs what it has been sent, and nothing more: no worker takes the group of test_left.
     # Wave a never ends, so wave b does not start, although a failure in wave a would not block it.
+    assert len(result.workers) == 2
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {
         "test_1.py::test_crash": "failed",
@@ -957,7 +1054,6 @@ def test_worker_crash_fails_the_test_it_was_running_and_ends_the_run(pytester, r
         "test_2.py::test_slow_next": "passed",
     }
     assert result.collection_errors == []
-    assert len(result.workers) == 2
     result.stdout.fnmatch_lines(["*worker gw* crashed and worker restarting disabled*"])
     # No worker is sent a test after the shutdown command.  Such a test would never start, so the scheduler would
     # not name it as a crash item at the worker's exit, and pytest-xdist would not notice it either.
@@ -1027,6 +1123,32 @@ END_THE_WORKER_OF_STOPPED = """
     def pytest_runtest_teardown(item):
         if item.nodeid == "test_1.py::test_stopped":
             os._exit(1)
+"""
+
+#: A group that stops at its first failure.  Its first test fails in the PHASE: "call", "setup" or "teardown".
+STOPPED_IN_A_PHASE = """
+    import pytest
+
+    pytestmark = [pytest.mark.wave("a"), pytest.mark.wave_group(by="module", stop_on_failure=True)]
+
+
+    @pytest.fixture
+    def resource():
+        assert "PHASE" != "setup"
+        yield
+        assert "PHASE" != "teardown"
+
+
+    def test_fail(resource):
+        assert "PHASE" != "call"
+
+
+    def test_stopped():
+        pass
+
+
+    def test_after():
+        pass
 """
 
 #: Runs in which a worker goes down with an error and has no crash item, that is, no test of a wave
@@ -1140,31 +1262,16 @@ WITHOUT_A_CRASH_ITEM = [
         id="handling a blocked wave",
     ),
     # test_fail stops its group.  The worker skips test_stopped and ends with an error in its
-    # teardown.  test_stopped never ran, like a test of a blocked wave, so it is no crash item.
-    pytest.param(
-        {
-            "conftest": END_THE_WORKER_OF_STOPPED,
-            "test_1": """
-                import pytest
-
-                pytestmark = [pytest.mark.wave("a"), pytest.mark.wave_group(by="module", stop_on_failure=True)]
-
-
-                def test_fail():
-                    assert False
-
-
-                def test_stopped():
-                    pass
-
-
-                def test_after():
-                    pass
-            """,
-        },
-        "test_1.py::test_stopped",
-        {"test_1.py::test_fail": "failed", "test_1.py::test_stopped": "skipped"},
-        id="handling a test that the stop of its group skips",
+    # teardown.  test_stopped never ran, like a test of a blocked wave, so it is no crash item.  An
+    # error in the setup or the teardown of test_fail stops the group as a failure of its call does.
+    *(
+        pytest.param(
+            {"conftest": END_THE_WORKER_OF_STOPPED, "test_1": STOPPED_IN_A_PHASE.replace("PHASE", phase)},
+            "test_1.py::test_stopped",
+            {"test_1.py::test_fail": outcome, "test_1.py::test_stopped": "skipped"},
+            id=f"handling a test that the stop of its group skips, after a failure in {phase}",
+        )
+        for phase, outcome in [("call", "failed"), ("setup", "error"), ("teardown", "passed, error")]
     ),
     # test_1 stops its group.  The worker skips test_2 and gets the error of the module's teardown in
     # its teardown, then goes down after the reports of test_2 and before its completion event.  The
@@ -1224,10 +1331,111 @@ def test_worker_that_goes_down_without_a_crash_item_gets_an_error(pytester, run,
     assert result.collection_errors == [result.worker_of(down)]
     assert len(result.workers) == 2
     # The error for the worker is a collection report, which carries no attribute (open item 19).
-    assert result.collection_attributes == [None]
+    assert result.collection_attributes == [result.NO_ATTRIBUTE]
+
+
+def end_a_worker(worker: str, hook: str, **waits_for: str) -> str:
+    """A conftest file in which the worker of this id goes down with an error, in this hook.
+
+    Before its session starts, a worker that ``waits_for`` names waits for a file that NoteTheEventsOfTheWorkers leaves.
+    """
+    return f"""
+        import os
+        import pathlib
+        import time
+
+
+        class EndsItsWorker:
+            def {hook}(self):
+                os._exit(1)
+
+
+        def pytest_configure(config):
+            worker = getattr(config, "workerinput", {{}}).get("workerid")
+            file = {waits_for!r}.get(worker)
+            deadline = time.monotonic() + 10
+            while file is not None and not pathlib.Path(__file__).with_name(file).exists():
+                assert time.monotonic() < deadline, f"there is no file {{file}}"
+                time.sleep(0.01)
+            if worker == {worker!r}:
+                # If the hook is pytest_configure itself, pytest calls it here.
+                config.pluginmanager.register(EndsItsWorker())
+    """
+
+
+#: Runs of a single test in which a worker goes down with an error before the test is handed out, or after it has
+#: finished: the conftest file, the workers that go down, or None for the one that ran the test, and the outcomes.
+BEFORE_THE_FIRST_TEST_OR_AFTER_THE_LAST = [
+    # Every worker goes down before its session starts, so the scheduler knows none of them.  The controller, the
+    # process TEST_PROCESS, imports the file as well.  Without the errors, the run would end as one without tests.
+    pytest.param(
+        """
+        import os
+
+        if os.getpid() != TEST_PROCESS:
+            os._exit(1)
+        """,
+        ["gw0", "gw1"],
+        {},
+        id="in the import of a conftest file",
+    ),
+    # The scheduler does not know gw1 here either.  By then pytest-xdist has counted the test of gw0 as collected, so
+    # without the error for gw1, the run would end with exit code 0, although it ran no test.
+    pytest.param(
+        end_a_worker("gw1", "pytest_configure", gw1="list-of-gw0"),
+        ["gw1"],
+        {},
+        id="in its configuration, after the other worker has sent its test list",
+    ),
+    # The controller has no classification yet, since it reads one only when it handles a test list.
+    pytest.param(
+        end_a_worker("gw1", "pytest_collection_modifyitems", gw0="down-gw1"),
+        ["gw1"],
+        {},
+        id="while it collects, before the other worker has sent its test list",
+    ),
+    # The controller has the classification, but the test is not handed out, since gw1 never sends its test list.
+    # Without the error, the exit code would be 0 here as well.
+    pytest.param(
+        end_a_worker("gw1", "pytest_collection_modifyitems", gw1="list-of-gw0"),
+        ["gw1"],
+        {},
+        id="while it collects, after the other worker has sent its test list",
+    ),
+    # This time gw1 has sent its test list and gw0 has not, so the test is not handed out either.  Without the error,
+    # the exit code would be 0 here too.
+    pytest.param(
+        end_a_worker("gw1", "pytest_runtestloop", gw0="down-gw1"),
+        ["gw1"],
+        {},
+        id="after it has sent its test list, before the other worker has",
+    ),
+    # Every test of the run has passed by then, so without the error the run would pass.
+    pytest.param(END_THE_WORKER_OF_QUICK, None, {QUICK: "passed"}, id="after the last test of the run"),
+]
+
+
+@pytest.mark.parametrize("conftest, down, outcomes", BEFORE_THE_FIRST_TEST_OR_AFTER_THE_LAST)
+def test_worker_that_goes_down_before_the_first_test_or_after_the_last_one_gets_an_error(
+    pytester, run, conftest, down, outcomes
+):
+    pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
+    pytester.makeconftest(conftest.replace("TEST_PROCESS", str(os.getpid())))
+    pytester.makepyfile(test_2="def test_quick(): pass\n")
+
+    result = run("-n", "2", plugins=[NoteTheEventsOfTheWorkers(pytester.path)])
+
+    # No test was running on the worker, so it gets an error, as in the test above, and the run fails.  That holds
+    # from the start of a worker to the end of its session, not only while there are tests to finish.  No worker
+    # starts in its place.
+    assert sorted(result.collection_errors) == (down or [result.worker_of(QUICK)])
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == outcomes
+    assert len(result.workers) == 2
 
 
 #: Groups in which test_fail fails and the worker then goes down in a test of the same group.
+#: In the last one, it goes down in the group of the same name in the next wave instead, which is another group.
 CRASH_AFTER_A_FAILURE = [
     # test_fail stops its group, and its worker goes down in the teardown of test_fail, after the
     # report of its failure.  test_fail was running, so it is the crash item.  test_pass comes first,
@@ -1284,12 +1492,36 @@ CRASH_AFTER_A_FAILURE = [
         {"test_1.py::test_fail": "failed", "test_1.py::test_crash": "failed"},
         id="in a group that does not stop",
     ),
+    # test_fail stops the group "flow" of wave a.  The group "flow" of wave b is another group, which test_fail does
+    # not stop, and wave a continues on failure, so test_crash runs, and is the crash item when it ends its worker.
+    pytest.param(
+        """
+        import os
+
+        import pytest
+
+        pytestmark = pytest.mark.wave_group("flow", stop_on_failure=True)
+
+
+        @pytest.mark.wave("a")
+        def test_fail():
+            assert False
+
+
+        @pytest.mark.wave("b")
+        def test_crash():
+            os._exit(1)
+        """,
+        "test_1.py::test_crash",
+        {"test_1.py::test_fail": "failed", "test_1.py::test_crash": "failed"},
+        id="in the group of the same name in the next wave",
+    ),
 ]
 
 
 @pytest.mark.parametrize("source, crash_item, outcomes", CRASH_AFTER_A_FAILURE)
-def test_worker_crash_after_a_failure_of_its_group_fails_the_test_it_was_running(pytester, run, source, crash_item, outcomes):
-    pytester.makeini("[pytest]\nwaves = a\n")
+def test_worker_crash_after_a_failure_fails_the_test_it_was_running(pytester, run, source, crash_item, outcomes):
+    pytester.makeini("[pytest]\nwaves = a b\nwaves_continue_on_failure = a\n")
     pytester.makepyfile(test_1=source)
 
     result = run("-n", "2")
@@ -1365,6 +1597,37 @@ def test_worker_crash_in_a_file_group_after_the_module_of_its_path_stopped_fails
         "group": {"kind": "file", "key": "test_m.py"},
         "skip": None,
     }
+
+
+def test_worker_crash_in_a_named_group_after_the_module_of_that_name_stopped_fails_the_test_it_was_running(pytester, run):
+    pytester.makeini("[pytest]\nwaves = main\nwaves_default = main\n")
+    pytester.makepyfile(
+        test_m="""
+            import os
+
+            import pytest
+
+
+            @pytest.mark.wave_group(by="module", stop_on_failure=True)
+            def test_1():
+                assert False
+
+
+            @pytest.mark.wave_group("test_m.py", stop_on_failure=True)
+            def test_crash():
+                os._exit(1)
+        """
+    )
+
+    result = run("-n", "1")
+
+    # One worker runs the module's group and then the group named "test_m.py", which has the same key and stops at its
+    # first failure as well.  The stop of the module's group does not reach it: test_crash runs, so it is the crash
+    # item when it ends its worker, and no error is reported for the worker.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_m.py::test_1": "failed", "test_m.py::test_crash": "failed"}
+    assert result.collection_errors == []
+    result.stdout.fnmatch_lines(["*worker 'gw0' crashed while running 'test_m.py::test_crash'*"])
 
 
 #: Conftest files that stand in for pytest-rerunfailures, which the tests do not install.  Like that plugin,
@@ -1811,9 +2074,14 @@ def test_parked_worker_that_went_down_keeps_the_next_wave_from_starting_before_t
         test_b2="""
             import pytest
 
+            pytestmark = pytest.mark.wave("b")
 
-            @pytest.mark.wave("b")
+
             def test_b2():
+                pass
+
+
+            def test_b2_next():
                 pass
         """,
     )
@@ -1826,7 +2094,9 @@ def test_parked_worker_that_went_down_keeps_the_next_wave_from_starting_before_t
     # before it handles the worker going down, while the first worker is not shutting down.  The flag of the parked
     # worker says it is shutting down, though, and a parked worker gets the shutdown command only together with all
     # the others: the run is ending.  So wave b gets no verdict and does not start, and test_b1, which never ran, is
-    # not reported as failed: the worker gets an error, as any parked worker that goes down.
+    # not reported as failed: the worker gets an error, as any parked worker that goes down.  The first worker waits
+    # with test_b2 now, so it is not sent test_b2_next, the item after it: with that item it would run test_b2, which
+    # has no verdict, and report it as an error.
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {"test_a.py::test_last": "passed"}
     assert result.collection_errors == [plugin.ended]
@@ -1941,31 +2211,40 @@ def test_failed_send_to_a_worker_that_has_gone_down_is_taken_for_its_going_down(
     assert {note.name.removeprefix("ran-") for note in pytester.path.glob("ran-*")} <= reported
 
 
-def test_run_that_is_left_alone_keeps_pytest_xdist_replacing_crashed_workers(pytester, run):
-    pytester.makeini("[pytest]")
-    pytester.makepyfile(
-        test_a="""
-            import os
-            import pathlib
+@pytest.mark.parametrize(
+    "ini, option, hook",
+    [
+        # Whether a run is left alone is known only once a worker has collected its tests, and here none has yet.
+        pytest.param("[pytest]\n", [], "pytest_collection_modifyitems", id="left alone, during collection"),
+        pytest.param("[pytest]\n", [], "pytest_runtest_call", id="left alone, a test running"),
+        pytest.param("[pytest]\n", [], "pytest_sessionfinish", id="left alone, after the last test"),
+        pytest.param(
+            "[pytest]\nwaves = a\nwaves_default = a\n",
+            ["--no-waves"],
+            "pytest_runtest_call",
+            id="turned off, a test running",
+        ),
+    ],
+)
+def test_run_that_is_left_alone_or_turned_off_keeps_pytest_xdist_replacing_crashed_workers(
+    pytester, run, ini, option, hook
+):
+    pytester.makeini(ini)
+    # The worker gw0 ends while it collects, in the call of its first test, or when its session ends.
+    pytester.makeconftest(end_a_worker("gw0", hook))
+    pytester.makepyfile(test_a="def test_1(): pass\ndef test_2(): pass\n")
 
+    result = run("-n", "1", *option)
 
-            def test_1():
-                crashed = pathlib.Path(__file__).with_name("crashed")
-                if not crashed.exists():
-                    crashed.touch()
-                    os._exit(1)
-
-
-            def test_2():
-                pass
-        """
-    )
-
-    result = run("-n", "2")
-
-    # pytest-xdist reports the test as failed and starts a worker in place of the one that crashed.
-    assert result.outcomes == {"test_a.py::test_1": "failed", "test_a.py::test_2": "passed"}
-    assert len(result.workers) == 3
-    # No report of a run that is left alone carries the attribute, that of the crash included (open item 19).
-    assert ("test_a.py::test_1", "???") in result.attributes
-    assert list(result.attributes.values()) == [None] * len(result.attributes)
+    # pytest-xdist reports the test that was running, if any, as failed, and starts a worker in place of the one that
+    # went down, which runs the tests that are left.
+    running = hook == "pytest_runtest_call"
+    assert result.workers == ["gw0", "gw1"]
+    assert result.outcomes == {"test_a.py::test_1": "failed" if running else "passed", "test_a.py::test_2": "passed"}
+    # pytest-waves reports no error for the worker: a run in which every test passed ends with exit code 0, as it does
+    # without pytest-waves.
+    assert result.collection_errors == []
+    assert result.ret == (pytest.ExitCode.TESTS_FAILED if running else pytest.ExitCode.OK)
+    # No report of such a run carries the attribute, that of the crash included (open item 19).
+    assert (("test_a.py::test_1", "???") in result.attributes) == running
+    assert result.attributes == dict.fromkeys(result.attributes, result.NO_ATTRIBUTE)

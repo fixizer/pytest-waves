@@ -196,7 +196,7 @@ def test_every_report_carries_the_wave_and_the_group_of_its_test(pytester, run):
     )
     # No collection report carries it, and JUnit XML, built from chosen parts of the reports, stays as it is.
     assert not (pytester.path / "collection-report-with-waves").exists()
-    assert result.collection_attributes == [None] * len(result.collection_attributes)
+    assert result.collection_attributes == [result.NO_ATTRIBUTE] * len(result.collection_attributes)
     junit = ElementTree.parse(pytester.path / "junit.xml").getroot()
     assert len(junit.findall(".//testcase")) == 12
     assert junit.findall(".//properties") == []
@@ -204,7 +204,12 @@ def test_every_report_carries_the_wave_and_the_group_of_its_test(pytester, run):
 
 def test_setup_report_of_a_blocked_test_carries_the_wave_that_caused_the_block(pytester, run):
     pytester.makeini("[pytest]\nwaves = a b c d\nwaves_continue_on_failure = a\n")
-    bodies = {"a": "assert False", "b": "assert False", "c": "pass", "d": "pass"}
+    tests = {
+        "a": ("", "assert False"),
+        "b": ("", "assert False"),
+        "c": ('@pytest.mark.skipif(True, reason="mine")', "pass"),
+        "d": ('@pytest.mark.xfail(run=False, reason="mine")', "pass"),
+    }
     pytester.makepyfile(
         **{
             f"test_{wave}": f"""
@@ -213,10 +218,11 @@ def test_setup_report_of_a_blocked_test_carries_the_wave_that_caused_the_block(p
                 pytestmark = pytest.mark.wave("{wave}")
 
 
+                {marker}
                 def test_{wave}():
                     {body}
             """
-            for wave, body in bodies.items()
+            for wave, (marker, body) in tests.items()
         }
     )
 
@@ -224,8 +230,9 @@ def test_setup_report_of_a_blocked_test_carries_the_wave_that_caused_the_block(p
 
     # Wave a fails but continues on failure, so b runs and fails.  b blocks c, and d in a cascade.
     # The cause of both blocks is b, the first failed wave among the waves without continue on
-    # failure: the wave that the skip reason names, with neither a group nor a test.  The
-    # teardown reports of the skipped tests carry no skip.
+    # failure: the wave that the skip reason names, with neither a group nor a test.  The blocked
+    # tests have a marker of their own by which pytest would not run them, and the block comes
+    # first.  The teardown reports of the skipped tests carry no skip.
     assert result.outcomes == {
         "test_a.py::test_a": "failed",
         "test_b.py::test_b": "failed",
@@ -265,6 +272,7 @@ def test_setup_report_of_a_test_that_a_stopped_group_skips_carries_the_first_fai
                 pass
 
 
+            @pytest.mark.skipif(True, reason="mine")
             def test_3():
                 pass
         """,
@@ -278,6 +286,7 @@ def test_setup_report_of_a_test_that_a_stopped_group_skips_carries_the_first_fai
                 def test_1(self):
                     assert False
 
+                @pytest.mark.skip(reason="mine")
                 def test_2(self):
                     pass
         """,
@@ -302,6 +311,7 @@ def test_setup_report_of_a_test_that_a_stopped_group_skips_carries_the_first_fai
             pytestmark = [pytest.mark.wave("a"), pytest.mark.wave_group("named", stop_on_failure=True)]
 
 
+            @pytest.mark.xfail(run=False, reason="mine")
             def test_second():
                 pass
         """,
@@ -311,7 +321,8 @@ def test_setup_report_of_a_test_that_a_stopped_group_skips_carries_the_first_fai
 
     # Three groups stop, after a failure in setup (by module), in call (by class) and in teardown (by
     # name, over two modules).  The cause of each skip is the first failed test, with its wave and
-    # its group, which are those of the skipped test.
+    # its group, which are those of the skipped test.  The skipped tests have a marker of their own
+    # by which pytest would not run them, and the stop comes first.
     assert result.outcomes == {
         "test_class.py::TestStops::test_1": "failed",
         "test_class.py::TestStops::test_2": "skipped",
@@ -344,7 +355,7 @@ def test_setup_report_of_a_test_that_a_stopped_group_skips_carries_the_first_fai
 
 
 def test_test_of_a_blocked_wave_whose_group_has_stopped_carries_the_block(pytester, run):
-    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makeini("[pytest]\nwaves = a b c\n")
     group = 'pytest.mark.wave_group("g", stop_on_failure=True)'
     pytester.makepyfile(
         test_m0="""
@@ -389,13 +400,22 @@ def test_test_of_a_blocked_wave_whose_group_has_stopped_carries_the_block(pytest
             def test_b2():
                 pass
         """,
+        test_m3="""
+            import pytest
+
+
+            @pytest.mark.wave("c")
+            def test_c1():
+                pass
+        """,
     )
 
     result = run()
 
     # As in the test of the reason (test_stop.py): test_a1 fails and blocks wave b, and the error in
     # the teardown of test_b1 stops group g, so test_b2 is both blocked and stopped.  Its setup
-    # report carries the block, as its reason does.  The report of that error carries no skip.
+    # report carries the block, as its reason does.  The report of that error carries no skip.  Wave c
+    # is blocked by wave a as well: the error does not make the blocked wave b a failed one.
     assert result.outcomes["test_m1.py::test_b1"] == "skipped, error"
     assert result.outcomes["test_m2.py::test_b2"] == "skipped"
     assert_attributes(
@@ -406,8 +426,9 @@ def test_test_of_a_blocked_wave_whose_group_has_stopped_carries_the_block(pytest
             "test_m1.py::test_a1": value("a", "module", "test_m1.py"),
             "test_m1.py::test_b1": value("b", "name", "g"),
             "test_m2.py::test_b2": value("b", "name", "g"),
+            "test_m3.py::test_c1": value("c", "module", "test_m3.py"),
         },
-        {"test_m1.py::test_b1": blocked("a"), "test_m2.py::test_b2": blocked("a")},
+        {test: blocked("a") for test in ("test_m1.py::test_b1", "test_m2.py::test_b2", "test_m3.py::test_c1")},
     )
 
 
@@ -529,6 +550,8 @@ def test_reports_of_a_run_that_is_left_alone_or_turned_off_carry_no_attribute(py
     result = run() if left_alone else run("--no-waves")
 
     assert result.outcomes == {"test_a.py::test_1": "passed", "test_a.py::test_2": "skipped"}
+    # The reports do not have the attribute at all: with the value None, a plugin that writes every attribute of a
+    # report, such as pytest-reportlog, would write it.
     assert len(result.attributes) == 6  # setup, call and teardown of each test
-    assert list(result.attributes.values()) == [None] * 6
-    assert result.collection_attributes == [None] * len(result.collection_attributes)
+    assert result.attributes == dict.fromkeys(result.attributes, result.NO_ATTRIBUTE)
+    assert result.collection_attributes == [result.NO_ATTRIBUTE] * len(result.collection_attributes)

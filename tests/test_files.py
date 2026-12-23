@@ -1,8 +1,8 @@
 """Tests that another plugin collects from a file (architecture section 6, "File groups"; open item 23).
 
 A test that no pytest.Module collected is grouped by its file: a group of the
-kind "file" whose key is the path part of its node id, apart from the module
-of the same path.  That is a test that another plugin collects from a file
+kind "file" whose key is the node id of the file, apart from the module of the
+same path.  That is a test that another plugin collects from a file
 with a pytest.File of its own, as pytest-ruff and pytest-mypy collect a check
 of each module and the example in pytest's documentation collects the tests
 of a YAML file, and a test that a hook adds with no file above it.  pytest's
@@ -16,6 +16,7 @@ such plugins.  The tests here hold in both ways of running.
 """
 from __future__ import annotations
 
+import os
 import textwrap
 
 import pytest
@@ -81,7 +82,8 @@ DATA = textwrap.dedent(
 
 #: Stands in for a plugin whose tests of a file sit under collectors of its own, and whose names may hold "::",
 #: as pytest-ruff's check test_m.py::ruff::format does: a collector for each line "section: name ..." of a
-#: .sections file, with a test for each name under it, and a test of the whole file named "all::format".
+#: .sections file, with a test for each name under it, and a test of the whole file named "all::format".  BASE stands
+#: for the class of these collectors.
 SECTIONS = textwrap.dedent(
     """
     import pytest
@@ -91,11 +93,12 @@ SECTIONS = textwrap.dedent(
         def collect(self):
             for line in self.path.read_text().splitlines():
                 section, _, names = line.partition(":")
-                yield Section.from_parent(self, name=section.strip(), names=names.split())
+                nodeid = f"{self.nodeid}::{section}"
+                yield Section.from_parent(self, name=section, path=self.path, nodeid=nodeid, names=names.split())
             yield SectionItem.from_parent(self, name="all::format")
 
 
-    class Section(pytest.Collector):
+    class Section(BASE):
         def __init__(self, *, names, **kwargs):
             super().__init__(**kwargs)
             self.names = names
@@ -265,16 +268,18 @@ def test_tests_of_a_non_python_file_are_one_file_group_and_run_in_order(pytester
     )
 
 
-def test_tests_under_collectors_of_a_file_are_one_file_group(pytester, run):
+@pytest.mark.parametrize("base", ["pytest.Collector", "pytest.File"])
+def test_tests_under_collectors_of_a_file_are_one_file_group(pytester, run, base):
     pytester.makeini(INI)
-    pytester.makeconftest(SECTIONS)
+    pytester.makeconftest(SECTIONS.replace("BASE", base))
     pytester.makefile(".sections", test_x="a: one two\nb: three\n")
 
     plan = run("--waves-plan")
     result = run()
 
-    # The key of the file group is the path part of the node id: not the node id of the collector above
-    # the test, nor the node id up to its last "::", which falls inside the name "all::format".
+    # The key of the file group is the node id of the file, the pytest.File with none above it: not the node id of
+    # the collector above the test, though it may be a pytest.File as well, nor the node id of the test up to its last
+    # "::", which falls inside the name "all::format".
     tests = ["test_x.sections::a::one", "test_x.sections::a::two", "test_x.sections::b::three", "test_x.sections::all::format"]
     assert plan.plan == {"main": [("file group test_x.sections", tests)]}
     assert result.outcomes == dict.fromkeys(tests, "passed")
@@ -512,6 +517,9 @@ def test_test_that_a_hook_adds_without_a_file_is_grouped_by_the_path_in_its_node
             items.append(StatusItem.from_parent(session, name="status"))
             for parent in (root, directory, package):
                 items.append(StatusItem.from_parent(parent, name="status"))
+            # Tests with a node id of their own, which names a path below the one they are added under or beside it.
+            for parent, nodeid in ((session, "checks/a.yaml::x"), (session, "checks/b.yaml::y"), (directory, "subway/c.yaml::z")):
+                items.append(StatusItem.from_parent(parent, name=nodeid[-1], nodeid=nodeid))
         """
     )
     pytester.makepyfile(
@@ -530,8 +538,12 @@ def test_test_that_a_hook_adds_without_a_file_is_grouped_by_the_path_in_its_node
     # No item has a file above it.  The one under the session has the node id "::status", whose path
     # part, and so the key of its file group, is empty.  The one under the root directory has ".::status",
     # in the file group ".", which is not that of the session's item.  The one under the directory sub
-    # has "sub::status", and the one under the package pkg "pkg::status": a package is not a module.
+    # has "sub::status", and the one under the package pkg "pkg::status": a package is not a module.  An item
+    # to which the hook gives a node id of its own is in the group of the path that this names, whatever it is added under.
     assert result.outcomes == {
+        "checks/a.yaml::x": "passed",
+        "checks/b.yaml::y": "passed",
+        "subway/c.yaml::z": "passed",
         "::status": "passed",
         ".::status": "passed",
         "sub::status": "passed",
@@ -543,6 +555,9 @@ def test_test_that_a_hook_adds_without_a_file_is_grouped_by_the_path_in_its_node
     assert_groups(
         result,
         {
+            "checks/a.yaml::x": ("file", "checks/a.yaml"),
+            "checks/b.yaml::y": ("file", "checks/b.yaml"),
+            "subway/c.yaml::z": ("file", "subway/c.yaml"),
             "::status": ("file", ""),
             ".::status": ("file", "."),
             "sub::status": ("file", "sub"),
@@ -552,6 +567,102 @@ def test_test_that_a_hook_adds_without_a_file_is_grouped_by_the_path_in_its_node
             "test_m.py::test_1": ("module", "test_m.py"),
         },
     )
+
+
+# Windows allows no ":" in the name of a directory, so these tests are not defined there.
+if os.name != "nt":
+
+    def test_modules_and_files_of_a_directory_with_colons_in_its_name_are_groups_of_their_own(pytester, run):
+        pytester.makeini(INI)
+        # A hook makes the file groups of the .data files stop at their first failure.
+        pytester.makeconftest(
+            DATA
+            + textwrap.dedent(
+                """
+
+                def pytest_collection_modifyitems(items):
+                    for item in items:
+                        if isinstance(item, DataItem):
+                            item.add_marker(pytest.mark.wave_group(by="module", stop_on_failure=True))
+                """
+            )
+        )
+        directory = pytester.path / "api::v1"
+        directory.mkdir()
+        stops = 'import pytest\n\npytestmark = pytest.mark.wave_group(by="module", stop_on_failure=True)\n\n\n'
+        (directory / "test_a.py").write_text(stops + "def test_1():\n    assert False\n\n\ndef test_2():\n    pass\n")
+        (directory / "test_b.py").write_text("def test_1():\n    pass\n")
+        (directory / "test_c.data").write_text("first: fail\nsecond: pass\n")
+        (directory / "test_d.data").write_text("first: pass\n")
+
+        result = run()
+
+        # The key of a module or file group is the node id that pytest gives the module or the file, not the node id of the
+        # test up to its first "::", which falls inside the name of the directory: under one key, the two modules would
+        # disagree on stop_on_failure, and the stop of one file would reach the other.
+        assert result.outcomes == {
+            "api::v1/test_a.py::test_1": "failed",
+            "api::v1/test_a.py::test_2": "skipped",
+            "api::v1/test_b.py::test_1": "passed",
+            "api::v1/test_c.data::first": "failed",
+            "api::v1/test_c.data::second": "skipped",
+            "api::v1/test_d.data::first": "passed",
+        }
+        skips = {}
+        for test, kind, path, failed in [
+            ("api::v1/test_a.py::test_2", "module", "api::v1/test_a.py", "test_1"),
+            ("api::v1/test_c.data::second", "file", "api::v1/test_c.data", "first"),
+        ]:
+            cause = {"wave": "main", "group": {"kind": kind, "key": path}, "test": f"{path}::{failed}"}
+            skips[test] = {"kind": "stopped", "cause": cause}
+        assert_groups(
+            result,
+            {
+                "api::v1/test_a.py::test_1": ("module", "api::v1/test_a.py"),
+                "api::v1/test_a.py::test_2": ("module", "api::v1/test_a.py"),
+                "api::v1/test_b.py::test_1": ("module", "api::v1/test_b.py"),
+                "api::v1/test_c.data::first": ("file", "api::v1/test_c.data"),
+                "api::v1/test_c.data::second": ("file", "api::v1/test_c.data"),
+                "api::v1/test_d.data::first": ("file", "api::v1/test_d.data"),
+            },
+            skips,
+        )
+
+    def test_tests_that_a_hook_adds_under_directories_with_colons_in_their_names_are_groups_of_their_own(pytester, run):
+        pytester.makeini(INI)
+        pytester.makeconftest(
+            """
+            import pytest
+
+
+            class StatusItem(pytest.Item):
+                def runtest(self):
+                    pass
+
+                def reportinfo(self):
+                    return self.path, None, self.name
+
+
+            def pytest_collection_modifyitems(items):
+                for directory in [item.parent.parent for item in items]:
+                    items.append(StatusItem.from_parent(directory, name="status"))
+            """
+        )
+        for name in ("api::v1", "api::v2"):
+            (pytester.path / name).mkdir()
+            (pytester.path / name / f"test_{name[-2:]}.py").write_text("def test_1():\n    pass\n")
+        (pytester.path / "api::v2" / "__init__.py").touch()
+
+        # The key is the node id of the directory that the test is added under, a package or not.
+        assert_groups(
+            run(),
+            {
+                "api::v1::status": ("file", "api::v1"),
+                "api::v2::status": ("file", "api::v2"),
+                "api::v1/test_v1.py::test_1": ("module", "api::v1/test_v1.py"),
+                "api::v2/test_v2.py::test_1": ("module", "api::v2/test_v2.py"),
+            },
+        )
 
 
 def test_plan_and_reason_tell_file_and_named_groups_from_the_module_group_of_the_same_key(pytester, run):

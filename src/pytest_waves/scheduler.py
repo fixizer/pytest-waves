@@ -47,7 +47,7 @@ import pytest
 
 from pytest_waves.channel import Channel
 from pytest_waves.classify import Classification, Group
-from pytest_waves.state import WaveState, counts_as_failure
+from pytest_waves.state import Failures, WaveState
 
 if TYPE_CHECKING:
     from xdist.workermanage import WorkerController
@@ -93,12 +93,12 @@ class WaveScheduling:
         self._wave: list[int] = []
         #: The current wave: the first one that has not finished.  It has its verdict.
         self._current = 0
-        #: Takes the reports and decides the verdicts.  Set by the first call of schedule.
+        #: The failures of all tests, for the wave state and for the crash item.
+        self._failures = Failures()
+        #: Decides the verdicts from the failures.  Set by the first call of schedule.
         self._state: WaveState | None = None
         #: The tests that a worker has started, by node id.  The controller tells the scheduler of each.
         self._started: set[str] = set()
-        #: For each group that stops at its first failure and has had one: the node id of its first failed test.
-        self._stopped: dict[Group, str] = {}
 
     @property
     def nodes(self) -> list[WorkerController]:
@@ -169,18 +169,15 @@ class WaveScheduling:
         self._send()
 
     def add_report(self, report: pytest.TestReport) -> None:
-        """Take a report of a test, for the outcome of its wave.
+        """Take a report of a test, for the outcome of its wave and for the crash item.
 
         A worker sends all the reports of a test before the event that the
         test has finished.  So when the last test of a wave has finished, the
-        wave state has every report of the wave.  The first failed test of a
-        group that stops at its first failure is noted as well, for the crash
-        item: the worker that runs the group skips the tests after it.
+        scheduler has every report of the wave.  The first failure of a group
+        that stops at its first failure is needed for the crash item: the
+        worker that runs the group skips the tests after it.
         """
-        group = self.classification.groups[report.nodeid]
-        self._state.add_report(group.wave, report)
-        if group in self.classification.stops and counts_as_failure(report):
-            self._stopped.setdefault(group, report.nodeid)
+        self._failures.add(self.classification.groups[report.nodeid], report)
 
     def mark_test_complete(self, node: WorkerController, item_index: int, duration: float = 0) -> None:
         """A worker has finished a test: its reports have all arrived."""
@@ -249,7 +246,8 @@ class WaveScheduling:
         wave = self._wave[sent[0]]
         if wave > self._current or self._state.blocked_by(self.classification.waves[wave]) is not None:
             return None
-        if self._stopped.get(self.classification.groups[test], test) != test:
+        group = self.classification.groups[test]
+        if group in self.classification.stops and self._failures.first(group) not in (None, test):
             return None  # the stop of its group skipped the test, which never ran
         return test
 
@@ -258,9 +256,12 @@ class WaveScheduling:
 
         A worker tells the controller of the start of a test before any event
         of its going down, so the scheduler knows of it when it is asked for
-        the crash item.
+        the crash item.  A plugin that runs a failed test again tells of the
+        start of each attempt as well, and a failure counts only if its
+        attempt is not run again (see state.Failures).
         """
         self._started.add(nodeid)
+        self._failures.start(nodeid)
 
     def remove_pending_tests_from_node(self, node: WorkerController, indices: Sequence[int]) -> None:
         """pytest-xdist calls this only after the steal command, which this scheduler does not send."""
@@ -295,7 +296,7 @@ class WaveScheduling:
             self._unassigned[position[group.wave]].append(indices)
             self._unfinished[position[group.wave]] += len(indices)
         self._wave = [position[self.classification.groups[nodeid].wave] for nodeid in tests]
-        self._state = WaveState(self.classification.waves, self.classification.continue_on_failure)
+        self._state = WaveState(self.classification.waves, self.classification.continue_on_failure, self._failures)
 
     def _pass_finished_waves(self) -> None:
         """Go on to the next wave when every test of the current one has finished: the barrier.
@@ -327,8 +328,9 @@ class WaveScheduling:
         ending.  A parked worker is shutting down only if pytest-xdist has
         shut them all down or it went down by itself.  Its flag is set as
         soon as its channel closes, before the controller handles that: until
-        then, the barrier could be reached, the next wave would start, and its
-        parked test, which never ran, would be reported as the crash item.
+        then, the barrier could be reached, and the next wave would start
+        although the run is ending.  The parked test never started, so it is
+        no crash item, and the worker gets an error, either way.
 
         This stops the verdicts.  Items stop for each worker on its own, when
         it is shutting down (_send_one).

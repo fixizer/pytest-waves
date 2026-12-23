@@ -5,6 +5,8 @@ every group with its tests (section 6, "Plan: output").
 """
 from __future__ import annotations
 
+import pytest
+
 
 def test_wave_is_the_closest_marker_or_the_default(pytester, run):
     pytester.makeini(
@@ -306,9 +308,36 @@ def test_group_by_function(pytester, run):
                 def test_method(self, value):
                     pass
         """,
+        **{
+            "web[eu]/test_b[eu]": """
+                import pytest
+
+                pytestmark = [pytest.mark.wave_group(by="function"), pytest.mark.parametrize("value", [1, 2])]
+
+
+                def logged(function):
+                    def wrapper(value):
+                        function(value)
+
+                    return wrapper
+
+
+                @logged
+                def test_b1(value):
+                    pass
+
+
+                @logged
+                def test_b2(value):
+                    pass
+            """
+        },
     )
 
-    # The parametrized cases of one function form one group.
+    # The parametrized cases of one function form one group.  Its key is the node id of the function, which is that of a
+    # case without the parameters.  A "[" in the name of a directory or of a file begins no parameters.  The name in the
+    # key is the one under which pytest collects the function: the Python functions behind test_b1 and test_b2 are both
+    # called "wrapper", and they are two groups all the same.
     assert run("--waves-plan").plan == {
         "main": [
             (
@@ -320,6 +349,66 @@ def test_group_by_function(pytester, run):
                 "test_a.py::TestClass::test_method",
                 ["test_a.py::TestClass::test_method[1]", "test_a.py::TestClass::test_method[2]"],
             ),
+            (
+                "web[eu]/test_b[eu].py::test_b1",
+                ["web[eu]/test_b[eu].py::test_b1[1]", "web[eu]/test_b[eu].py::test_b1[2]"],
+            ),
+            (
+                "web[eu]/test_b[eu].py::test_b2",
+                ["web[eu]/test_b[eu].py::test_b2[1]", "web[eu]/test_b[eu].py::test_b2[2]"],
+            ),
+        ],
+    }
+
+
+@pytest.mark.parametrize("by", ["class", "function"])
+def test_group_is_the_class_or_the_function_as_collected_not_the_python_object_behind_it(pytester, run, by):
+    pytester.makeini(
+        """
+        [pytest]
+        waves = main
+        waves_default = main
+        """
+    )
+    pytester.makepyfile(
+        steps="""
+            import pytest
+
+
+            class Steps:
+                @pytest.mark.parametrize("value", [1, 2])
+                def test_step(self, value):
+                    pass
+
+
+            class Base:
+                TestSteps = Steps
+        """,
+        test_a=f"""
+            import pytest
+
+            from steps import Base
+
+            pytestmark = pytest.mark.wave_group(by="{by}")
+
+
+            class TestPostgres(Base):
+                pass
+
+
+            class TestSqlite(Base):
+                pass
+        """,
+    )
+
+    # TestPostgres and TestSqlite inherit one nested class, so one Python class, Steps in steps.py, and one function in
+    # it are behind the tests of both.  pytest collects the class in each of the two, under the name TestSteps, so there
+    # are two groups, each with the node id of its class, or of the function in it, as its key.
+    key = {"class": "TestSteps", "function": "TestSteps::test_step"}[by]
+    assert run("--waves-plan").plan == {
+        "main": [
+            (f"test_a.py::{cls}::{key}", [f"test_a.py::{cls}::TestSteps::test_step[{value}]" for value in (1, 2)])
+            for cls in ("TestPostgres", "TestSqlite")
         ],
     }
 

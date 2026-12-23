@@ -20,19 +20,20 @@ T1, T2, MORE = "test_a.py::test_1", "test_a.py::test_2", "test_a_more.py::test_m
 T3, T4 = "test_b.py::test_3", "test_c.py::test_4"
 
 
-def three_waves(pytester, *, setup="pass", call="pass", teardown="pass", third="pass", ini=""):
+def three_waves(pytester, *, first_wave="a", setup="pass", call="pass", teardown="pass", third="pass", ini=""):
     """Waves a, b and c: wave a with two modules, waves b and c with one test each.
 
-    ``setup``, ``call`` and ``teardown`` are the statements that test_1, the
-    first test of wave a, runs in these phases.  ``third`` is the body of test_3, the
-    test of wave b.  ``ini`` is added to the settings.
+    ``first_wave`` gives wave a another name.  ``setup``, ``call`` and
+    ``teardown`` are the statements that test_1, the first test of wave a, runs
+    in these phases.  ``third`` is the body of test_3, the test of wave b.
+    ``ini`` is added to the settings.
     """
-    pytester.makeini("[pytest]\nwaves = a b c\n" + ini)
+    pytester.makeini(f'[pytest]\nwaves = "{first_wave}" b c\n' + ini)
     pytester.makepyfile(
         test_a=f"""
             import pytest
 
-            pytestmark = pytest.mark.wave("a")
+            pytestmark = pytest.mark.wave("{first_wave}")
 
 
             @pytest.fixture
@@ -49,10 +50,10 @@ def three_waves(pytester, *, setup="pass", call="pass", teardown="pass", third="
             def test_2():
                 pass
         """,
-        test_a_more="""
+        test_a_more=f"""
             import pytest
 
-            pytestmark = pytest.mark.wave("a")
+            pytestmark = pytest.mark.wave("{first_wave}")
 
 
             def test_more():
@@ -86,18 +87,20 @@ def three_waves(pytester, *, setup="pass", call="pass", teardown="pass", third="
     )
 
 
-def test_failed_wave_blocks_the_later_waves(pytester, run):
-    three_waves(pytester, call="assert False")
+@pytest.mark.parametrize("first_wave", ["a", ""], ids=["a", "empty name"])
+def test_failed_wave_blocks_the_later_waves(pytester, run, first_wave):
+    three_waves(pytester, first_wave=first_wave, call="assert False")
 
     result = run()
 
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     # The failed wave runs to its end.  The tests of the later waves are skipped.
     assert result.outcomes == {T1: "failed", T2: "passed", MORE: "passed", T3: "skipped", T4: "skipped"}
-    # Wave c is blocked because wave b is.  Its reason still names wave a.
+    # Wave c is blocked because wave b is.  Its reason still names the first wave, also when its name is
+    # empty: the settings and the marker take such a name.
     assert result.skip_reasons == {
-        T3: "wave 'b' is blocked: wave 'a' failed",
-        T4: "wave 'c' is blocked: wave 'a' failed",
+        T3: f"wave 'b' is blocked: wave {first_wave!r} failed",
+        T4: f"wave 'c' is blocked: wave {first_wave!r} failed",
     }
     # A blocked test is skipped before its fixtures are set up.
     assert not (pytester.path / "fixture_ran").exists()

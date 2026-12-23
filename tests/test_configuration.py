@@ -21,11 +21,36 @@ DECLARED = """
 NOTHING = """
     [pytest]
 """
+MISTYPED = "[pytest]\nwaves = install web\nwaves_default = wbe\n"
 PLAIN = """
     def test_one():
         pass
 """
 TEST = "test_it.py::test_one"
+
+#: The test has no marker of its own, and neither has the class that holds it.  The marker of the module, or that of the
+#: class around that class, assigns the test a wave or a group all the same, so a run without any setting is not left
+#: alone.  Otherwise the marker would have no effect, and nothing would say so.
+MARKED_MODULE = """
+    import pytest
+
+    pytestmark = pytest.mark.wave("install")
+
+
+    class TestIt:
+        def test_one(self):
+            pass
+"""
+MARKED_CLASS = """
+    import pytest
+
+
+    @pytest.mark.wave_group("database")
+    class TestIt:
+        class TestInner:
+            def test_one(self):
+                pass
+"""
 
 
 def marked(*markers: str) -> str:
@@ -42,7 +67,12 @@ DECLARED_TWICE = {
 UNDECLARED_WAVE = {
     "marker": (DECLARED, marked('wave("instal")'), [TEST, "'instal'"]),
     "marker without any setting": (NOTHING, marked('wave("install")'), [TEST, "'install'"]),
-    "waves_default": ("[pytest]\nwaves = install web\nwaves_default = wbe\n", PLAIN, ["waves_default", "'wbe'"]),
+    "marker of a module without any setting": (NOTHING, MARKED_MODULE, ["test_it.py::TestIt::test_one", "'install'"]),
+    "waves_default": (MISTYPED, PLAIN, ["waves_default", "'wbe'"]),
+    # The name is wrong whether or not a test needs the default.  An error only where one needs it would come late, with
+    # the first such test that someone adds.
+    "waves_default that no test needs": (MISTYPED, marked('wave("web")'), ["waves_default", "'wbe'"]),
+    "waves_default without a selected test": (MISTYPED + "addopts = -k nothing\n", PLAIN, ["waves_default", "'wbe'"]),
     "waves_default without waves": ("[pytest]\nwaves_default = web\n", PLAIN, ["waves_default", "'web'"]),
     "waves_continue_on_failure": (
         "[pytest]\nwaves = install web\nwaves_default = web\nwaves_continue_on_failure = web wbe\n",
@@ -59,6 +89,11 @@ UNDECLARED_WAVE = {
 NO_WAVE = {
     "no default": ("[pytest]\nwaves = install web\n", PLAIN, [TEST, "waves_default"]),
     "only a wave_group marker": (NOTHING, marked('wave_group("database")'), [TEST, "waves_default"]),
+    "only a wave_group marker of a class": (
+        NOTHING,
+        MARKED_CLASS,
+        ["test_it.py::TestIt::TestInner::test_one", "waves_default"],
+    ),
 }
 
 WRONG_FORM = {
@@ -80,6 +115,10 @@ WRONG_FORM = {
         'wave_group("database", stop_on_failure=1)',
         'wave_group(by="class", stop_on_failure="yes")',
         'wave_group("database", by="class", stop_on_failure=True)',
+        # None is a value that the README does not show, not another way to leave the keyword out.
+        "wave_group(by=None)",
+        'wave_group("database", stop_on_failure=None)',
+        'wave_group(by="function", stop_on_failure=None)',
     ]
 }
 
@@ -283,6 +322,44 @@ def test_run_without_settings_and_markers_is_left_alone(pytester, run):
     assert run("--ff").worker_orders == run("--ff", "-p", "no:waves").worker_orders == orders
 
 
+def test_names_of_the_markers_used_for_something_else_leave_the_run_alone(pytester, run):
+    pytester.makeini(NOTHING)
+    pytester.makepyfile(
+        **{
+            "wave/test_it": PLAIN,
+            "test_other": """
+                import pytest
+
+
+                @pytest.mark.parametrize("kind", ["wave_group"])
+                def test_case(kind):
+                    pass
+
+
+                def test_attribute():
+                    pass
+
+
+                test_attribute.wave = "sine"
+            """,
+        }
+    )
+
+    result = run()
+
+    # pytest keeps the names of the directories above a test, the id of a parametrized case and the attributes of the
+    # function among the keywords of the test, beside the names of its markers.  No test has a wave or a wave_group
+    # marker here, so pytest-waves does nothing: that the tests have no wave is no error, and their reports do not carry
+    # the attribute waves.
+    assert result.errors == []
+    assert result.outcomes == {
+        f"wave/{TEST}": "passed",
+        "test_other.py::test_case[wave_group]": "passed",
+        "test_other.py::test_attribute": "passed",
+    }
+    assert set(result.attributes.values()) == {result.NO_ATTRIBUTE}
+
+
 def test_run_with_a_setting_is_not_left_alone(pytester, run):
     pytester.makeini(
         """
@@ -307,20 +384,21 @@ def test_markers_of_tests_that_are_not_selected_do_not_count(pytester, run):
             import pytest
 
 
-            @pytest.mark.wave("install")
             def test_a1():
                 pass
 
 
+            @pytest.mark.wave("install")
             def test_a2():
                 pass
         """,
         test_b=PLAIN_A.replace("test_a", "test_b"),
     )
 
+    # The marker of one selected test is enough, also where the tests before it and after it have none.
     assert run().ret == pytest.ExitCode.USAGE_ERROR
     assert run("test_b.py").outcomes == {B1: "passed", B2: "passed"}
-    assert run("-k", "not test_a1").outcomes == {A2: "passed", B1: "passed", B2: "passed"}
+    assert run("-k", "not test_a2").outcomes == {A1: "passed", B1: "passed", B2: "passed"}
 
 
 def test_no_waves_turns_ordering_blocking_and_errors_off(pytester, run):
