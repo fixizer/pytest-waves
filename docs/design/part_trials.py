@@ -3,6 +3,8 @@
 
 Usage, from the root of a clone of its own that is used for nothing else
     python -B docs/design/part_trials.py narrow NUMBER ...
+    python -B docs/design/part_trials.py ways NUMBER NUMBER NUMBER NUMBER NUMBER
+    python -B docs/design/part_trials.py elsewhere
     python -B docs/design/part_trials.py deadlock RECORD [ARGUMENT ...]
     python -B docs/design/part_trials.py part RECORD [OPTION ...] -- [ARGUMENT ...]
     python -B docs/design/part_trials.py tempdir DIRECTORY RECORD [OPTION ...] -- [ARGUMENT ...]
@@ -24,10 +26,34 @@ this helper is a process of tests/mutation_part.py to that script, so a trial
 does not start beside a part, nor a part beside a trial.
 
 narrow changes tests/mutation_check.py of this clone into the narrowed check:
-it runs tests/test_registration.py and tests/test_failure.py for the entries
-of the given numbers only, and sleeps after each run of the tests for the
-seconds that the environment variable NARROW_SLEEP gives (none without it).
-Commit the change in the clone and push it nowhere, so that the tree is clean.
+its runs of all tests run tests/test_registration.py and tests/test_failure.py,
+for the entries of the given numbers only, with four workers and with the
+second look as the real check does, and it sleeps once for the control and for
+each entry, after the first run, for the seconds that the environment variable
+NARROW_SLEEP gives (none without it).  Commit the change in the clone and push
+it nowhere, so that the tree is clean.
+
+ways narrows the check to five entries and adds tests of its own to
+tests/test_registration.py, so that the entries go through the ways of
+tests/mutation_check.py to a verdict that a kill by the usual tests does not
+show.  Each of these tests fails under its own entry only, which it tells by
+the directory of the copy that it runs against, since the control has to pass:
+  first entry   a test fails only in a worker of an outer run: SURVIVED, with
+                the line "not again"
+  second entry  a test fails in every run of the two files and not when it runs
+                alone: SURVIVED, with that line
+  third entry   a test fails once, as by chance, and another one only in a run
+                without workers, there each time: killed, with that line, which
+                names the first
+  fourth entry  tests/test_registration.py cannot be collected: BROKEN, with
+                that line
+  fifth entry   eight tests fail: killed, with the first four of them listed
+The first three have to be entries that the two test files do not kill by
+themselves.  elsewhere makes the workers of the runs import the package from
+where it is installed: tests/conftest.py takes the copy out of the search path
+that pytest-xdist gives them.  The check has to say so, to show the file that
+each worker imported, and to end with exit code 1 before its control.  Commit
+the changes in the clone as those of narrow.
 
 deadlock runs a part of the narrowed check through the real code of
 tests/mutation_part.py, and sends SIGTERM to this process at the moment when
@@ -56,18 +82,18 @@ and says for each whether the run is marked as it should be and how long it
 reads.  The exit code is 1 when one is not as it should be.
 
 conditions runs a part as tempdir does, with DIRECTORY/sub as its temporary
-directory, and brings about one condition of the limits in each of the runs
-of entries 1 to 6, so it needs a narrowing of six entries or more and runs that
-NARROW_SLEEP stretches to about 40 seconds: a tox.ini in DIRECTORY for 20
+directory, and brings about one condition of the limits in each of the runs of
+entries 1 to 6, so it needs a narrowing of six entries or more, and entries
+that NARROW_SLEEP stretches to about 40 seconds: a tox.ini in DIRECTORY for 20
 seconds, the temporary directory filled to less than 500 MB free for 20
 seconds, 1023 MB of memory available for 20 seconds, one out-of-memory kill
 more (which stays), nothing, and a pytest.ini in the temporary directory for 8
 seconds right after a sample.  It has to run as root in a mount namespace of
-its own (``unshare -m``): it mounts a tmpfs of 700 MB on DIRECTORY/sub and binds
-copies of /proc/meminfo and /proc/vmstat over the real ones, keeping a second
-copy of each, taken before the bind, to write them back from (the copy of
-/proc/vmstat is not written back: the kill stays).  It refuses a DIRECTORY that
-is a temporary directory of the system (/tmp, /var/tmp and /usr/tmp, which
+its own (``unshare -m``): it mounts a tmpfs of 700 MB on DIRECTORY/sub and
+binds copies of /proc/meminfo and /proc/vmstat over the real ones, keeping a
+second copy of each, taken before the bind, to write them back from (the copy
+of /proc/vmstat is not written back: the kill stays).  It refuses a DIRECTORY
+that is a temporary directory of the system (/tmp, /var/tmp and /usr/tmp, which
 Python's tempfile module tries once TMPDIR is taken out, and the one that it
 answers now) or a directory below or above one of them, / among them, since it
 writes DIRECTORY/tox.ini on the real file system.  It starts the part with
@@ -101,7 +127,14 @@ signal at POINT; everything else happens for real.  POINT is
                 run, and the main thread fails at its next line of the check
                 meanwhile
   failbefore    the list of the processes of the state before fails
-  failcmd       the write of the command: line fails.
+  failcmd       the write of the command: line fails
+  cutoffwrite   SIGTERM right after the line of the control is written, and the
+                write of the line "cut off by signal 15" fails, with another
+                error than one of the record
+  afteralone    SIGTERM right after the last line of a state alone (the --state
+                form, which this point runs in place of a part)
+  afterrefusal  SIGTERM right after the line of a refused start; the reason of
+                the refusal is one of the helper.
 Its own lines, "INJECT ...", go to the error output as the script writes its
 output, never waiting.  Its watchdog blocks SIGTERM, SIGINT and SIGHUP, so that
 a signal to the process goes to the main thread, as in the script.  If the
@@ -123,30 +156,31 @@ ran below the process at the signal, the lines of RECORD from the line of the
 control on, but samples and states, and how much of the output reached the
 pipe or terminal.
 
-blockmark, as root in a mount namespace of its own (``unshare -m``), runs a part
-of the narrowed check through part, in a process group of its own as blocked
-does, with NARROW_SLEEP=10 and its output a pipe that it reads until the "this
-run" line of the control, then fills and stops reading; during
-the run of the second entry it sets the memory available to 1023 MB for 20
-seconds in a copy of /proc/meminfo bound over the real one, and when the run
-of the fourth entry has started it reads the pipe again.  It prints when each
-run of the tests really started and ended, the lines of the check with their
-times in RECORD, and the "this run" lines: the run of the second entry has to
-be marked for memory, and the others not.  It keeps the copy of /proc/meminfo
-in a directory beside RECORD, which it removes at its end, and refuses, before
-it writes anything, a RECORD whose directory is a temporary directory of the
-system or lies below or above one, / among them, as conditions refuses its
-DIRECTORY.
+blockmark, as root in a mount namespace of its own (``unshare -m``), runs a
+part of the narrowed check through part, in a process group of its own as
+blocked does, with NARROW_SLEEP=20 and its output a pipe that it reads until
+the "this run" line of the control, then fills and stops reading; during the
+first run of the second entry it sets the memory available to 1023 MB for 20
+seconds in a copy of /proc/meminfo bound over the real one, and when the first
+run of the fourth entry has started it reads the pipe again.  It tells the
+first runs of the control and of the entries by their processes, which have -n
+and the two test files, and not by the lines in RECORD, whose times are what
+the trial looks at.  It prints when each first run really started and ended,
+the lines of the check with their times in RECORD, and the "this run" lines:
+that of the second entry has to be marked for memory, and the others not.  It
+keeps the copy of /proc/meminfo in a directory beside RECORD, which it removes
+at its end, and refuses, before it writes anything, a RECORD whose directory is
+a temporary directory of the system or lies below or above one, / among them,
+as conditions refuses its DIRECTORY.
 
 output writes 2000 lines of 150 bytes through the function with which
 tests/mutation_part.py writes its output into a pipe that nobody reads (pipe),
 a terminal that nobody reads (pty), or a terminal whose output is stopped, as
-by Ctrl-S (stopped), and says how long the longest write took and how much
-went through: the script never waits for its output; the exit code is 1 when
-a write waited, or when the descriptor that the script shares ended up not
-blocking.  A terminal that nobody
-reads takes a write while it has any room, and a write of more than that room
-waits, which select alone does not see.
+by Ctrl-S (stopped), and says how long the longest write took and how much went
+through: the script never waits for its output; the exit code is 1 when a write
+waited, or when the descriptor that the script shares ended up not blocking.  A
+terminal that nobody reads takes a write while it has any room, and a write of
+more than that room waits, which select alone does not see.
 
 standin sleeps for SECONDS: a Python that runs this helper, which the command
 of a part tells as a process of itself, for trials (v) and (w).
@@ -188,6 +222,10 @@ def main(argv: list[str]) -> int:
     shown = json.loads(os.environ.pop(SHOWN)) if SHOWN in os.environ else argv
     if command == "narrow" and arguments and all(argument.isdigit() for argument in arguments):
         return _narrow([int(argument) for argument in arguments])
+    if command == "ways" and len(arguments) == 5 and all(argument.isdigit() for argument in arguments):
+        return _ways([int(argument) for argument in arguments])
+    if command == "elsewhere" and not arguments:
+        return _elsewhere()
     if command == "deadlock" and arguments:
         return _deadlock(arguments, shown)
     if command == "part" and arguments:
@@ -199,7 +237,7 @@ def main(argv: list[str]) -> int:
     if command == "limits" and not arguments:
         return _limits()
     if command == "conditions" and len(arguments) >= 2:
-        return _conditions(Path(arguments[0]).resolve(), Path(arguments[1]), arguments[2:])
+        return _conditions(Path(arguments[0]).resolve(), Path(arguments[1]), arguments[2:], shown)
     if command == "inject" and len(arguments) >= 2 and arguments[0] in POINTS:
         return _inject(arguments[0], Path(arguments[1]), arguments[2:], shown)
     if (command == "blocked" and len(arguments) >= 5 and arguments[0] in ("pipe", "pty") and arguments[3] == "--"
@@ -233,9 +271,10 @@ def _narrow(numbers: list[int]) -> int:
         print(f"give the numbers of distinct entries, each from 1 to {len(module.MUTATIONS)}")
         return 2
     text = CHECK.read_text(encoding="utf-8")
-    anchor = "\n\ndef main(argv: list[str]) -> int:\n"
-    run = '[*command, str(REPO / "tests")], cwd=REPO, env=_environment(source), capture_output=True, text=True\n    )\n'
-    if text.count(anchor) != 1 or text.count(run) != 1 or "NARROWED" in text:
+    anchor = "\n\n#: The workers of pytest-xdist over which a run of all tests spreads them.\n"
+    tests = 'TESTS = (str(REPO / "tests"),)\n'
+    run = "    return _run([*_pytest(workers), *TESTS], source)\n"
+    if any(text.count(piece) != 1 for piece in (anchor, tests, run)) or "NARROWED" in text:
         print(f"{CHECK} is narrowed already, or it has changed: narrow a clone of the commit of the trials")
         return 2
     text = text.replace(
@@ -244,16 +283,101 @@ def _narrow(numbers: list[int]) -> int:
         f"MUTATIONS = [MUTATIONS[number - 1] for number in {tuple(numbers)!r}]\n"
         f"NARROWED = {NARROWED!r}\n" + anchor,
     )
+    text = text.replace(tests, "TESTS = tuple(str(REPO / name) for name in NARROWED)\n")
     text = text.replace(
         run,
-        "[*command, *(str(REPO / name) for name in NARROWED)], cwd=REPO, env=_environment(source),\n"
-        "        capture_output=True, text=True,\n    )\n"
-        '    time.sleep(float(os.environ.get("NARROW_SLEEP", "0")))  # NARROWED: stretches a run\n',
+        "    run = _run([*_pytest(workers), *TESTS], source)\n"
+        "    if workers:\n"
+        '        time.sleep(float(os.environ.get("NARROW_SLEEP", "0")))  # NARROWED: once for the control and each entry\n'
+        "    return run\n",
     )
     text = text.replace("import tempfile\n", "import tempfile\nimport time\n", 1)
     CHECK.write_text(text, encoding="utf-8")
     print(f"narrowed {CHECK}: entries {', '.join(map(str, numbers))}, {' and '.join(NARROWED)}")
     print('commit it in this clone, which is pushed nowhere: git commit -qam "narrowed check"')
+    return 0
+
+
+#: What ways adds to tests/test_registration.py: COPY at its top, and the tests at its end.  A test tells the entry by the
+#: directory of the copy, which the check names "control" or by the entry's place, counted from 0.
+_COPY = """
+# Added by docs/design/part_trials.py ways, for a trial.
+import os
+import tempfile
+
+import pytest_waves.plugin
+
+COPY = Path(pytest_waves.plugin.__file__).parents[1].name
+"""
+_WAYS = {
+    "tests/test_registration.py": """
+
+def test_fails_only_in_a_worker_of_an_outer_run():
+    assert not (COPY == "0" and "PYTEST_XDIST_WORKER" in os.environ)
+
+
+def test_fails_only_beside_other_tests(request):
+    assert not (COPY == "1" and len(request.session.items) > 1)
+
+
+def test_fails_once():
+    once = Path(tempfile.gettempdir()) / "failed-once"
+    if COPY == "2" and not once.exists():
+        once.touch()
+        pytest.fail("this test fails the first time only")
+
+
+def test_fails_only_without_workers():
+    assert not (COPY == "2" and "PYTEST_XDIST_WORKER" not in os.environ)
+
+
+if COPY == "3":
+    raise RuntimeError("this module cannot be collected")
+
+
+@pytest.mark.parametrize("number", range(8))
+def test_fails_eight_times(number):
+    assert COPY != "4"
+""",
+}
+_ELSEWHERE = """
+
+# Added by docs/design/part_trials.py elsewhere, for a trial: the workers of a run do not get the path of the package
+# that this process has imported, which is that of the copy of src/.
+import pytest_waves
+import xdist.plugin
+
+_copy = Path(pytest_waves.__file__).parents[1]
+xdist.plugin._sys_path = [path for path in xdist.plugin._sys_path if Path(path) != _copy]
+"""
+
+
+def _ways(numbers: list[int]) -> int:
+    code = _narrow(numbers)
+    if code:
+        return code
+    for name, tests in _WAYS.items():
+        file = ROOT / name
+        text = file.read_text(encoding="utf-8")
+        anchor = "from __future__ import annotations\n"
+        if text.count(anchor) != 1 or "from pathlib import Path\n" not in text or "import pytest\n" not in text:
+            print(f"{file} has changed: the tests of the trial cannot be added")
+            return 2
+        head, rest = text.split("\nimport pytest\n", 1)
+        file.write_text(f"{head}\nimport pytest\n{_COPY}{rest}{tests}", encoding="utf-8")
+        print(f"added tests to {file}")
+    return 0
+
+
+def _elsewhere() -> int:
+    file = ROOT / "tests" / "conftest.py"
+    text = file.read_text(encoding="utf-8")
+    anchor = 'pytest_plugins = "pytester"\n'
+    if text.count(anchor) != 1 or "part_trials.py elsewhere" in text:
+        print(f"{file} has changed: the search path of the workers cannot be changed there")
+        return 2
+    file.write_text(text.replace(anchor, "from pathlib import Path\n\n" + anchor + _ELSEWHERE), encoding="utf-8")
+    print(f"changed {file}: the workers of a run import the package from where it is installed")
     return 0
 
 
@@ -353,7 +477,7 @@ def _refused_directory(directory: Path) -> str:
     return ""
 
 
-def _conditions(directory: Path, record: Path, rest: list[str]) -> int:
+def _conditions(directory: Path, record: Path, rest: list[str], shown: list[str]) -> int:
     refused = _refused_directory(directory)
     if refused:
         print(refused)
@@ -396,7 +520,7 @@ def _conditions(directory: Path, record: Path, rest: list[str]) -> int:
 
     part = subprocess.Popen(
         [sys.executable, "-B", str(Path(__file__)), "tempdir", str(sub), str(record), *rest],
-        env={**os.environ, SHOWN: json.dumps(sys.argv)},  # the record names the command that was typed
+        env={**os.environ, SHOWN: json.dumps(shown)},  # the record names the command that was typed
     )
     after(1, 5)
     (directory / "tox.ini").write_text("[tox]\n")
@@ -447,7 +571,8 @@ def _conditions(directory: Path, record: Path, rest: list[str]) -> int:
 
 #: The moments of inject.
 POINTS = ("early", "header", "stateafter", "afterlast", "betweenloop", "reader", "stateafterfail", "failinside",
-          "signalinfail", "samplerfail", "bothfail", "failbefore", "failcmd")
+          "signalinfail", "samplerfail", "bothfail", "failbefore", "failcmd", "cutoffwrite", "afteralone",
+          "afterrefusal")
 
 
 def _inject(point: str, record: Path, rest: list[str], argv: list[str]) -> int:
@@ -521,6 +646,25 @@ def _inject(point: str, record: Path, rest: list[str], argv: list[str]) -> int:
                 return taken
 
             script._sample, script._Ending._take = sample, take
+    elif point in ("cutoffwrite", "afteralone", "afterrefusal"):
+        real_write = script._Writer.write
+        last = {"cutoffwrite": "ok ", "afteralone": "state ", "afterrefusal": "start refused, "}[point]
+
+        def write(self, text, **options):
+            if point == "cutoffwrite" and text.startswith("cut off by signal "):
+                say("the write of the line of the cut-off fails now")
+                raise ValueError("brought about by part_trials.py inject: the write of the line of the cut-off")
+            line = real_write(self, text, **options)
+            if text.startswith(last) and not armed["done"]:
+                armed["done"] = True
+                fire({"cutoffwrite": "the line of the control is written",
+                      "afteralone": "the last line of a state alone is written",
+                      "afterrefusal": "the line of a refused start is written"}[point])
+            return line
+
+        script._Writer.write = write
+        if point == "afterrefusal":
+            script._hindrances = lambda state: ["one that part_trials.py inject brought about"]
     elif point == "failbefore":
         real_processes = script._processes
 
@@ -645,6 +789,8 @@ def _inject(point: str, record: Path, rest: list[str], argv: list[str]) -> int:
             os._exit(5)
 
     threading.Thread(target=watchdog, daemon=True).start()
+    if point == "afteralone":
+        return script.main([str(PART), str(record), "--state", "alone, for a trial"], shown=argv)
     return script.main([str(PART), str(record), "--", *rest], shown=argv)
 
 
@@ -828,8 +974,13 @@ def _blockmark(record: Path, rest: list[str], shown: list[str]) -> int:
     size = record.stat().st_size if record.exists() else 0
     part = _grouped([sys.executable, "-B", str(Path(__file__)), "part", str(record), "--", *rest], cwd=ROOT,
                     stdin=subprocess.DEVNULL, stdout=output, stderr=output,
-                    env={**os.environ, "NARROW_SLEEP": "10", SHOWN: json.dumps(shown)})
+                    env={**os.environ, "NARROW_SLEEP": "20", SHOWN: json.dumps(shown)})
     runs: dict[int, list[float | None]] = {}
+
+    def first_run(words: bytes) -> bool:
+        """Whether a process is a first run: not a second look nor a run without workers, nor the check's run for them."""
+        return (b"-m\0pytest" in words and b"\0-n\0" in words and b"mutation_check_probe" not in words
+                and all(name.encode() in words for name in NARROWED))
 
     def watch() -> None:
         while part.poll() is None:
@@ -847,7 +998,7 @@ def _blockmark(record: Path, rest: list[str], shown: list[str]) -> int:
                 more = {pid for pid, (parent, *_rest) in table.items() if parent in family} - family
                 family |= more
                 grew = bool(more)
-            alive = {pid for pid in family if pid in table and b"-m\0pytest" in table[pid][2] and table[pid][1] != b"Z"}
+            alive = {pid for pid in family if pid in table and first_run(table[pid][2]) and table[pid][1] != b"Z"}
             for pid in alive:
                 runs.setdefault(pid, [time.time(), None])
             for pid, times in runs.items():
@@ -882,13 +1033,13 @@ def _blockmark(record: Path, rest: list[str], shown: list[str]) -> int:
         run(3)
         time.sleep(1)
         put(re.sub(r"(?m)^MemAvailable:.*$", "MemAvailable:    1048000 kB", real))
-        say("the third run of the tests, that of the second entry, runs: MemAvailable 1048000 kB for 20 s")
+        say("the third first run of the tests, that of the second entry, runs: MemAvailable 1048000 kB for 20 s")
         time.sleep(20)
         put(real)
         say("MemAvailable is back")
         run(5)
         time.sleep(2)
-        say("the run of the fourth entry has started: the pipe is read again")
+        say("the first run of the fourth entry has started: the pipe is read again")
         reading.set()
         code = part.wait()
         say(f"the part ended with exit code {code}")
@@ -897,7 +1048,7 @@ def _blockmark(record: Path, rest: list[str], shown: list[str]) -> int:
         os.close(output)
         subprocess.run(["umount", "/proc/meminfo"])
         shutil.rmtree(copies, ignore_errors=True)
-    print("when each run of the tests really started and ended (UTC):")
+    print("when each first run of the tests really started and ended (UTC):")
     for index, (_pid, (begin, end)) in enumerate(sorted(runs.items(), key=lambda item: item[1][0])):
         print(f"    {'control' if index == 0 else f'entry {index}'}: {time.strftime('%H:%M:%S', time.gmtime(begin))} "
               f"to {time.strftime('%H:%M:%S', time.gmtime(end)) if end else '?'}")

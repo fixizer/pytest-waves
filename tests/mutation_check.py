@@ -15,6 +15,19 @@ The first run is the control: the copy without a change, which has to pass.
 When words are given, only the entries with one of the words in their name
 are run after it.
 
+A run of all tests spreads them over four workers of pytest-xdist (-n 4).  When
+tests fail in that of an entry, the script looks a second time: it runs all
+tests that failed once more alone, in one run without -n, against the same
+copy.  A kill rests on this second look: it holds when at least one of the
+tests fails again, and those that do are the ones that the line of the entry
+counts and lists.  When none fails again, all tests run once without -n against
+the copy.  If they pass, the entry has survived; if some fail, they get a second
+look as well, and the kill holds when one of them fails again.  In each of
+these cases the script prints one more line right before that of the entry,
+"not again: ...", with the tests that failed in the first run and in no second
+look: a test that fails by chance, or only beside others.  The entries that have
+such a line are named in the report of a check.
+
 With --part K/N, only part K of N of these entries is run, after its own
 control run: of the n entries that the words select (the whole list without
 words), those at positions (K-1)*n//N to K*n//N - 1, counted from 0, in list
@@ -36,14 +49,23 @@ once, and compares the code with that of an earlier commit.
 
 What a line of the output says
     ok        the control passed
-    killed    tests failed, as they should; the first of them are listed
-    SURVIVED  all tests passed, so no test covers the rule.  If the documents
-              describe the behavior, add a test; if they do not, remove the
-              code; if the change does not change behavior, remove the entry
+    killed    tests failed, as they should, and failed again in a second look;
+              the first of these are listed
+    SURVIVED  all tests passed, or none of those that failed did so again, so
+              no test covers the rule.  If the documents describe the behavior,
+              add a test; if they do not, remove the code; if the change does
+              not change behavior, remove the entry
     STALE     the text to change is not in the source exactly once.  The source
               has changed: bring the entry up to date
-    BROKEN    pytest gave no test result.  The change breaks more than a rule,
-              for example the import of the plugin, and so shows nothing
+    BROKEN    pytest gave no test result: a run of all tests ended with another
+              exit code than 0 or 1, or with 1 and no failing test, or, after a
+              run without -n in which tests failed, the second look did.  The
+              change breaks more than a rule, for example the import of the
+              plugin or of a test module, and so shows nothing.  (With -n,
+              pytest-xdist goes on after a test module that it cannot collect
+              and ends with 1; the second look and the run without -n then end
+              with 2.)
+    not again (before the line of an entry) see above
 
 The exit code is 0 if the control passed and every entry that was run was
 killed.
@@ -58,9 +80,13 @@ it on Linux or macOS.
 Keeping the list
     The entries follow the source line by line, so they change with it.  New
     code gets one entry for each rule it keeps: take a check out, drop a
-    condition, use a neighboring value instead of the right one.  Look at the
-    killed entries as well: if nearly all tests fail, the change broke the
-    plugin as a whole rather than one rule.
+    condition, use a neighboring value instead of the right one.  A change
+    that crashes, as by reading an attribute of None, shows nothing of the
+    rule: the crash is what the tests notice.  Look at the killed entries as
+    well: if nearly all tests fail, the change broke the plugin as a whole
+    rather than one rule.  The second look gives the node ids of the tests back
+    to pytest, which runs none of them if it does not find one: no id of a test
+    has " - " in it, where the script cuts a line of pytest's summary.
 
 The runs of the tests get the environment of the script.  Some variables
 change what they do: with FORCE_COLOR or PY_COLORS=1 set, for example, pytest
@@ -69,10 +95,10 @@ is BROKEN while the control passes.  tests/mutation_part.py takes out of its
 environment the variables that are known to change the runs.
 
 The tests run against the copy because PYTHONPATH points to it: Python looks
-there before it looks where "pip install -e ." put the package.  The script checks
-this before the first run.  The workers of the parallel runs import the package
-from the copy as well: pytest-xdist starts them with the search path of the
-process that runs the tests.
+there before it looks where "pip install -e ." put the package.  The workers of
+a run import the package from the copy as well: pytest-xdist starts them with
+the search path of the process that starts them.  The script checks both before
+the first run, the second in workers of a run of the tests.
 
 The plugin is loaded into the run of the tests itself as well.  That run gets
 --no-waves, so that a change shows only in the runs that the tests start
@@ -86,6 +112,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -3198,6 +3225,43 @@ MUTATIONS = [
 ]
 
 
+#: The workers of pytest-xdist over which a run of all tests spreads them.
+WORKERS = 4
+#: What a run of all tests runs.
+TESTS = (str(REPO / "tests"),)
+
+
+class Run(NamedTuple):
+    """What a run of pytest gave."""
+
+    code: int
+    #: The tests that failed, by their node ids, each once, in the order of pytest's summary.
+    failed: list[str]
+    output: str
+
+    @property
+    def passed(self) -> bool:
+        return self.code == 0
+
+    @property
+    def tests_failed(self) -> bool:
+        """Whether the run gave a test result, and tests failed."""
+        return self.code == 1 and bool(self.failed)
+
+
+class Judgement(NamedTuple):
+    """The verdict on an entry, with what the check prints of it."""
+
+    verdict: str
+    detail: str
+    #: The tests on which a kill rests.
+    failed: Sequence[str] = ()
+    #: The end of the output of a run that gave no test result.
+    output: str = ""
+    #: When no test of the first run failed again: those that failed there and in no second look.
+    not_again: Sequence[str] | None = None
+
+
 def main(argv: list[str]) -> int:
     try:
         part, words = _arguments(argv[1:])
@@ -3222,42 +3286,76 @@ def main(argv: list[str]) -> int:
         if not _is_used(control):
             print("the tests would not run against the copy of src/: PYTHONPATH does not come first here")
             return 1
-        code, failed, output = _run_tests(control)
-        if code != 0:
-            print(f"{'FAILED':9} control (no change): the tests do not pass as they are")
+        used, output = _what_workers_import(control)
+        if not used:
+            print("the tests would not run against the copy of src/: the workers of a run with -n do not all import it")
             print(output[-3000:])
             return 1
-        print(f"{'ok':9} control (no change): {_passed(output)} tests passed", flush=True)
+        run = _run_tests(control)
+        if not run.passed:
+            print(f"{'FAILED':9} control (no change): the tests do not pass as they are")
+            print(run.output[-3000:])
+            return 1
+        print(f"{'ok':9} control (no change): {_passed(run.output)} tests passed", flush=True)
 
         for number, mutation in enumerate(selected):
             source = _copy(Path(tmp) / str(number))
             module = source / "pytest_waves" / mutation.file
             text = module.read_text(encoding="utf-8")
             if text.count(mutation.old) != 1:
-                verdict, detail = "STALE", f"the text stands {text.count(mutation.old)} times in {mutation.file}"
+                found = Judgement("STALE", f"the text stands {text.count(mutation.old)} times in {mutation.file}")
             else:
                 module.write_text(text.replace(mutation.old, mutation.new), encoding="utf-8")
-                code, failed, output = _run_tests(source)
-                if code == 0:
-                    verdict, detail = "SURVIVED", "all tests passed"
-                elif code == 1 and failed:
-                    verdict, detail = "killed", f"tests failed: {len(failed)}"
-                else:
-                    verdict, detail = "BROKEN", f"pytest ended with exit code {code} and no test result"
-            counts[verdict] += 1
-            print(f"{verdict:9} {mutation.name}: {detail}")
-            if verdict == "killed":
-                for nodeid in failed[:4]:
-                    print(" " * 12 + nodeid)
-                if len(failed) > 4:
-                    print(" " * 12 + "...")
-            elif verdict == "BROKEN":
-                print(output[-3000:])
+                found = _judge(source)
+            counts[found.verdict] += 1
+            if found.not_again is not None:
+                # Right before the line of the entry: tests/mutation_records.py reads what follows it as its failing tests.
+                names = "; ".join(found.not_again) or "none"
+                print(f"not again: {mutation.name}: failed with -n {WORKERS} and in no second look: {names}")
+            print(f"{found.verdict:9} {mutation.name}: {found.detail}")
+            for nodeid in found.failed[:4]:
+                print(" " * 12 + nodeid)
+            if len(found.failed) > 4:
+                print(" " * 12 + "...")
+            if found.output:
+                print(found.output[-3000:])
             sys.stdout.flush()
             shutil.rmtree(source)
 
     print(", ".join(f"{count} {verdict}" for verdict, count in counts.items()))
     return 0 if counts["killed"] == len(selected) else 1
+
+
+def _judge(source: Path) -> Judgement:
+    """Run the tests against the changed copy in ``source``, look at a kill a second time, and give the verdict."""
+    first = _run_tests(source)
+    if first.passed:
+        return Judgement("SURVIVED", "all tests passed")
+    if not first.tests_failed:
+        return _broken(first)
+    look = _look_again(source, first)
+    if look.tests_failed:
+        return _killed(look)
+    # None of the tests fails alone.  All of them run once more, without the workers beside which they failed.
+    whole = _run_tests(source, workers=0)
+    if whole.passed:
+        return Judgement("SURVIVED", "all tests passed", not_again=first.failed)
+    if not whole.tests_failed:
+        return _broken(whole)._replace(not_again=first.failed)
+    look = _look_again(source, whole)
+    if look.tests_failed:
+        return _killed(look)._replace(not_again=[nodeid for nodeid in first.failed if nodeid not in look.failed])
+    if not look.passed:
+        return _broken(look)._replace(not_again=first.failed)
+    return Judgement("SURVIVED", "all tests passed", not_again=first.failed)
+
+
+def _killed(run: Run) -> Judgement:
+    return Judgement("killed", f"tests failed: {len(run.failed)}", run.failed)
+
+
+def _broken(run: Run) -> Judgement:
+    return Judgement("BROKEN", f"pytest ended with exit code {run.code} and no test result", output=run.output)
 
 
 def _arguments(arguments: list[str]) -> tuple[tuple[int, int] | None, list[str]]:
@@ -3312,17 +3410,67 @@ def _is_used(source: Path) -> bool:
         [sys.executable, "-c", "import pytest_waves.plugin as module; print(module.__file__)"],
         env=_environment(source), capture_output=True, text=True,
     )
-    return done.returncode == 0 and source.resolve() in Path(done.stdout.strip()).resolve().parents
+    return done.returncode == 0 and _is_below(done.stdout, source)
 
 
-def _run_tests(source: Path) -> tuple[int, list[str], str]:
-    """Run the tests against the package in ``source``; return pytest's exit code, the failed tests and the output."""
-    command = [sys.executable, "-m", "pytest", "--no-waves", "-q", "-p", "no:cacheprovider", "--tb=no", "-rfE"]
+#: A plugin for a run of the tests: each worker writes down where it imported the package from.
+PROBE = """
+import pathlib
+
+import pytest_waves.plugin
+
+
+def pytest_configure(config):
+    if hasattr(config, "workerinput"):
+        note = pathlib.Path(__file__).with_name(config.workerinput["workerid"])
+        note.write_text(pytest_waves.plugin.__file__, encoding="utf-8")
+"""
+
+
+def _what_workers_import(source: Path) -> tuple[bool, str]:
+    """Whether every worker of a run of the tests imports the package from ``source``, and what the run showed.
+
+    The run is one of all tests as _run_tests makes it, with the plugin PROBE and a word that selects no test.
+    """
+    directory = source.parent / "probe"
+    directory.mkdir()
+    (directory / "mutation_check_probe.py").write_text(PROBE, encoding="utf-8")
+    environment = _environment(source)
+    environment["PYTHONPATH"] += os.pathsep + str(directory)
     done = subprocess.run(
-        [*command, str(REPO / "tests")], cwd=REPO, env=_environment(source), capture_output=True, text=True
+        [*_pytest(WORKERS), "-p", "mutation_check_probe", "-k", "no_test_has_this_in_its_name", *TESTS],
+        cwd=REPO, env=environment, capture_output=True, text=True,
     )
+    files = {note.name: note.read_text(encoding="utf-8") for note in sorted(directory.glob("gw*"))}
+    used = len(files) == WORKERS and all(_is_below(file, source) for file in files.values())
+    imports = "".join(f"{worker} imported {file}\n" for worker, file in files.items())
+    return used, done.stdout + done.stderr + imports
+
+
+def _is_below(file: str, source: Path) -> bool:
+    return source.resolve() in Path(file.strip()).resolve().parents
+
+
+def _pytest(workers: int) -> list[str]:
+    """The command of a run of the tests: with ``workers`` workers of pytest-xdist, or with 0 in one process."""
+    command = [sys.executable, "-m", "pytest", "--no-waves", "-q", "-p", "no:cacheprovider", "--tb=no", "-rfE"]
+    return command + (["-n", str(workers)] if workers else [])
+
+
+def _run_tests(source: Path, workers: int = WORKERS) -> Run:
+    """Run all tests against the package in ``source``."""
+    return _run([*_pytest(workers), *TESTS], source)
+
+
+def _look_again(source: Path, run: Run) -> Run:
+    """Run the tests that failed in ``run`` once more against the package in ``source``, alone and in one process."""
+    return _run([*_pytest(0), *run.failed], source)
+
+
+def _run(command: list[str], source: Path) -> Run:
+    done = subprocess.run(command, cwd=REPO, env=_environment(source), capture_output=True, text=True)
     failed = re.findall(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", done.stdout, flags=re.M)
-    return done.returncode, failed, done.stdout + done.stderr
+    return Run(done.returncode, list(dict.fromkeys(failed)), done.stdout + done.stderr)
 
 
 def _passed(output: str) -> str:

@@ -25,8 +25,8 @@ RECORD, which it creates if need be:
     which no line of this script has
   * a sample of the machine at the start, every 15 seconds while the part runs,
     and at the line of the control and of each entry
-  * after the line of the control and of each entry, what the samples of that
-    run showed
+  * after the line of the control and of each entry, what the samples of its
+    runs of the tests showed
   * the exit code of the check.
 
 The second form appends its command line and a state alone.  All times are
@@ -169,40 +169,40 @@ signal to the group of the script does not end them, and through ``setpriv
 that a command ends with the script, also when the script is killed.  Each has
 60 seconds: one that has not ended by then is ended with its whole process
 group, waited for 5 seconds more at most, in the same thread (a process that it
-started in a session of its own can hold its output, which is then given up),
-and named "not read: ... did not end within 60 s", so that a command of the
-state takes 65 seconds at most.  A command that is
-started in the moment before its parent-death signal is set can outlive a
-script that is killed in that moment; the signal reaches the command and not
-what that starts (git, pip and df start nothing here); a state in which git
-hangs takes three limits and their waits, 195 seconds at most, since the files
-hidden from git status are not looked for further once the first command of
-them has failed; and under a time limit
-that kills soon after its SIGTERM, as that of this environment (1.5 s), a
-command that hangs leaves the state after cut off, and the second form then
-writes it with "not read" for that command.  Otherwise the state takes about
-half a second, so such a time limit may cut off the state after a cut-off as
-well, which the handler writes after up to a second of ending the processes.  A
-record whose "cut off by signal" line is not followed by that state gets it
-from the second form, which is run before anything else is done, with the
-Python that ran the part (a state that another Python writes differs from the
-state before):
+started in a session of its own can hold its output, which is then given up;
+such a process is not ended, and no state names it), and named "not read: ...
+did not end within 60 s", so that a command of the state takes 65 seconds at
+most.  A command that is started in the moment before its parent-death signal
+is set can outlive a script that is killed in that moment; the signal reaches
+the command and not what that starts (git, pip and df start nothing here); a
+state in which git hangs takes three limits and their waits, 195 seconds, and
+the rest of the state about a second more, since the files hidden from git
+status are not looked for further once the first command of them has failed;
+and under a time limit that kills soon after its SIGTERM, as that of this
+environment (1.5 s), a command that hangs leaves the state after cut off, and
+the second form then writes it with "not read" for that command.  Otherwise the
+state takes about half a second, so such a time limit may cut off the state
+after a cut-off as well, which the handler writes after up to a second of
+ending the processes.  A record whose "cut off by signal" line is not followed
+by that state gets it from the second form, which is run before anything else
+is done, with the Python that ran the part (a state that another Python writes
+differs from the state before):
 
     PYTHON tests/mutation_part.py RECORD --state "after the part was cut off"
 
 The same holds after a kill of the whole group, which writes nothing, and after
 a kill in the moment after the check has ended.  A kill of this script alone
-does not stop the part: the check goes on to the end of the run in progress,
-which is up to one run (6 to 17 minutes for the full suite at the raised
-priority), and then ends and removes its directory.  After every other cut-off
-the check's directory, the one that holds control/, is left in the temporary
-directory, unless the check had ended already, after its last entry.  It is
-removed, when no process of a check is running, before the next part starts,
-since the script does not start beside it.  When a signal or a failure comes,
-the lines of the check that the script has not taken yet, in its queue or still
-in the pipe, are lost; so, when a signal comes right after the line of an
-entry, its failing tests can be lost: the line then has none listed, and
-tests/mutation_records.py does not count it.
+does not stop the part: the check goes on to the end of the control run, or of
+the runs of the entry in progress, two as a rule and four at most (section 6 of
+the plan document says how long they take), and then ends and removes its
+directory.  After every other cut-off the check's directory, the one that holds
+control/, is left in the temporary directory, unless the check had ended
+already, after its last entry.  It is removed, when no process of a check is
+running, before the next part starts, since the script does not start beside
+it.  When a signal or a failure comes, the lines of the check that the script
+has not taken yet, in its queue or still in the pipe, are lost; so, when a
+signal comes right after the line of an entry, its failing tests can be lost:
+the line then has none listed, and tests/mutation_records.py does not count it.
 
 From the command: line until the check has ended, whatever fails in the script,
 also in the thread that samples and in the one that reads the lines of the
@@ -254,8 +254,10 @@ forward and also counts the time for which the machine was suspended.
 
 After the line of the control and of each entry, the script says what the
 samples of that run showed, from the sample at the line before (or at the
-start) to the sample at that line, and "DOES NOT COUNT" with the reasons when
-a sample of the run shows
+start) to the sample at that line, and "DOES NOT COUNT" with the reasons when a
+sample of the run shows one of the following.  For an entry that run is every
+run of the tests that the check made for its line, two as a rule and four at
+most (tests/mutation_check.py): the script does not tell them apart.
 
   * a file that pytest would read as its configuration
   * less than 500 MB free in the temporary directory
