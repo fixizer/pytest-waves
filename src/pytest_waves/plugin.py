@@ -409,19 +409,20 @@ class _Collection:
         check: its tests are not added to the session, so they are neither
         run nor counted.  One whose node id has a report is not collected
         again, since its hooks and warnings would come twice: another object
-        of the node id reported, in this collection (--keep-duplicates,
-        --pyargs) or in an earlier one of the session (decision 25), and the
-        children of the last one that did are taken.  Where the reports of
-        the node id are those of other collectors only, as of the module
-        around a collector to which a plugin gives the module's node id, it
-        counts as one without children (open item 28).  A collector that fails
-        to collect leaves the tests of the group unknown, a configuration
-        error (decision 4); one whose collection is skipped has no children.
-        A collector that failed to collect here stays failed: its failed
-        report is a report of its node id as well, with no children, so it is
-        asked first, and whenever the check reaches it again, at a later end
-        of the collection or in a later collection of the session, the error
-        comes again, without collecting it again.
+        of the collector (_chain) reported, in this collection
+        (--keep-duplicates, --pyargs) or in an earlier one of the session
+        (decision 25), and the children of the last one that did are taken.
+        Where the reports of the node id are those of other collectors only,
+        as of the module around a collector to which a plugin gives the
+        module's node id, it counts as one without children (open item 28).
+        A collector that fails to collect leaves the tests of the group
+        unknown, a configuration error (decision 4); one whose collection is
+        skipped has no children.  A collector that failed to collect here
+        stays failed: its failed report is a report of its node id as well,
+        with no children, so it is asked first, and whenever the check
+        reaches it again, at a later end of the collection or in a later
+        collection of the session, the error comes again, without collecting
+        it again.
         """
         if collector in self._failed:
             raise pytest.UsageError(self._failed[collector])
@@ -587,17 +588,19 @@ class _Controller:
         self._config.hook.pytest_collectreport(report=pytest.CollectReport(worker, "failed", message, []))
 
 
-def _chain(collector: pytest.Collector) -> list[object]:
+def _chain(collector: pytest.Collector) -> list[tuple[str, ...]]:
     """What tells a collector from the others with its node id: the type of its file, and the type and the name of each
-    collector below the file down to it.
+    collector below the file down to it, or below the session where no file is above it.
 
     Two objects of one file can have other directories above them, and
     another name: with --pyargs, where one argument is the name of the module
-    and another its path.
+    and another its path.  The types are compared by their names: a hook that
+    has the class of its collector in its body makes a new type at each call.
     """
     nodes = collector.listchain()
-    file = next((place for place, node in enumerate(nodes) if isinstance(node, pytest.File)), 0)
-    return [type(nodes[file]), *((type(node), node.name) for node in nodes[file + 1 :])]
+    nodes = nodes[next((place for place, node in enumerate(nodes) if isinstance(node, pytest.File)), 0) :]
+    names = ["", *(node.name for node in nodes[1:])]  # not the name of the file
+    return [(type(node).__module__, type(node).__qualname__, name) for node, name in zip(nodes, names)]
 
 
 def _attribute(group: Group, skip: dict[str, object] | None) -> dict[str, object]:

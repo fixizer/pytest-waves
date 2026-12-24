@@ -225,9 +225,10 @@ def _file_key(item: pytest.Item) -> str:
     return above if item.nodeid.startswith(f"{above}::") else item.nodeid.split("::", 1)[0]
 
 
-def _outermost(item: pytest.Item, kind: type[pytest.File]) -> pytest.File | None:
-    """The collector of this kind above the test that has none above it: a plugin can make a pytest.Module in a module."""
-    return next((node for node in item.listchain() if isinstance(node, kind)), None)
+def _outermost(node: pytest.Item | pytest.Collector, kind: type[pytest.File]) -> pytest.File | None:
+    """The first collector of this kind on the way down to the node, itself included: a plugin can make a pytest.Module in
+    a module."""
+    return next((one for one in node.listchain() if isinstance(one, kind)), None)
 
 
 def _stops(item: pytest.Item) -> bool:
@@ -337,7 +338,12 @@ def _module_asks(module: pytest.Module, collection: Collection) -> bool:
     """Whether the module, a test directly in it or a class directly in it asks for a group keyed by the module.
 
     That is read without collecting: a class shows its markers, its bases'
-    included, once its node's object is read, which runs no hook.
+    included, once its node's object is read, which runs no hook.  Where that
+    fails or skips, the class has the markers that its node has, and the run
+    goes on as without pytest-waves: a wrong marker, as with
+    pytestmark = "slow", is an error where the class is collected, by pytest
+    or for the check, and a class that a plugin makes can have a name that its
+    module does not have.
     """
     if _asks(module, ("module", "class")):
         return True
@@ -345,7 +351,10 @@ def _module_asks(module: pytest.Module, collection: Collection) -> bool:
         if isinstance(child, pytest.Item) and _asks(child, ("module", "class")):
             return True
         if isinstance(child, pytest.Class):
-            _ = child.obj
+            try:
+                _ = child.obj
+            except (Exception, pytest.skip.Exception, pytest.fail.Exception):
+                child.__dict__.pop("_obj", None)  # pytest keeps the object first, and would not read its markers again
             if _asks(child, ("module",)):
                 return True
     return False
@@ -411,28 +420,36 @@ def _partial(config: pytest.Config, group: Group, tests: list[pytest.Item]) -> s
 def _command(config: pytest.Config, group: Group, test: pytest.Item) -> str:
     """The command that runs the whole group, as the user would type it in the directory of this run.
 
-    Its argument is the path of the file of the test, from the directory of
+    Its argument is the path of the file of the group, from the directory of
     the run: a node id is relative to the root directory.  Where pytest does
     not take that path, the command is one for the directory of the file:
     there the name of the file is enough, and where pytest does not take the
     name either, the directory is what it takes.  For a group by class, and
     for a pytest.Module that a plugin makes in a file of its own, the names of
-    the collectors below the file follow, by which pytest looks for them.  A
-    class that a plugin makes with no file above it is run by the path of its
-    directory, after which pytest takes no names.
+    the collectors below the file follow, by which pytest looks for them.
+    They are left out where they would not run the whole group: where pytest
+    does not find it by them, and where a plugin gives the class or that
+    module, or a collector around it in the file, the node id of what is
+    around that, since other collectors in there can then have the node id of
+    the group as well.  A class that a plugin makes with no file above it is
+    run by the path of its directory, after which pytest takes no names.
     """
-    file = _outermost(test, pytest.File)
-    above = file or test.getparent(pytest.Directory) or test.session
+    collector = test.getparent(pytest.Class) if group.kind == "class" else _outermost(test, pytest.Module)
+    file = _outermost(collector, pytest.File)  # not that of the test: a class that a plugin makes can have files in it
+    above = file or collector.getparent(pytest.Directory) or test.session
     argument, directory, note = _argument(_from_run(config, above.path)), "", ""
     if argument is None:
         argument, directory = _argument(above.path.name), f" in the directory '{_from_run(config, above.path.parent)}'"
         note = ' (pytest takes no path with "[" or "::" as an argument)'
-    collector = test.getparent(pytest.Class) if group.kind == "class" else _outermost(test, pytest.Module)
-    # A module to which a plugin gives the node id of the file is one group with every other module that has it.
-    names = [node.name for node in collector.listchain()[len(above.listchain()) :]] if group.key != above.nodeid else []
-    if file is None or argument is None or _cut([argument, *names]) != [argument, *names]:
+    if group.kind == "module" and group.key == above.nodeid:
+        # Every module to which a plugin gives the node id of the file is in one group, which the path alone runs.
+        collector = above
+    chain = collector.listchain()[len(above.listchain()) - 1 :]
+    parts = [argument, *(node.name for node in chain[1:])]
+    shared = len({node.nodeid for node in chain}) < len(chain)
+    if file is None or argument is None or shared or _cut(parts) != parts:
         return f"pytest {argument or '.'}{directory}, which runs the other tests there as well{note}"
-    return f"pytest {'::'.join([argument, *names])}{directory}{note}"
+    return f"pytest {'::'.join(parts)}{directory}{note}"
 
 
 def _cut(parts: list[str]) -> list[str]:
