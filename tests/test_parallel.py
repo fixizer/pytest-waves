@@ -1273,6 +1273,38 @@ WITHOUT_A_CRASH_ITEM = [
         )
         for phase, outcome in [("call", "failed"), ("setup", "error"), ("teardown", "passed, error")]
     ),
+    # The same for a named group, whose tests can be in several files: test_stopped is in another file than the test that
+    # stopped the group.
+    pytest.param(
+        {
+            "conftest": END_THE_WORKER_OF_STOPPED,
+            "test_0": """
+                import pytest
+
+                pytestmark = [pytest.mark.wave("a"), pytest.mark.wave_group("chain", stop_on_failure=True)]
+
+
+                def test_fail():
+                    assert False
+            """,
+            "test_1": """
+                import pytest
+
+                pytestmark = [pytest.mark.wave("a"), pytest.mark.wave_group("chain", stop_on_failure=True)]
+
+
+                def test_stopped():
+                    pass
+
+
+                def test_after():
+                    pass
+            """,
+        },
+        "test_1.py::test_stopped",
+        {"test_0.py::test_fail": "failed", "test_1.py::test_stopped": "skipped"},
+        id="handling a test that the stop of its group skips, in another file than the test that failed",
+    ),
     # test_1 stops its group.  The worker skips test_2 and gets the error of the module's teardown in
     # its teardown, then goes down after the reports of test_2 and before its completion event.  The
     # first failure of the group stays test_1, so test_2, which never ran, is no crash item although
@@ -1435,7 +1467,8 @@ def test_worker_that_goes_down_before_the_first_test_or_after_the_last_one_gets_
 
 
 #: Groups in which test_fail fails and the worker then goes down in a test of the same group.
-#: In the last one, it goes down in the group of the same name in the next wave instead, which is another group.
+#: In the last two, it goes down in the group of the same name, or of the same module, in the next wave instead, which is
+#: another group.
 CRASH_AFTER_A_FAILURE = [
     # test_fail stops its group, and its worker goes down in the teardown of test_fail, after the
     # report of its failure.  test_fail was running, so it is the crash item.  test_pass comes first,
@@ -1515,6 +1548,29 @@ CRASH_AFTER_A_FAILURE = [
         "test_1.py::test_crash",
         {"test_1.py::test_fail": "failed", "test_1.py::test_crash": "failed"},
         id="in the group of the same name in the next wave",
+    ),
+    # The same with the group of the module, whose tests are a group in each wave as well.
+    pytest.param(
+        """
+        import os
+
+        import pytest
+
+        pytestmark = pytest.mark.wave_group(by="module", stop_on_failure=True)
+
+
+        @pytest.mark.wave("a")
+        def test_fail():
+            assert False
+
+
+        @pytest.mark.wave("b")
+        def test_crash():
+            os._exit(1)
+        """,
+        "test_1.py::test_crash",
+        {"test_1.py::test_fail": "failed", "test_1.py::test_crash": "failed"},
+        id="in the group of the same module in the next wave",
     ),
 ]
 
@@ -1624,6 +1680,41 @@ def test_worker_crash_in_a_named_group_after_the_module_of_that_name_stopped_fai
     # One worker runs the module's group and then the group named "test_m.py", which has the same key and stops at its
     # first failure as well.  The stop of the module's group does not reach it: test_crash runs, so it is the crash
     # item when it ends its worker, and no error is reported for the worker.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_m.py::test_1": "failed", "test_m.py::test_crash": "failed"}
+    assert result.collection_errors == []
+    result.stdout.fnmatch_lines(["*worker 'gw0' crashed while running 'test_m.py::test_crash'*"])
+
+
+def test_worker_crash_in_a_module_that_does_not_stop_beside_a_group_of_its_name_that_does_fails_the_test_it_was_running(
+    pytester, run
+):
+    pytester.makeini("[pytest]\nwaves = main\nwaves_default = main\n")
+    pytester.makepyfile(
+        test_m="""
+            import os
+
+            import pytest
+
+
+            def test_1():
+                assert False
+
+
+            def test_crash():
+                os._exit(1)
+
+
+            @pytest.mark.wave_group("test_m.py", stop_on_failure=True)
+            def test_3():
+                pass
+        """
+    )
+
+    result = run("-n", "1")
+
+    # The module's group does not stop, so test_crash runs after the failure of test_1 and is the crash item.  That the group
+    # named "test_m.py", which has the same key, stops at its first failure changes nothing for it.
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {"test_m.py::test_1": "failed", "test_m.py::test_crash": "failed"}
     assert result.collection_errors == []
@@ -2223,6 +2314,12 @@ def test_failed_send_to_a_worker_that_has_gone_down_is_taken_for_its_going_down(
             ["--no-waves"],
             "pytest_runtest_call",
             id="turned off, a test running",
+        ),
+        pytest.param(
+            "[pytest]\nwaves = a\nwaves_default = a\n",
+            ["--no-waves", "--max-worker-restart", "2"],
+            "pytest_runtest_call",
+            id="turned off, a test running, with --max-worker-restart",
         ),
     ],
 )

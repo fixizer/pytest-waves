@@ -367,9 +367,10 @@ class _Collection:
 
     It keeps a copy of the children of each collector's report with the
     collector itself, from its last report.  Node ids do not tell collectors
-    apart: a module's DoctestModule has the module's node id, and with
+    apart: a module's DoctestModule has the module's node id, with
     --keep-duplicates pytest can make two Module objects of one file, or
-    collect one twice, with new children each time.  The copy is kept for
+    collect one twice, with new children each time, and with --pyargs it
+    makes two for the name of a module and its path.  The copy is kept for
     the session (decision 25): a plugin can make a session collect more than
     once, each time with new collector objects below the session, and the
     reports of an earlier collection count like those of the one that ends.
@@ -408,25 +409,30 @@ class _Collection:
         check: its tests are not added to the session, so they are neither
         run nor counted.  One whose node id has a report is not collected
         again, since its hooks and warnings would come twice: another object
-        of the node id reported, in this collection (--keep-duplicates) or
-        in an earlier collection of the session (decision 25).  A collector
-        that fails to collect leaves the tests of the group unknown, a
-        configuration error (decision 4); one whose collection is skipped has
-        no children.  A collector that failed to collect here stays failed:
-        its failed report is a report of its node id as well, with no
-        children, so it is asked first, and whenever the check reaches it
-        again, at a later end of the collection or in a later collection of
-        the session, the error comes again, without collecting it again.
+        of the node id reported, in this collection (--keep-duplicates,
+        --pyargs) or in an earlier one of the session (decision 25), and the
+        children of the last one that did are taken.  Where the reports of
+        the node id are those of other collectors only, as of the module
+        around a collector to which a plugin gives the module's node id, it
+        counts as one without children (open item 28).  A collector that fails
+        to collect leaves the tests of the group unknown, a configuration
+        error (decision 4); one whose collection is skipped has no children.
+        A collector that failed to collect here stays failed: its failed
+        report is a report of its node id as well, with no children, so it is
+        asked first, and whenever the check reaches it again, at a later end
+        of the collection or in a later collection of the session, the error
+        comes again, without collecting it again.
         """
         if collector in self._failed:
             raise pytest.UsageError(self._failed[collector])
         if collector in self._children:
             return self._children[collector]
         if collector.nodeid in self._reported:
-            return []
+            same = [other for other in self._reported[collector.nodeid] if _chain(other) == _chain(collector)]
+            return self.children(same[-1]) if same else []
         report = collect_one_node(collector)
         if report.failed:
-            lines = str(report.longrepr).strip().splitlines()  # none for a failure without a text
+            lines = report.longreprtext.splitlines()  # none for a failure without a text
             self._failed[collector] = (
                 f"{collector.nodeid}: collected to find the tests of a group that allows no partial selection, "
                 "and it failed to collect" + (f": {lines[-1]}" if lines else "")
@@ -579,6 +585,19 @@ class _Controller:
         worker = node.workerinput["workerid"]
         message = f"worker {worker} went down with no test running on it: {error}"
         self._config.hook.pytest_collectreport(report=pytest.CollectReport(worker, "failed", message, []))
+
+
+def _chain(collector: pytest.Collector) -> list[object]:
+    """What tells a collector from the others with its node id: the type of its file, and the type and the name of each
+    collector below the file down to it.
+
+    Two objects of one file can have other directories above them, and
+    another name: with --pyargs, where one argument is the name of the module
+    and another its path.
+    """
+    nodes = collector.listchain()
+    file = next((place for place, node in enumerate(nodes) if isinstance(node, pytest.File)), 0)
+    return [type(nodes[file]), *((type(node), node.name) for node in nodes[file + 1 :])]
 
 
 def _attribute(group: Group, skip: dict[str, object] | None) -> dict[str, object]:

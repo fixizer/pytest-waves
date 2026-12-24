@@ -251,11 +251,11 @@ def test_reason_names_the_first_failure_of_the_group_also_after_a_later_one(pyte
                 raise RuntimeError("teardown of the module")
 
 
-            def test_1(resource):
+            def test_second_by_name(resource):
                 assert False
 
 
-            def test_2():
+            def test_first_by_name():
                 pass
         """,
         test_m2=f"""
@@ -271,16 +271,15 @@ def test_reason_names_the_first_failure_of_the_group_also_after_a_later_one(pyte
 
     result = run()
 
-    # test_1 stops the group.  The fixture of its module is torn down when the run leaves the
-    # module, in the teardown of test_2, which the stop skipped, and that error is a failure of the
-    # group as well.  The first failure stays the one that the reasons name.
-    first = stopped("chain", "test_m1.py::test_1", "named group")
-    assert result.outcomes == {
-        "test_m1.py::test_1": "failed",
-        "test_m1.py::test_2": "skipped, error",
-        "test_m2.py::test_3": "skipped",
-    }
-    assert result.skip_reasons == {"test_m1.py::test_2": first, "test_m2.py::test_3": first}
+    # test_second_by_name stops the group.  The fixture of its module is torn down when the run leaves the module, in the
+    # teardown of test_first_by_name, which the stop skipped, and that error is a failure of the group as well.  The first
+    # failure stays the one that the reasons and the attribute of the reports name.
+    failed, skipped, other = "test_m1.py::test_second_by_name", "test_m1.py::test_first_by_name", "test_m2.py::test_3"
+    assert result.outcomes == {failed: "failed", skipped: "skipped, error", other: "skipped"}
+    first = stopped("chain", failed, "named group")
+    assert result.skip_reasons == {skipped: first, other: first}
+    causes = {test: result.attributes[test, "setup"]["skip"]["cause"]["test"] for test in (skipped, other)}
+    assert causes == {skipped: failed, other: failed}
 
 
 @pytest.mark.parametrize("first, outcome", [('pytest.skip("not now")', "skipped"), ('pytest.xfail("known")', "xfailed")])
@@ -400,6 +399,38 @@ def test_stop_does_not_reach_a_group_of_another_kind_with_the_same_key(pytester,
         "test_a.py::test_3": "passed",
     }
     assert result.skip_reasons == {"test_a.py::test_2": stopped("test_a.py", "test_a.py::test_1")}
+
+
+def test_group_that_does_not_stop_goes_on_beside_a_group_of_another_kind_with_its_key_that_stops(pytester, run):
+    pytester.makeini("[pytest]\nwaves = main\nwaves_default = main\n")
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            def test_1():
+                assert False
+
+
+            def test_2():
+                pass
+
+
+            @pytest.mark.wave_group("test_a.py", stop_on_failure=True)
+            def test_3():
+                pass
+        """
+    )
+
+    result = run()
+
+    # Only the group named "test_a.py" stops at its first failure, and it has none.  The module's group, which has the same key
+    # and the failure of test_1, goes on.
+    assert result.outcomes == {
+        "test_a.py::test_1": "failed",
+        "test_a.py::test_2": "passed",
+        "test_a.py::test_3": "passed",
+    }
 
 
 def test_test_of_a_blocked_wave_keeps_the_block_as_its_reason_when_its_group_has_stopped(pytester, run):

@@ -12,7 +12,7 @@ as well asks for both ways:
 
 Section 7 of the architecture says from which stage on a set of tests runs
 both ways.  The tests that run only in parallel are in test_parallel.py and
-test_channel.py, and they pass ``-n`` themselves.
+test_channel.py, and a few in test_reruns.py; they pass ``-n`` themselves.
 
 The parallel runs need pytest-xdist (CLAUDE.md says how to set it up).  Its
 controller runs here, in the test process, and starts the workers as

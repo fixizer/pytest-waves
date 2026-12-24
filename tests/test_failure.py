@@ -102,6 +102,9 @@ def test_failed_wave_blocks_the_later_waves(pytester, run, first_wave):
         T3: f"wave 'b' is blocked: wave {first_wave!r} failed",
         T4: f"wave 'c' is blocked: wave {first_wave!r} failed",
     }
+    # So does the cause in report.waves.
+    skip = {"kind": "blocked", "cause": {"wave": first_wave, "group": None, "test": None}}
+    assert [result.attributes[test, "setup"]["skip"] for test in (T3, T4)] == [skip, skip]
     # A blocked test is skipped before its fixtures are set up.
     assert not (pytester.path / "fixture_ran").exists()
 

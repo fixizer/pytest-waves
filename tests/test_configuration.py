@@ -22,6 +22,7 @@ NOTHING = """
     [pytest]
 """
 MISTYPED = "[pytest]\nwaves = install web\nwaves_default = wbe\n"
+MISTYPED_CONTINUE = "[pytest]\nwaves = install web\nwaves_default = web\nwaves_continue_on_failure = web wbe\n"
 PLAIN = """
     def test_one():
         pass
@@ -74,8 +75,9 @@ UNDECLARED_WAVE = {
     "waves_default that no test needs": (MISTYPED, marked('wave("web")'), ["waves_default", "'wbe'"]),
     "waves_default without a selected test": (MISTYPED + "addopts = -k nothing\n", PLAIN, ["waves_default", "'wbe'"]),
     "waves_default without waves": ("[pytest]\nwaves_default = web\n", PLAIN, ["waves_default", "'web'"]),
-    "waves_continue_on_failure": (
-        "[pytest]\nwaves = install web\nwaves_default = web\nwaves_continue_on_failure = web wbe\n",
+    "waves_continue_on_failure": (MISTYPED_CONTINUE, PLAIN, ["waves_continue_on_failure", "'wbe'"]),
+    "waves_continue_on_failure without a selected test": (
+        MISTYPED_CONTINUE + "addopts = -k nothing\n",
         PLAIN,
         ["waves_continue_on_failure", "'wbe'"],
     ),
@@ -117,7 +119,10 @@ WRONG_FORM = {
         'wave_group("database", by="class", stop_on_failure=True)',
         # None is a value that the README does not show, not another way to leave the keyword out.
         "wave_group(by=None)",
+        "wave_group(by=None, stop_on_failure=True)",
         'wave_group("database", stop_on_failure=None)',
+        'wave_group(by="module", stop_on_failure=None)',
+        'wave_group(by="class", stop_on_failure=None)',
         'wave_group(by="function", stop_on_failure=None)',
     ]
 }

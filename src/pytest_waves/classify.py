@@ -411,23 +411,38 @@ def _partial(config: pytest.Config, group: Group, tests: list[pytest.Item]) -> s
 def _command(config: pytest.Config, group: Group, test: pytest.Item) -> str:
     """The command that runs the whole group, as the user would type it in the directory of this run.
 
-    Its argument is the path of the module, and for a group by class the rest
-    of the node id of the class.  The path is that of the file of the test,
-    from the directory of the run: a node id is relative to the root
-    directory.  Where pytest does not take that path, the command is one for
-    the directory of the file: there the name of the file is enough, and where
-    pytest does not take the name either, the directory is what it takes.
+    Its argument is the path of the file of the test, from the directory of
+    the run: a node id is relative to the root directory.  Where pytest does
+    not take that path, the command is one for the directory of the file:
+    there the name of the file is enough, and where pytest does not take the
+    name either, the directory is what it takes.  For a group by class, and
+    for a pytest.Module that a plugin makes in a file of its own, the names of
+    the collectors below the file follow, by which pytest looks for them.  A
+    class that a plugin makes with no file above it is run by the path of its
+    directory, after which pytest takes no names.
     """
-    path, name = _argument(_from_run(config, test.path)), _argument(test.path.name)
-    in_file = group.key.removeprefix(_outermost(test, pytest.File).nodeid)
-    if path is not None:
-        return f"pytest {path}{in_file}"
-    directory = _from_run(config, test.path.parent)
-    if name is not None:
-        command = f"pytest {name}{in_file} in the directory '{directory}'"
-    else:
-        command = f"pytest . in the directory '{directory}', which runs the other tests there as well"
-    return f'{command} (pytest takes no path with "[" or "::" as an argument)'
+    file = _outermost(test, pytest.File)
+    above = file or test.getparent(pytest.Directory) or test.session
+    argument, directory, note = _argument(_from_run(config, above.path)), "", ""
+    if argument is None:
+        argument, directory = _argument(above.path.name), f" in the directory '{_from_run(config, above.path.parent)}'"
+        note = ' (pytest takes no path with "[" or "::" as an argument)'
+    collector = test.getparent(pytest.Class) if group.kind == "class" else _outermost(test, pytest.Module)
+    # A module to which a plugin gives the node id of the file is one group with every other module that has it.
+    names = [node.name for node in collector.listchain()[len(above.listchain()) :]] if group.key != above.nodeid else []
+    if file is None or argument is None or _cut([argument, *names]) != [argument, *names]:
+        return f"pytest {argument or '.'}{directory}, which runs the other tests there as well{note}"
+    return f"pytest {'::'.join([argument, *names])}{directory}{note}"
+
+
+def _cut(parts: list[str]) -> list[str]:
+    """What pytest makes of an argument that joins these parts: it cuts it at each "::" up to the first "[".
+
+    It finds a collector only where it gets the names back as they are.
+    """
+    before, bracket, after = "::".join(parts).partition("[")
+    *first, last = before.split("::")
+    return [*first, last + bracket + after]
 
 
 def _argument(path: str) -> str | None:

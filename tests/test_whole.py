@@ -11,7 +11,7 @@ well, and their errors count.  The check is made only on a whole collection.
 The tests run in both ways of running (BOTH), except those of a collection
 that is not whole that compare with what pytest does in a sequential run,
 and those with a plugin that ends a collection more than once, by collecting
-again or by calling pytest_collection_finish once more: a worker would send
+again or by calling pytest_collection_finish again: a worker would send
 its test list again, which the scheduler does not expect (open item 26).
 The case that one worker alone finds is in test_parallel.py, and so is a
 parallel run in which collection errors reach the limit of -x or --maxfail
@@ -36,12 +36,14 @@ be taken for a partial one and a partial one can pass; and a class that
 failed to collect for the check in an earlier collection only, which stays
 failed where a later collection collects it); and the limits of the path in
 the error (another drive, a path that the shell would split, a chdir worker
-of pytest-xdist; decision 22).
+of pytest-xdist; decision 22) and of its command, which can find another
+configuration than the run (open item 28).
 """
 from __future__ import annotations
 
 import os
 import pathlib
+import posixpath
 import sys
 import textwrap
 
@@ -793,7 +795,7 @@ def test_error_says_how_to_run_a_nested_class_from_the_directory_of_the_run(pyte
     )
     key = "sub/test_s.py::TestOuter::TestInner"
 
-    # The path of the module from the directory of the run, and the rest of the node id of the class.
+    # The path of the module from the directory of the run, and the names of the two classes.
     assert_error(run(f"{key}::test_1"), left_out(key, [f"{key}::test_2"], key))
     monkeypatch.chdir(sub)
     result = run("test_s.py::TestOuter::TestInner::test_1")
@@ -819,7 +821,7 @@ def test_error_says_how_to_run_a_class_whose_test_has_colons_in_its_id(pytester,
         )
     )
 
-    # The class comes from the key of the group, not from the node id of the test left out.
+    # The name is that of the class, not a part of the node id of the test left out.
     key = "test_m.py::TestK"
     assert_error(run(f"{key}::test_1"), left_out(key, [f"{key}::test_p[a::b]"], key))
 
@@ -842,7 +844,10 @@ def test_path_in_the_error_is_that_of_the_file_also_outside_the_root_directory(p
 #: pytest takes.  Windows allows no ":" in a name, so the cases with "::" are not defined there.
 NO_ARGUMENT = {
     "a directory with a bracket": ("a[1]/test_p.py", "a[1]", "test_p.py"),
+    "a directory with a bracket above another one": ("a[1]/sub/test_p.py", "a[1]/sub", "test_p.py"),
     "a file with a bracket": ("sub/test_x[1].py", "sub", "."),
+    "a file with a bracket in the directory of the run": ("test_x[1].py", ".", "."),
+    "a directory with a bracket and a file with a hyphen first": ("a[1]/-p_test.py", "a[1]", "./-p_test.py"),
     "a directory with a bracket and a file with an @ first": ("a[1]/@p_test.py", "a[1]", "./@p_test.py"),
 }
 if os.name != "nt":
@@ -850,6 +855,21 @@ if os.name != "nt":
         "a directory with colons": ("api::v1/test_p.py", "api::v1", "test_p.py"),
         "a file with colons": ("sub/test_x::y.py", "sub", "."),
     }
+
+
+#: What the error says after a command for another directory.
+NOTE = '(pytest takes no path with "[" or "::" as an argument)'
+
+
+def two_tests(by: str) -> tuple[str, str]:
+    """A test module with one group of two tests that allows no partial selection, and what the argument for the group has
+    after the path of the module: nothing, or the names of a class and of the one nested in it that is the group."""
+    if by == "module":
+        return module(functions("test_1", "test_2")), ""
+    inner = '@pytest.mark.wave_group(by="class", no_partial_selection=True)\nclass TestInner:\n' + textwrap.indent(
+        "def test_1(self):\n    pass\n\ndef test_2(self):\n    pass\n", "    "
+    )
+    return module("class TestOuter:\n" + textwrap.indent(inner, "    "), asks=""), "::TestOuter::TestInner"
 
 
 @BOTH
@@ -860,25 +880,20 @@ def test_error_gives_a_command_for_another_directory_where_pytest_takes_no_path_
 ):
     path, directory, argument = NO_ARGUMENT[case]
     pytester.makeini(INI)
-    if by == "module":
-        source, key = module(functions("test_1", "test_2")), path
-    else:
-        tests = "    def test_1(self):\n        pass\n\n    def test_2(self):\n        pass\n"
-        source = module(f'@pytest.mark.wave_group(by="class", no_partial_selection=True)\nclass TestK:\n{tests}', asks="")
-        key = f"{path}::TestK"
-        argument += "::TestK" if argument != "." else ""
+    source, below = two_tests(by)
+    key = path + below
+    argument += below if argument != "." else ""
     file = pytester.path / path
-    file.parent.mkdir()
+    file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(source)
     (file.parent / "test_other.py").write_text(functions("test_o"))
     others = ", which runs the other tests there as well" if argument == "." else ""
-    note = '(pytest takes no path with "[" or "::" as an argument)'
 
-    command = f"{argument} in the directory '{directory}'{others} {note}"
+    command = f"{argument} in the directory '{directory}'{others} {NOTE}"
     assert_error(run("-k", "test_1"), left_out(key, [f"{key}::test_2"], command))
     # The directory is given from the directory of the run, not from the root directory.
     monkeypatch.chdir(pytester.mkdir("elsewhere"))
-    command = f"{argument} in the directory '../{directory}'{others} {note}"
+    command = f"{argument} in the directory '{posixpath.normpath(f'../{directory}')}'{others} {NOTE}"
     assert_error(run("-k", "test_1", ".."), left_out(key, [f"{key}::test_2"], command))
     # In that directory, the command runs the whole group, and with the directory as its argument the other tests there.
     monkeypatch.chdir(file.parent)
@@ -887,29 +902,316 @@ def test_error_gives_a_command_for_another_directory_where_pytest_takes_no_path_
     assert {f"{key}::test_1", f"{key}::test_2"} <= set(result.outcomes)
 
 
+#: Files whose path pytest takes from the directory of the run, that directory, and the path in the argument.
+ARGUMENT = {
+    # From there, the path has no "[".
+    "below a directory with a bracket": ("a[1]/test_p.py", "a[1]/sub", "../test_p.py"),
+    # pytest reads an argument that begins with "-" as options, and one that begins with "@" as a file of arguments.
+    "a directory with a hyphen first": ("-x/test_p.py", ".", "./-x/test_p.py"),
+    "a file with a hyphen first": ("-p_test.py", ".", "./-p_test.py"),
+    "a directory with an @ first": ("@scope/test_p.py", ".", "./@scope/test_p.py"),
+    # Only a "[" and two colons together make a path no argument.
+    "a directory with a closing bracket": ("a]/test_p.py", ".", "a]/test_p.py"),
+}
+if os.name != "nt":
+    ARGUMENT["a directory with one colon"] = ("a:1/test_p.py", ".", "a:1/test_p.py")
+
+
 @BOTH
-@pytest.mark.parametrize(
-    "path, directory, argument",
-    [
-        # From the directory of the run, the path has no "[".
-        pytest.param("a[1]/test_p.py", "a[1]/sub", "../test_p.py", id="below a directory with a bracket"),
-        # pytest reads an argument that begins with "-" as options, and one that begins with "@" as a file of arguments.
-        pytest.param("-x/test_p.py", ".", "./-x/test_p.py", id="a directory with a hyphen first"),
-        pytest.param("@scope/test_p.py", ".", "./@scope/test_p.py", id="a directory with an @ first"),
-    ],
-)
-def test_path_in_the_error_is_one_that_pytest_takes_in_the_directory_of_the_run(
-    pytester, run, monkeypatch, path, directory, argument
-):
+@pytest.mark.parametrize("by", ["module", "class"])
+@pytest.mark.parametrize("case", list(ARGUMENT))
+def test_path_in_the_error_is_one_that_pytest_takes_in_the_directory_of_the_run(pytester, run, monkeypatch, case, by):
+    path, directory, argument = ARGUMENT[case]
     pytester.makeini(INI)
-    (pytester.path / path).parent.mkdir()
-    (pytester.path / path).write_text(module(functions("test_1", "test_2")))
+    source, below = two_tests(by)
+    (pytester.path / path).parent.mkdir(exist_ok=True)
+    (pytester.path / path).write_text(source)
     (pytester.path / directory).mkdir(exist_ok=True)
     monkeypatch.chdir(pytester.path / directory)
 
     result = run("-k", "test_1", *([] if directory == "." else [".."]))
-    assert_error(result, left_out(path, [f"{path}::test_2"], argument))
-    assert_passed(run(argument), 2)
+    assert_error(result, left_out(path + below, [f"{path}{below}::test_2"], argument + below))
+    assert_passed(run(argument + below), 2)
+
+
+#: A plugin that collects the classes in the dict that a function returns whose name begins with "around_".
+AROUND = """
+import types
+
+import pytest
+
+
+class Around(pytest.Collector):
+    def collect(self):
+        for name in vars(self.obj):
+            yield pytest.Class.from_parent(self, name=name)
+
+
+def pytest_pycollect_makeitem(collector, name, obj):
+    if name.startswith("around_"):
+        around = Around.from_parent(collector, name=name)
+        around.obj = types.SimpleNamespace(**obj())
+        return around
+"""
+
+#: The names of a class, last, and of what is around it in the module, and whether pytest finds the class by them: it cuts an
+#: argument at each "::" up to its first "[".  A name that begins with "around_" is that of a collector of the plugin, the
+#: others are names of classes.
+NAMES = {
+    "a bracket in the outer class": (["TestK[1]", "TestInner"], False),
+    "a bracket alone two classes above": (["Test[K", "TestMiddle", "TestInner"], False),
+    "a bracket in a collector of a plugin": (["around_[1]", "TestInner"], False),
+    "colons in the outer class": (["Test::K", "TestInner"], False),
+    "colons two classes above": (["Test::K", "TestMiddle", "TestInner"], False),
+    "colons in a collector of a plugin": (["around_::x", "TestInner"], False),
+    "colons in the class": (["TestK", "Test::Inner"], False),
+    "a bracket in the class": (["TestK", "TestInner[1]"], True),
+    "a bracket and then colons in the class": (["TestK", "TestInner[a::b]"], True),
+    "one colon in the outer class": (["Test:K", "TestInner"], True),
+    # pytest cuts ":::" after its first two colons.
+    "one colon at the end of the outer class": (["TestK:", "TestInner"], False),
+}
+
+
+@BOTH
+@pytest.mark.parametrize(
+    "case, directory",
+    [(case, "sub") for case in NAMES] + [("a bracket in the outer class", "a[1]"), ("a bracket in the class", "a[1]")],
+)
+def test_error_names_the_class_only_where_pytest_finds_it_by_its_names(pytester, run, monkeypatch, case, directory):
+    names, found = NAMES[case]
+    pytester.makeini(INI)
+    pytester.makeconftest(AROUND)
+    (pytester.mkdir(directory) / "test_p.py").write_text(
+        module(
+            f"""
+            class Methods:
+                def test_1(self):
+                    pass
+
+                def test_2(self):
+                    pass
+
+
+            # pytest takes the name of a class from what is around it, not from the class.
+            *around, name = {names!r}
+            made = pytest.mark.wave_group(by="class", no_partial_selection=True)(type("Made", (Methods,), {{}}))
+            for outer in reversed(around):
+                inside = {{name: made}}
+                made = (lambda inside=inside: inside) if outer.startswith("around_") else type("Made", (), inside)
+                name = outer
+            globals()[name] = made
+
+
+            def test_other():
+                pass
+            """,
+            asks="",
+        )
+    )
+    key = "::".join([f"{directory}/test_p.py", *names])
+    argument = "::".join(["test_p.py", *names]) if found else "test_p.py"
+    others = "" if found else ", which runs the other tests there as well"
+    if directory == "sub":
+        command = f"sub/{argument}{others}"
+    else:
+        command = f"{argument} in the directory '{directory}'{others} {NOTE}"
+
+    # The key of the group has the names as they are.
+    assert_error(run("-k", "test_1"), left_out(key, [f"{key}::test_2"], command))
+    monkeypatch.chdir(pytester.path / directory)
+    result = run(argument)
+    assert_passed(result, 2 if found else 3)
+    assert {f"{key}::test_1", f"{key}::test_2"} <= set(result.outcomes)
+
+
+@BOTH
+@pytest.mark.parametrize("directory", ["sub", "a[1]"])
+def test_path_in_the_error_is_that_of_the_file_also_where_a_test_has_a_path_of_its_own(pytester, run, monkeypatch, directory):
+    pytester.makeini(INI)
+    pytester.makeconftest(
+        """
+        import pytest
+
+
+        class Check(pytest.Item):
+            def runtest(self):
+                pass
+
+            def reportinfo(self):
+                return self.path, None, self.name
+
+
+        def pytest_pycollect_makeitem(collector, name, obj):
+            if name.startswith("check_"):
+                return Check.from_parent(collector, name=name, path=collector.path.parent / "data" / "check.yaml")
+        """
+    )
+    (pytester.mkdir(directory) / "test_m.py").write_text(module(functions("test_a", "check_data")))
+    key = f"{directory}/test_m.py"
+    command = key if directory == "sub" else f"test_m.py in the directory '{directory}' {NOTE}"
+
+    assert_error(run("-k", "test_a"), left_out(key, [f"{key}::check_data"], command))
+    monkeypatch.chdir(pytester.path / directory)
+    assert_passed(run("test_m.py"), 2)
+
+
+#: A class of a plugin, with two tests, that allows no partial selection.
+SUITE = """
+class Passes(pytest.Item):
+    def runtest(self):
+        pass
+
+
+class Suite(pytest.Class):
+    @classmethod
+    def from_parent(cls, parent):
+        suite = super().from_parent(parent, name="Suite")
+        suite.add_marker(pytest.mark.wave_group(by="class", no_partial_selection=True))
+        return suite
+
+    def collect(self):
+        return [Passes.from_parent(self, name=name) for name in ("test_1", "test_2")]
+"""
+
+#: Where a plugin puts such a class with no file above it: the hook that does, the node id of the class and the argument.
+WITHOUT_A_FILE = {
+    "in a directory": (
+        """
+        class Folder(pytest.Dir):
+            def collect(self):
+                return [Suite.from_parent(self)]
+
+
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_collect_directory(path, parent):
+            return Folder.from_parent(parent, path=path) if path.name == "inner" else None
+        """,
+        "inner::Suite",
+        "inner",
+    ),
+    "directly under the session": (
+        """
+        def pytest_collection_modifyitems(session, items):
+            items.extend(Suite.from_parent(session).collect())
+        """,
+        "::Suite",
+        ".",
+    ),
+}
+
+
+@BOTH
+@pytest.mark.parametrize("case", list(WITHOUT_A_FILE))
+def test_error_gives_the_directory_for_a_class_that_a_plugin_makes_with_no_file_above_it(pytester, run, case):
+    # pytest takes no names after a directory: "directory argument cannot contain :: selection parts".
+    hook, key, argument = WITHOUT_A_FILE[case]
+    pytester.makeini(INI)
+    pytester.makeconftest(module(SUITE, hook, asks=""))
+    pytester.mkdir("inner")
+
+    error = left_out(key, [f"{key}::test_2"], f"{argument}, which runs the other tests there as well")
+    assert_error(run("-k", "test_1"), error)
+    result = run(argument)
+    assert_passed(result, 2)
+    assert set(result.outcomes) == {f"{key}::test_1", f"{key}::test_2"}
+
+
+#: A plugin whose file test_x.doc holds two modules in a collector called chapter.  Each has the tests of cells.py.  NAMES
+#: stands for the names of the two, and NODEID for the node id of the one called name.
+MODULES_IN_A_FILE = """
+import importlib
+
+import pytest
+
+
+class Document(pytest.File):
+    def collect(self):
+        yield Chapter.from_parent(self, name="chapter")
+
+
+class Chapter(pytest.Collector):
+    def collect(self):
+        for name in NAMES:
+            yield Part.from_parent(self, path=self.path, name=name, nodeid=NODEID)
+
+
+class Part(pytest.Module):
+    def _getobj(self):
+        return importlib.import_module("cells")
+
+
+def pytest_collect_file(file_path, parent):
+    if file_path.suffix == ".doc":
+        return Document.from_parent(parent, path=file_path)
+"""
+
+#: The name of the first module, the node ids of the two, the key of the group of the first, and the argument of the command.
+#: Where pytest finds the module, it finds it by its name in the chapter, not by its node id.
+MODULES = {
+    "node ids that begin with that of the file": (
+        "first",
+        'f"{self.nodeid}::{name}"',
+        "test_x.doc::chapter::first",
+        "test_x.doc::chapter::first",
+    ),
+    "node ids of their own": ("first", 'f"document:{name}"', "document:first", "test_x.doc::chapter::first"),
+    "colons in the name": ("a::first", 'f"document:{name}"', "document:a::first", "test_x.doc"),
+    # pytest gives a module without a node id that of its path.  The two are one group then.
+    "the node id of the file": ("first", "None", "test_x.doc", "test_x.doc"),
+}
+
+
+@BOTH
+@pytest.mark.parametrize("case", list(MODULES))
+def test_error_says_how_to_run_a_module_that_a_plugin_makes_in_a_file_of_its_own(pytester, run, case):
+    name, nodeid, key, argument = MODULES[case]
+    pytester.makeini(INI)
+    names = repr([name, "second"])
+    pytester.makeconftest(MODULES_IN_A_FILE.replace("NAMES", names).replace("NODEID", nodeid))
+    pytester.makepyfile(cells=module(functions("test_1", "test_2")))
+    (pytester.path / "test_x.doc").touch()
+    others = {"document:second::test_1": "passed", "document:second::test_2": "passed"} if case == "colons in the name" else {}
+
+    error = left_out(key, [f"{key}::test_2"], argument + (", which runs the other tests there as well" if others else ""))
+    assert_error(run("-k", "first and test_1"), error)
+    result = run(argument)
+    assert result.ret == pytest.ExitCode.OK, (result.ret, result.errors)
+    # The tests of two modules with one node id have one node id each, and their outcomes stand together.
+    outcome = "passed, passed" if key == "test_x.doc" else "passed"
+    assert result.outcomes == {f"{key}::test_1": outcome, f"{key}::test_2": outcome, **others}
+
+
+@BOTH
+def test_error_says_how_to_run_a_class_of_a_module_that_a_plugin_makes_in_a_file_of_its_own(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(MODULES_IN_A_FILE.replace("NAMES", '["first", "second"]').replace("NODEID", 'f"document:{name}"'))
+    pytester.makepyfile(cells=module(functions("test_top"), class_k(TEST_1, TEST_1.replace("test_1", "test_2")), asks=""))
+    (pytester.path / "test_x.doc").touch()
+
+    # The names go from the file to the class: the chapter, the module and the class.
+    key, argument = "document:first::TestK", "test_x.doc::chapter::first::TestK"
+    assert_error(run("-k", "first and test_1"), left_out(key, [f"{key}::test_2"], argument))
+    result = run(argument)
+    assert_passed(result, 2)
+    assert set(result.outcomes) == {f"{key}::test_1", f"{key}::test_2"}
+
+
+@BOTH
+def test_error_names_the_module_that_a_plugin_makes_in_a_file_of_its_own_not_a_block_in_it(pytester, run):
+    # The block that another plugin makes in the module is a pytest.Module too, and holds the first test left out.
+    pytester.makeini(INI)
+    chapters = MODULES_IN_A_FILE.replace("NAMES", '["first", "second"]').replace("NODEID", 'f"document:{name}"')
+    pytester.makeconftest(DESCRIBE + chapters)
+    block = "def describe_block():\n    def it_works():\n        pass\n\n    return locals()\n"
+    pytester.makepyfile(cells=module(functions("test_top"), block))
+    (pytester.path / "test_x.doc").touch()
+
+    key, test, argument = "document:first", "document:first::describe_block::it_works", "test_x.doc::chapter::first"
+    assert_error(run("-k", "first and test_top"), left_out(key, [test], argument))
+    result = run(argument)
+    assert_passed(result, 2)
+    assert set(result.outcomes) == {f"{key}::test_top", test}
 
 
 # ------------------------------------------------------------------------------------------------ the keyword's own errors
@@ -1727,31 +2029,50 @@ def test_collector_whose_node_id_has_a_report_is_not_collected_again(pytester, r
         assert lines.count("test_m.py::TestC") == 1, (process, lines)
 
 
+#: Gives the argument "number" of a test function the number of times that the process has collected the function so far, so that
+#: the node id of the test says from which collection it is.
+NUMBERED = """
+import collections
+
+import pytest
+
+TIMES = collections.Counter()
+
+
+def pytest_generate_tests(metafunc):
+    if "number" in metafunc.fixturenames:
+        nodeid = metafunc.definition.nodeid
+        TIMES[nodeid] += 1
+        metafunc.parametrize("number", [TIMES[nodeid]])
+"""
+
+
 @BOTH
 def test_module_collected_twice_counts_with_the_children_of_its_last_report(pytester, run):
     pytester.makeini(INI)
-    pytester.makepyfile(test_m=module(functions("test_a"), "class TestC:\n    def test_c(self):\n        pass\n"))
+    pytester.makeconftest(NUMBERED)
+    parts = "def test_b(number):\n    pass\n", "class TestC:\n    def test_c(self):\n        pass\n"
+    pytester.makepyfile(test_m=module(functions("test_a"), *parts))
 
     # With --keep-duplicates, the path of the module and then the node id of a function collect one Module
     # object twice, with new children each time: the first report is made while pytest matches the node id,
-    # the last when it collects the module for its path, and pytest collects the class of the last only.
-    # The children of the last report are the ones kept.  With those of the first, the check would meet a
-    # class object that has no report while its node id has one: it would not be collected again, and its
-    # test, which -k leaves out, would not be found.
+    # the last when it collects the module for its path, and pytest runs the children of the last.
     result = run("--keep-duplicates", "-k", "test_a", "test_m.py", "test_m.py::test_a")
-    assert_error(result, left_out("test_m.py", ["test_m.py::TestC::test_c"], "test_m.py"))
+    assert_error(result, left_out("test_m.py", ["test_m.py::test_b[2]", "test_m.py::TestC::test_c"], "test_m.py"))
 
 
 @BOTH
 def test_two_module_objects_of_a_file_are_both_module_collectors_of_it(pytester, run):
     pytester.makeini(INI)
-    pytester.makepyfile(test_m=module(functions("test_a"), "class TestC:\n    def test_c(self):\n        pass\n"))
+    pytester.makeconftest(NUMBERED)
+    parts = "def test_b(number):\n    pass\n", "class TestC:\n    def test_c(self):\n        pass\n"
+    pytester.makepyfile(test_m=module(functions("test_a"), *parts))
 
     # With --keep-duplicates, the node id of a function and then the path of the module make two Module
-    # objects of the file, and pytest collects the class of the second only.  The tests of the group come
-    # from the reports of both: -k leaves out the test of the class.
+    # objects of the file, and pytest collects the class of the second only and has only the tests of the
+    # second.  The error names them, also the one that the report of the first does not have.
     result = run("--keep-duplicates", "-k", "test_a", "test_m.py::test_a", "test_m.py")
-    assert_error(result, left_out("test_m.py", ["test_m.py::TestC::test_c"], "test_m.py"))
+    assert_error(result, "'test_m.py' of wave 'main' allows no partial selection", "test_m.py::test_b[2]", "test_m.py::TestC::test_c")
 
 
 @BOTH
@@ -1834,6 +2155,15 @@ WITHOUT_A_TEXT = {
             if name == "TestC":
                 return Failing.from_parent(collector, name=name)
     """,
+    "a report of a plugin's own": """
+        import pytest
+
+
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_make_collect_report(collector):
+            if collector.name == "TestC":
+                return pytest.CollectReport(collector.nodeid, "failed", None, [])
+    """,
 }
 
 
@@ -1871,18 +2201,22 @@ def pytest_collection(session):
     return True
 """
 
-#: A plugin that ends the collection once more after a configuration error of the collection.
+#: A plugin that ends the collection twice more after a configuration error of the collection.
 ENDS_AGAIN = """
 import pytest
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection(session):
-    try:
-        session.perform_collect()
-    except pytest.UsageError:
-        pass
-    session.config.hook.pytest_collection_finish(session=session)
+    def finish():
+        session.config.hook.pytest_collection_finish(session=session)
+
+    for end in (session.perform_collect, finish):
+        try:
+            end()
+        except pytest.UsageError:
+            pass
+    finish()
     return True
 """
 
@@ -1903,8 +2237,8 @@ def test_collector_that_failed_to_collect_for_the_check_stays_failed(pytester, r
         )
     )
 
-    # The class fails to collect for the check, and the conftest catches the error.  When the check reaches
-    # the class again, in the second collection or at the second end of the first, the error comes again
+    # The class fails to collect for the check, and the conftest catches the error.  When the check reaches the
+    # class again, in the second collection or at the second and the third end of the first, the error comes again
     # (decision 25): the failed collection left a report of its node id, with no tests, and taken as known
     # by it the class would have none, and test_a would run.  Sequentially: a worker that ends a collection
     # more than once sends its test list again (open item 26).
@@ -2067,6 +2401,16 @@ def test_collector_that_another_plugin_makes_inside_the_module(pytester, run):
     assert_error(run("test_h.py"), place, "not on test_h.py::describe_block::it_works:")
 
 
+def test_function_in_a_block_of_another_plugin_is_with_by_class_in_the_group_of_the_module(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    block = "def describe_block():\n    def it_works():\n        pass\n\n    return locals()\n"
+    pytester.makepyfile(test_d=module(functions("test_top"), block, asks='pytest.mark.wave_group(by="class")'))
+
+    # It is in no class, and the block, though a pytest.Module, is not the module.
+    assert run("--waves-plan").plan == {"main": [("test_d.py", ["test_d.py::test_top", "test_d.py::describe_block::it_works"])]}
+
+
 #: A collector that a plugin makes inside a module, neither a pytest.Module nor a pytest.Class, with a test.
 PLAIN_COLLECTOR = """
 import pytest
@@ -2086,6 +2430,33 @@ def pytest_pycollect_makeitem(collector, name, obj):
     if name.startswith("plain_"):
         return Plain.from_parent(collector, name=name)
 """
+
+
+@BOTH
+def test_marker_after_a_collector_that_another_plugin_makes_in_the_module_asks(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    asks = f"@{ASKS}\ndef test_a():\n    pass\n"
+    pytester.makepyfile(test_m=module("def describe_block():\n    return {}\n", asks, functions("test_b"), asks=""))
+
+    # The marker of a block is not read, and that of the function after it is.
+    assert_error(run("test_m.py::test_b"), disagree("test_m.py::test_a", "test_m.py::test_b", "test_m.py"))
+
+
+@BOTH
+def test_collectors_are_collected_for_the_check_in_every_module_that_is_checked(pytester, run):
+    pytester.makeini(INI)
+    with_a_test = "class TestC:\n    def test_c(self):\n        pass\n"
+    pytester.makepyfile(
+        test_m=module(functions("test_a"), "class TestC:\n    pass\n"),
+        test_n=module(functions("test_a"), with_a_test),
+        test_o=module(functions("test_a"), with_a_test),
+    )
+
+    # The class of test_m has no test, so its group is selected whole.
+    tests = [f"test_{name}.py::test_a" for name in "mno"]
+    assert_error(run(*tests), left_out("test_n.py", ["test_n.py::TestC::test_c"], "test_n.py"))
+    assert_error(run(*tests, "test_n.py::TestC"), left_out("test_o.py", ["test_o.py::TestC::test_c"], "test_o.py"))
 
 
 @BOTH
@@ -2169,6 +2540,95 @@ def test_tests_of_a_collector_inside_a_class_count_where_only_a_method_asks(pyte
     assert_error(run(f"{KEY}::test_1"), disagree(f"{KEY}::test_1", f"{KEY}::describe_block::it_works", KEY))
 
 
+@BOTH
+def test_marker_of_a_class_asks_for_the_collectors_in_it_also_where_its_own_tests_override_it(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    pytester.makepyfile(test_m=module(class_k(BY_CLASS + TEST_1, block("describe_block", IT_WORKS)), asks=""))
+
+    # The marker of the class is that of the block's test, and test_1 has one of its own that says nothing of the keyword.
+    assert_error(run(f"{KEY}::test_1"), disagree(f"{KEY}::describe_block::it_works", f"{KEY}::test_1", KEY))
+
+
+@BOTH
+def test_marker_of_a_class_that_asks_for_the_group_of_the_module_does_not_ask_for_that_of_the_class(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    typo = block("describe_block", '@pytest.mark.wave("mian")\n' + IT_WORKS)
+    pytester.makepyfile(test_m=module(class_k(BY_CLASS + TEST_1, typo, marker=f"@{ASKS}\n"), asks=""))
+
+    # test_1 is in the group of the class, for which nothing asks, so the block is neither collected nor classified.
+    assert_passed(run(f"{KEY}::test_1"), 1)
+
+
+@BOTH
+def test_every_collector_inside_a_class_is_searched_in_the_order_of_the_collection(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    parts = block("describe_x", IT_WORKS), TEST_1, block("describe_y", IT_WORKS), TEST_1.replace("test_1", "test_2")
+    pytester.makepyfile(test_m=module(class_k(*parts), asks=""))
+    x, y = f"{KEY}::describe_x::it_works", f"{KEY}::describe_y::it_works"
+
+    assert_error(run(f"{KEY}::test_2"), left_out(KEY, [x, f"{KEY}::test_1", y], KEY))
+    assert_error(run(f"{KEY}::describe_y", f"{KEY}::test_1", f"{KEY}::test_2"), left_out(KEY, [x], KEY))
+    # The blocks count with the options that run no test as well.
+    assert_error(run("--collect-only", f"{KEY}::test_1", f"{KEY}::test_2"), left_out(KEY, [x, y], KEY))
+    assert_error(run("--waves-plan", f"{KEY}::test_1", f"{KEY}::test_2"), left_out(KEY, [x, y], KEY))
+
+
+@BOTH
+def test_class_nested_in_a_class_that_is_checked_is_not_collected_for_the_check(pytester, run):
+    pytester.makeini(INI)
+    pytester.makepyfile(test_m=module(class_k(TEST_1, INIT), asks=""))
+
+    # The nested class is a group of its own.  Collected for the check, it would fail, with the error of decision 4.
+    assert_passed(run(*STRICT, f"{KEY}::test_1"), 1)
+
+
+@BOTH
+def test_collectors_inside_a_nested_class(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    key = "test_m.py::TestOuter::TestK"
+
+    def nested(*parts: str, marker: str) -> str:
+        return module("class TestOuter:\n" + textwrap.indent(class_k(*parts, marker=marker), "    "), asks="")
+
+    # The marker of a nested class asks for its group as that of a class directly in the module does.
+    pytester.makepyfile(test_m=nested(block("describe_x", IT_WORKS), block("describe_y", IT_WORKS), marker=CLASS_ASKS))
+    assert_error(run(f"{key}::describe_x"), left_out(key, [f"{key}::describe_y::it_works"], key))
+    # The class on which the error says to write the keyword is the nearest one above the test.
+    pytester.makepyfile(test_m=nested(block("describe_x", IT_WORKS, marker=CLASS_ASKS), marker=BY_CLASS))
+    assert_error(run("test_m.py"), f"write it on the class, {key}, not on {key}::describe_x: ")
+
+
+def lasting(name: str) -> str:
+    """A test or a method with no argument that fails while the file "fail_NAME" stands beside its module."""
+    return f'def {name}(*_):\n    assert not __import__("pathlib").Path(__file__).with_name("fail_{name}").exists()\n'
+
+
+@BOTH
+def test_lf_leaves_out_tests_of_a_collector_inside_a_class(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    works, also = (f"{KEY}::describe_block::{name}" for name in ("it_works", "it_also"))
+    pytester.makepyfile(
+        test_m=module(class_k(lasting("test_1"), block("describe_block", lasting("it_works"), lasting("it_also"))), asks="")
+    )
+
+    # --lf keeps a class whole and deselects its tests later.
+    (pytester.path / "fail_test_1").touch()
+    assert run().ret == pytest.ExitCode.TESTS_FAILED
+    assert_error(run("--lf"), left_out(KEY, [works, also], KEY))
+    # A block of this kind is a file for pytest, so --lf drops from its report the test that passed, in place.
+    (pytester.path / "fail_test_1").rename(pytester.path / "fail_it_works")
+    assert run().ret == pytest.ExitCode.TESTS_FAILED
+    assert_error(run("--lf"), left_out(KEY, [f"{KEY}::test_1", also], KEY))
+
+
+#: The error of a collector that fails for the check, up to its text.
+FAILED = "collected to find the tests of a group that allows no partial selection, and it failed to collect"
+
 #: Blocks of the class TestK, which asks, and the error that comes when the node id selects test_1 alone.
 IN_A_CHECKED_CLASS = {
     "a test that disagrees": (
@@ -2179,9 +2639,14 @@ IN_A_CHECKED_CLASS = {
         block("describe_block", '@pytest.mark.wave("mian")\n' + IT_WORKS),
         f"{KEY}::describe_block::it_works: wave 'mian' is not declared in the waves setting",
     ),
+    # The error has the last line of the text of the failure.
     "a block that fails to collect": (
         block("describe_block", 'raise ValueError("the block fails")'),
-        f"{KEY}::describe_block: collected to find the tests of a group that allows no partial selection, and it failed to collect",
+        f"ERROR: {KEY}::describe_block: {FAILED}: E   ValueError: the block fails",
+    ),
+    "a block that fails with a text of two lines": (
+        block("describe_block", 'pytest.fail("the block fails\\nfor a reason\\n", pytrace=False)'),
+        f"ERROR: {KEY}::describe_block: {FAILED}: for a reason",
     ),
 }
 
@@ -2198,6 +2663,200 @@ def test_tests_of_a_collector_inside_a_class_count_where_the_class_is_checked(py
     # Where nothing asks in the class, nothing in it is collected or classified for the check.
     pytester.makepyfile(test_m=module(class_k(TEST_1, source, marker=BY_CLASS), asks=""))
     assert_passed(run(f"{KEY}::test_1"), 1)
+
+
+@BOTH
+def test_error_of_a_collector_that_fails_for_the_check_has_no_escapes_of_a_terminal_in_it(pytester, run, monkeypatch):
+    monkeypatch.setenv("PY_COLORS", "1")  # pytester sets it to 0.
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    pytester.makepyfile(test_m=module(class_k(TEST_1, block("describe_block", 'raise ValueError("the block fails")')), asks=""))
+
+    result = run(f"{KEY}::test_1")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    # pytest writes the whole error in red, so the line begins and ends with an escape.
+    error = f"ERROR: {KEY}::describe_block: {FAILED}: E   ValueError: the block fails"
+    assert [line for line in result.stderr.lines if error in line] and "\x1b[" in result.stderr.str(), result.stderr.lines
+
+
+@BOTH
+def test_collector_inside_a_class_whose_collection_is_skipped_adds_no_tests(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    skipped = block("describe_block", 'pytest.skip("not here", allow_module_level=True)')
+    pytester.makepyfile(test_m=module(class_k(TEST_1, skipped), asks=""))
+
+    assert_passed(run(f"{KEY}::test_1"), 1)
+
+
+#: Plugins that make a session collect more than once.
+COLLECTS_MORE_THAN_ONCE = {"collects again": COLLECTS_AGAIN, "the module, then the arguments": MODULE_THEN_ARGUMENTS}
+
+
+@pytest.mark.parametrize("conftest", list(COLLECTS_MORE_THAN_ONCE))
+def test_collector_inside_a_class_counts_with_the_report_of_an_earlier_collection(pytester, run, conftest):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE + COLLECTS_MORE_THAN_ONCE[conftest])
+    more = block("describe_more", "def it_is_deep():\n    pass\n")
+    pytester.makepyfile(test_m=module(class_k(TEST_1, block("describe_block", IT_WORKS, more)), asks=""))
+
+    # The class of the selected test is a new object in the second collection of the session, and so is the block in it, whose
+    # node id has a report from the first: the copy is kept for the session (decision 25), so the tests of the block count, those
+    # of a block in it too.  Sequentially: a worker that ends a collection more than once sends its test list again (open item 26).
+    tests = [f"{KEY}::describe_block::it_works", f"{KEY}::describe_block::describe_more::it_is_deep"]
+    assert_error(run(f"{KEY}::test_1"), left_out(KEY, tests, KEY))
+
+
+def test_class_with_no_file_above_it_counts_with_the_report_of_an_earlier_collection(pytester, run):
+    hook, key, argument = WITHOUT_A_FILE["directly under the session"]
+    pytester.makeini(INI)
+    pytester.makeconftest(module(SUITE, hook, asks="") + COLLECTS_AGAIN)
+
+    # The check of the first collection collects the class, which no report has.  In the second, the class is a new object, whose
+    # node id has that report.  Sequentially, as the test before.
+    error = left_out(key, [f"{key}::test_2"], f"{argument}, which runs the other tests there as well")
+    assert_error(run("-k", "test_1"), error)
+
+
+def test_collector_counts_with_the_earlier_report_of_the_same_collector_whatever_else_has_its_node_id(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(
+        MODULE_THEN_ARGUMENTS
+        + """
+
+class Check(pytest.Item):
+    def runtest(self):
+        pass
+
+
+class Style(pytest.Collector):
+    def collect(self):
+        yield Check.from_parent(self, name=f"{self.name}_style")
+
+
+class Types(pytest.Collector):
+    def collect(self):
+        yield Check.from_parent(self, name=f"{self.name}_types")
+
+
+def pytest_pycollect_makeitem(collector, name, obj):
+    if name.startswith("checked_"):
+        return [kind.from_parent(collector, name=name, nodeid=collector.nodeid) for kind in (Style, Types)]
+"""
+    )
+    methods = [f"def {name}(self):\n    pass\n" for name in ("checked_a", "checked_b")]
+    pytester.makepyfile(test_m=module(class_k(TEST_1, *methods), asks=""))
+
+    # The hook makes two collectors for each function, and all four have the node id of the class.  In the second collection of
+    # the session they are new objects, whose node id has five reports from the first: each counts with the tests of the one of its
+    # type and its name.  Sequentially, as the test before.
+    tests = [f"{KEY}::checked_{name}" for name in ("a_style", "a_types", "b_style", "b_types")]
+    assert_error(run(f"{KEY}::test_1"), left_out(KEY, tests, KEY))
+
+
+def test_class_is_checked_with_the_object_that_holds_the_selected_test(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(NUMBERED + MODULE_THEN_ARGUMENTS)
+    pytester.makepyfile(test_m=module(class_k(TEST_1, "def test_2(self, number):\n    pass\n"), asks=""))
+
+    # The second collection selects the class whole.  The class object of the first, whose test_2 has another node id, does not
+    # count.  Sequentially, as the test before.
+    result = run("test_m.py")
+    assert_passed(result, 2)
+    assert set(result.outcomes) == {f"{KEY}::test_1", f"{KEY}::test_2[2]"}
+
+
+@pytest.mark.parametrize("conftest", [COLLECTS_AGAIN, ENDS_AGAIN], ids=["collects again", "ends the collection again"])
+def test_collector_inside_a_class_that_failed_for_the_check_stays_failed(pytester, run, conftest):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE + conftest + COLLECTSTART)
+    fails = block("describe_block", 'raise ValueError("the block fails")')
+    pytester.makepyfile(test_m=module(class_k(TEST_1, fails), asks=""))
+
+    # As test_collector_that_failed_to_collect_for_the_check_stays_failed, for a class: the error comes again, and the block is
+    # not collected again.
+    assert_error(run(f"{KEY}::test_1"), f"ERROR: {KEY}::describe_block: {FAILED}: E   ValueError: the block fails")
+    for process, lines in collected(pytester, run).items():
+        assert lines.count(f"{KEY}::describe_block") == 1, (process, lines)
+
+
+@BOTH
+def test_collector_inside_a_class_counts_with_the_report_of_another_object_of_its_node_id(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE + NUMBERED + "\n\ndef pytest_collection_modifyitems(items):\n    del items[1:]\n")
+    # pytest leaves out the first argument of a function below a class.
+    works = "def it_works(_, number):\n    pass\n"
+    pytester.makepyfile(test_m=module(class_k(TEST_1, block("describe_block", works)), asks=""))
+
+    # With --keep-duplicates, the three arguments make three objects of the class.  pytest collects the block of the second and
+    # that of the third, and the hook, which divides the tests by their places, leaves only the test of the first class.  The
+    # block of that one counts with the last report.
+    result = run("--keep-duplicates", f"{KEY}::test_1", "test_m.py", "test_m.py")
+    assert_error(result, "allows no partial selection", f"{KEY}::describe_block::it_works[2]")
+
+
+@BOTH
+def test_collector_counts_with_the_report_of_another_object_of_its_file_that_has_other_directories_above_it(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(DESCRIBE)
+    source = module(class_k(TEST_1, block("describe_block", IT_WORKS)), asks="")
+    (pytester.mkpydir("pkg") / "test_p.py").write_text(source)
+    (pytester.mkdir("sub") / "test_m.py").write_text(source)
+
+    # With --pyargs, the name of a module and its path make two objects of the file.  Under the name of a module in a package, the
+    # directory above the package is no collector, and under that of a module in no package, none is, and the file has its path
+    # from the root directory as its name.  Each run collects the block in the class of the one, and test_1 in that of the other.
+    for name, path in ("pkg.test_p", "pkg/test_p.py"), ("test_m", "sub/test_m.py"):
+        result = run("--pyargs", "-k", "test_1", f"{name}::TestK::describe_block", f"{path}::TestK::test_1", "-o", "pythonpath=sub")
+        assert_error(result, left_out(f"{path}::TestK", [f"{path}::TestK::describe_block::it_works"], f"{path}::TestK"))
+
+
+#: A plugin that makes a collector with one test in it for each function whose name begins with "same_" or "file_".  A plain
+#: collector gets the node id of the one around it, and a pytest.Module without a node id that of its path from pytest.
+WITH_A_NODE_ID_OF_ANOTHER = """
+import pytest
+
+
+class Check(pytest.Item):
+    def runtest(self):
+        pass
+
+    def reportinfo(self):
+        return self.path, None, self.name
+
+
+class Same(pytest.Collector):
+    def collect(self):
+        yield Check.from_parent(self, name=f"in_{self.name}")
+
+
+class File(pytest.Module):
+    def collect(self):
+        yield Check.from_parent(self, name=f"in_{self.name}")
+
+
+def pytest_pycollect_makeitem(collector, name, obj):
+    if name.startswith("same_"):
+        return Same.from_parent(collector, name=name, nodeid=collector.nodeid)
+    if name.startswith("file_"):
+        return File.from_parent(collector, name=name, path=collector.path)
+"""
+
+
+@BOTH
+def test_collector_with_the_node_id_of_the_one_around_it(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(WITH_A_NODE_ID_OF_ANOTHER)
+    methods = [f"def {name}(self):\n    pass\n" for name in ("test_1", "same_1", "file_1")]
+    pytester.makepyfile(test_m=module(functions("test_a", "same_a", "file_a")), test_k=module(class_k(*methods), asks=""))
+
+    # Where pytest collected such a collector, its tests are tests of the group as any others.
+    assert_error(run("-k", "test_a"), left_out("test_m.py", ["test_m.py::in_same_a", "test_m.py::in_file_a"], "test_m.py"))
+    # Where it did not, the node id of the collector has a report, that of the module or of the class.  Whether its tests count is
+    # undecided (open item 28), but it does not count with those of the one around it, in which it would find itself again.
+    for test in ("test_m.py::test_a", "test_k.py::TestK::test_1"):
+        result = run(test)
+        assert result.ret in (pytest.ExitCode.OK, pytest.ExitCode.USAGE_ERROR), (result.ret, result.stdout.str())
 
 
 @BOTH
@@ -2285,6 +2944,44 @@ def test_keyword_of_a_group_by_class_on_what_a_plugin_collects_inside_the_class(
     # A test that is not selected counts with this error as with any of its own markers, where its module or its class is checked.
     assert_error(run("test_n.py::test_f"), error("test_n.py"))
     assert_error(run("test_o.py::TestK::test_1"), error("test_o.py"))
+
+
+#: Collectors of PLAIN_COLLECTOR, of which one has the keyword and one has it on its test.
+MARKED_PLAIN_COLLECTOR = PLAIN_COLLECTOR + """
+
+KEYWORD = pytest.mark.wave_group(by="class", no_partial_selection=True)
+
+
+class Marked(Plain):
+    def collect(self):
+        for item in super().collect():
+            if self.name == "plain_test":
+                item.add_marker(KEYWORD)
+            yield item
+
+
+def pytest_pycollect_makeitem(collector, name, obj):
+    if name.startswith("plain_"):
+        node = Marked.from_parent(collector, name=name)
+        if name == "plain_collector":
+            node.add_marker(KEYWORD)
+        return node
+"""
+
+
+@BOTH
+@pytest.mark.parametrize("place, holder", [("plain_collector", "plain_collector"), ("plain_test", "plain_test::inside")])
+def test_keyword_of_a_group_by_class_on_any_collector_inside_the_class_or_on_its_test(pytester, run, place, holder):
+    pytester.makeini(INI)
+    pytester.makeconftest(MARKED_PLAIN_COLLECTOR)
+    pytester.makepyfile(test_m=module(class_k(TEST_1, f"def {place}(self):\n    pass\n", marker=BY_CLASS), asks=""))
+
+    # Whatever the class of the collector and of its test.
+    assert_error(
+        run("test_m.py"),
+        f"{KEY}::{place}::inside: no_partial_selection of a group by class does not go on what a plugin collects inside the "
+        f"class: write it on the class, {KEY}, not on {KEY}::{holder}: ",
+    )
 
 
 # ------------------------------------------------------------------------------------------------ both keywords, options, reports

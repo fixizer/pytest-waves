@@ -66,9 +66,10 @@ cut is no line of its run: a line of an entry whose "this run" line was cut has
 none, a state that was cut is none, and a run whose ``command:`` line was cut,
 or cannot be split, did not start its check.  The state before of a run is the
 one that stands right after its first line, and its state after the first state
-after that.  A state is one only with every line that tests/mutation_part.py
-writes for its kind, in that order, and with no answer that could not be read
-("not read: ...").  An empty file holds no run, and the script says so.  A file
+after that; a run with more states than a part writes has no state after.  A
+state is one only with every line that tests/mutation_part.py writes for its
+kind, in that order, and with no answer that could not be read ("not read:
+...").  An empty file holds no run, and the script says so.  A file
 that is an output of this script is left out, and the script says so.  A record
 of an older tests/mutation_part.py, whose first line names no form or an older
 one, or is its state before (32206b2 and 696098a), is not read, and neither is

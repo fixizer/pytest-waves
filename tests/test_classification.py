@@ -307,6 +307,9 @@ def test_group_by_function(pytester, run):
                 @pytest.mark.parametrize("value", [1, 2])
                 def test_method(self, value):
                     pass
+
+
+            globals()["TestClass[eu]"] = type("TestClass[eu]", (TestClass,), {})
         """,
         **{
             "web[eu]/test_b[eu]": """
@@ -335,7 +338,7 @@ def test_group_by_function(pytester, run):
     )
 
     # The parametrized cases of one function form one group.  Its key is the node id of the function, which is that of a
-    # case without the parameters.  A "[" in the name of a directory or of a file begins no parameters.  The name in the
+    # case without the parameters.  A "[" in the name of a directory, a file or a class begins no parameters.  The name in the
     # key is the one under which pytest collects the function: the Python functions behind test_b1 and test_b2 are both
     # called "wrapper", and they are two groups all the same.
     assert run("--waves-plan").plan == {
@@ -348,6 +351,10 @@ def test_group_by_function(pytester, run):
             (
                 "test_a.py::TestClass::test_method",
                 ["test_a.py::TestClass::test_method[1]", "test_a.py::TestClass::test_method[2]"],
+            ),
+            (
+                "test_a.py::TestClass[eu]::test_method",
+                ["test_a.py::TestClass[eu]::test_method[1]", "test_a.py::TestClass[eu]::test_method[2]"],
             ),
             (
                 "web[eu]/test_b[eu].py::test_b1",
