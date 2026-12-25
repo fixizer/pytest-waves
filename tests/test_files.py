@@ -228,6 +228,66 @@ def test_module_that_stops_on_failure_beside_the_check_of_a_plugin_is_no_error(p
     )
 
 
+def test_test_that_answers_getparent_itself_is_in_the_file_group_of_its_file(pytester, run):
+    pytester.makeini(INI)
+    # Stands in for sybil, which collects the examples in texts and in docstrings.  Its tests are in no pytest.Module, and for
+    # their fixtures they give their file for it; for a file, a class or a directory they give None.
+    pytester.makeconftest(
+        """
+        import pytest
+
+
+        class ExampleItem(pytest.Item):
+            def getparent(self, cls):
+                if cls is pytest.Module:
+                    return self.parent
+                if cls is pytest.Session:
+                    return self.session
+
+            def runtest(self):
+                pass
+
+
+        class ExampleFile(pytest.File):
+            def collect(self):
+                yield ExampleItem.from_parent(self, name="line:1,column:1")
+
+
+        def pytest_collect_file(file_path, parent):
+            if file_path.name in ("guide.rst", "test_m.py"):
+                return ExampleFile.from_parent(parent, path=file_path)
+        """
+    )
+    pytester.makefile(".rst", guide=">>> 1")
+    pytester.makepyfile(
+        test_m="""
+            import pytest
+
+            pytestmark = pytest.mark.wave_group(by="module", stop_on_failure=True, no_partial_selection=True)
+
+
+            def test_1():
+                pass
+
+
+            def test_2():
+                pass
+        """
+    )
+
+    result = run()
+    alone = run("test_m.py::line:1,column:1")
+
+    # In one group with the tests of the module, the example of test_m.py would disagree with them, a configuration error, and
+    # alone it would be a part of a group that allows no partial selection.
+    example, module = "line:1,column:1", ("module", "test_m.py")
+    groups = {f"{file}::{example}": ("file", file) for file in ("guide.rst", "test_m.py")}
+    groups |= {"test_m.py::test_1": module, "test_m.py::test_2": module}
+    assert result.outcomes == dict.fromkeys(groups, "passed")
+    assert_groups(result, groups)
+    assert alone.outcomes == {f"test_m.py::{example}": "passed"}
+
+
 def test_tests_of_a_non_python_file_are_one_file_group_and_run_in_order(pytester, run):
     pytester.makeini(INI)
     pytester.makeconftest(DATA)
@@ -277,7 +337,7 @@ def test_tests_under_collectors_of_a_file_are_one_file_group(pytester, run, base
     plan = run("--waves-plan")
     result = run()
 
-    # The key of the file group is the node id of the file, the pytest.File with none above it: not the node id of
+    # The key of the file group is the node id of the first pytest.File with the path of the file: not the node id of
     # the collector above the test, though it may be a pytest.File as well, nor the node id of the test up to its last
     # "::", which falls inside the name "all::format".
     tests = ["test_x.sections::a::one", "test_x.sections::a::two", "test_x.sections::b::three", "test_x.sections::all::format"]
@@ -329,12 +389,84 @@ def test_test_in_a_collector_of_a_file_in_a_file_is_in_the_group_of_the_outer_fi
     assert_groups(run(), {"test_x.data::inner::part::deep": file, "test_x.data::top": file})
 
 
+def test_file_that_a_plugin_collects_in_another_is_a_group_of_its_own(pytester, run):
+    pytester.makeini(INI)
+    # A plugin for suites: a module, a class and a file of its own name the files that are collected in them.  And one that makes
+    # a pytest.Module inside a module for a function describe_x, as pytest-describe does, with the path of the module.
+    pytester.makeconftest(
+        """
+        import pytest
+
+
+        class Case(pytest.Item):
+            def runtest(self):
+                pass
+
+            def reportinfo(self):
+                return self.path, None, self.name
+
+
+        class Cases(pytest.File):
+            def collect(self):
+                for name in self.path.read_text().split():
+                    if name.endswith(".cases"):
+                        yield Cases.from_parent(self, path=self.path.parent / name)
+                    else:
+                        yield Case.from_parent(self, name=name)
+
+
+        class Block(pytest.Module):
+            def collect(self):
+                yield Case.from_parent(self, name="it_works")
+
+
+        def pytest_pycollect_makeitem(collector, name, obj):
+            if name.startswith("included"):
+                path = collector.path.with_name(obj)
+                return (pytest.Module if path.suffix == ".py" else Cases).from_parent(collector, path=path)
+            if name.startswith("describe_"):
+                path = collector.path.with_name(collector.path.name)
+                return Block.from_parent(collector, path=path, nodeid=f"{collector.nodeid}::{name}")
+        """
+    )
+    stops = "import pytest\n\npytestmark = pytest.mark.wave_group(by=\"module\", stop_on_failure=True)\n\n"
+    pytester.makepyfile(
+        test_suite=stops
+        + 'included_1 = "check_1.py"\nincluded_2 = "first.cases"\n\n'
+        + 'class TestMore:\n    included = "check_2.py"\n\n'
+        + "def test_own():\n    pass\n",
+        check_1="def test_fails():\n    assert False\n\ndef describe_x():\n    pass\n",
+        check_2="import pytest\n\npytestmark = pytest.mark.wave_group(by=\"module\")\n\ndef test_1():\n    pass\n",
+    )
+    pytester.makefile(".cases", first="one second.cases sub/first.cases", second="two")
+    (pytester.mkdir("sub") / "first.cases").write_text("three")
+
+    # The key is the node id of the first collector with the path of the file that is nearest above the test, and not of the first
+    # of all, test_suite.py.  So the marker of check_2.py need not agree with that of test_suite.py, which reaches the tests of the
+    # others, and the failure stops the tests of check_1.py alone.
+    result = run("test_suite.py")
+    stopped = "check_1.py::describe_x::it_works"
+    groups = {
+        "check_1.py::test_fails": ("module", "check_1.py"),
+        stopped: ("module", "check_1.py"),
+        "first.cases::one": ("file", "first.cases"),
+        "second.cases::two": ("file", "second.cases"),
+        "sub/first.cases::three": ("file", "sub/first.cases"),
+        "check_2.py::test_1": ("module", "check_2.py"),
+        "test_suite.py::test_own": ("module", "test_suite.py"),
+    }
+    others = {"check_1.py::test_fails": "failed", stopped: "skipped"}
+    assert result.outcomes == {test: others.get(test, "passed") for test in groups}
+    cause = {"wave": "main", "group": {"kind": "module", "key": "check_1.py"}, "test": "check_1.py::test_fails"}
+    assert_groups(result, groups, {stopped: {"kind": "stopped", "cause": cause}})
+
+
 def test_modules_that_a_plugin_makes_in_a_file_of_its_own_are_a_group_each(pytester, run):
     pytester.makeini(INI)
     pytester.makeconftest(SECTIONS.replace("BASE", "pytest.Module"))
     pytester.makefile(".sections", test_x="a: one two\nb: three\n")
 
-    # The key of a module group is the node id of the pytest.Module with none above it, not that of the file around it.  The
+    # The key of a module group is the node id of the first pytest.Module with the path of the file, not that of the file.  The
     # test beside the modules has no module above it, so it is in the group of the file.
     a, b = ("module", "test_x.sections::a"), ("module", "test_x.sections::b")
     assert_groups(

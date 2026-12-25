@@ -9,15 +9,16 @@ takes part in, in which two files that reported have one node id, ends
 during collection with a configuration error, before any marker is
 classified.
 
-The projects keep their configuration file where it is not above the tests,
-so that test files are outside the root directory.  The tests run in both
-ways of running (BOTH), except those with a conftest that makes the session
-collect more than once, since a worker would send its test list again (open
-item 26), and the one of a collection that -x stops, which pytest-xdist ends
-without a configuration error (open item 11; test_parallel.py has such a run
-with an undeclared wave).  No test asserts the accepted limit: tests that a
-hook adds without a file, under two directories with one node id, are still
-taken for one.
+The projects keep their configuration file where it is not above the tests, so
+that test files are outside the root directory. The tests run in both ways of
+running (BOTH), except those with a conftest that makes the session collect
+more than once, since a worker would send its test list again (open item 26),
+and the one of a collection that -x stops, which pytest-xdist ends without a
+configuration error (open item 11; test_parallel.py has such a run with an
+undeclared wave). No test asserts the accepted limits: tests that a hook adds
+without a file, under two directories with one node id, are still taken for
+one, and so are two files where a wrapper of a conftest makes the report of one
+in place of pytest's own.
 
 Two tests give no configuration file at or above the common directory of
 their arguments, so that pytest takes that of the first argument.  They hold
@@ -234,6 +235,30 @@ def test_two_files_of_another_plugin_are_a_configuration_error(pytester, run, mo
 
 
 @BOTH
+def test_two_files_that_a_plugin_collects_in_others_are_a_configuration_error(pytester, run):
+    includes = """
+import pytest
+
+
+def pytest_pycollect_makeitem(collector, name, obj):
+    if name == "included":
+        return pytest.Module.from_parent(collector, path=collector.path.with_name(obj))
+"""
+    files = {
+        "project/includes.py": includes,
+        "a/test_a.py": 'included = "part.py"\n',
+        "a/part.py": module("first", "test_1"),
+        "b/test_b.py": 'included = "part.py"\n',
+        "b/part.py": module("second", "test_1"),
+    }
+    project(pytester, files, ini=IMPORTLIB)
+
+    # Outside the root directory, a file has its path from the argument as its node id, so the two that are included have one.
+    result = run("-c", "project/pytest.ini", "--rootdir=project", "-p", "includes", "-o", "pythonpath=.", "a", "b")
+    assert_error(result, one_node_id("a/part.py", "b/part.py", "part.py", "project"))
+
+
+@BOTH
 def test_file_whose_tests_are_all_deselected_counts(pytester, run):
     project(pytester, {"tests/test_a.py": module("first", "test_a1"), "tests/test_b.py": module("first", "test_b1")})
 
@@ -369,6 +394,20 @@ def test_collection_that_x_stops_gives_the_error_for_the_files_that_reported(pyt
 
 
 # ---------------------------------------------------------------------------------------------- what is no error
+
+
+@BOTH
+def test_file_of_which_pytest_makes_no_report_does_not_count(pytester, run, monkeypatch):
+    project(pytester, {"o1/test_x.py": module("first", "test_1"), "o2/test_y.py": "raise SystemExit(1)\n"})
+    monkeypatch.chdir(pytester.path / "project")
+
+    # The collection of the second file has started, and it ends the run with an exception of which pytest makes no report, as
+    # Ctrl-C does.  The run ends as without pytest-waves, and shows the exception.  In parallel, the exit code of
+    # pytest-xdist is that of an internal error or not, depending on which worker ends first.
+    result = run("-c", "pytest.ini", "../o1/test_x.py", "../o2/test_y.py")
+    assert result.errors == []
+    assert result.ret == pytest.ExitCode.INTERNAL_ERROR or (result.workers and result.ret != pytest.ExitCode.USAGE_ERROR)
+    assert "SystemExit" in result.stdout.str() + result.stderr.str()
 
 
 @BOTH
