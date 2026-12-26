@@ -228,7 +228,14 @@ def test_module_that_stops_on_failure_beside_the_check_of_a_plugin_is_no_error(p
     )
 
 
-def test_test_that_answers_getparent_itself_is_in_the_file_group_of_its_file(pytester, run):
+#: Where the files of the next test are.  Windows allows no ":" in the name of a directory.
+BELOW = {"the root directory": ""}
+if os.name != "nt":
+    BELOW["a directory with colons in its name"] = "api::v1/"
+
+
+@pytest.mark.parametrize("below", list(BELOW))
+def test_test_that_answers_getparent_itself_is_in_the_file_group_of_its_file(pytester, run, below):
     pytester.makeini(INI)
     # Stands in for sybil, which collects the examples in texts and in docstrings.  Its tests are in no pytest.Module, and for
     # their fixtures they give their file for it; for a file, a class or a directory they give None.
@@ -258,9 +265,12 @@ def test_test_that_answers_getparent_itself_is_in_the_file_group_of_its_file(pyt
                 return ExampleFile.from_parent(parent, path=file_path)
         """
     )
-    pytester.makefile(".rst", guide=">>> 1")
-    pytester.makepyfile(
-        test_m="""
+    directory = pytester.path / BELOW[below]
+    directory.mkdir(exist_ok=True)
+    (directory / "guide.rst").write_text(">>> 1")
+    (directory / "test_m.py").write_text(
+        textwrap.dedent(
+            """
             import pytest
 
             pytestmark = pytest.mark.wave_group(by="module", stop_on_failure=True, no_partial_selection=True)
@@ -272,20 +282,29 @@ def test_test_that_answers_getparent_itself_is_in_the_file_group_of_its_file(pyt
 
             def test_2():
                 pass
-        """
+
+
+            @pytest.mark.wave_group(by="class", no_partial_selection=True)
+            class TestK:
+                def test_3(self):
+                    pass
+            """
+        )
     )
 
     result = run()
-    alone = run("test_m.py::line:1,column:1")
 
-    # In one group with the tests of the module, the example of test_m.py would disagree with them, a configuration error, and
-    # alone it would be a part of a group that allows no partial selection.
-    example, module = "line:1,column:1", ("module", "test_m.py")
-    groups = {f"{file}::{example}": ("file", file) for file in ("guide.rst", "test_m.py")}
-    groups |= {"test_m.py::test_1": module, "test_m.py::test_2": module}
+    # In one group with the tests of the module, the example of test_m.py would disagree with them, a configuration error.
+    # Nor is its key the path that its node id names, which is cut in the name of a directory with colons, the same for both files.
+    example, guide, test_m = "line:1,column:1", f"{BELOW[below]}guide.rst", f"{BELOW[below]}test_m.py"
+    groups = {f"{file}::{example}": ("file", file) for file in (guide, test_m)}
+    groups |= {f"{test_m}::{test}": ("module", test_m) for test in ("test_1", "test_2")}
+    groups[f"{test_m}::TestK::test_3"] = "class", f"{test_m}::TestK"
     assert result.outcomes == dict.fromkeys(groups, "passed")
     assert_groups(result, groups)
-    assert alone.outcomes == {f"test_m.py::{example}": "passed"}
+    if not BELOW[below]:  # pytest takes no path with "::" as an argument
+        # Alone, the example would be a part of a group that allows no partial selection.
+        assert run(f"{test_m}::{example}").outcomes == {f"{test_m}::{example}": "passed"}
 
 
 def test_tests_of_a_non_python_file_are_one_file_group_and_run_in_order(pytester, run):

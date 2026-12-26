@@ -53,6 +53,53 @@ def test_waves_run_in_the_declared_order(pytester, run):
     assert waves == ["setup", "setup", "run", "run", "cleanup", "cleanup"]
 
 
+@pytest.mark.parametrize("sequence", ["tuple", "Tests"])
+def test_waves_run_in_the_declared_order_where_a_hook_sets_the_tests_as_another_sequence(pytester, run, sequence):
+    pytester.makeini("[pytest]\nwaves = first second\nwaves_default = first\n")
+    pytester.makeconftest(
+        f"""
+        from collections import UserList
+
+
+        class Tests(UserList):
+            pass
+
+
+        def pytest_collection_modifyitems(session, items):
+            session.items = {sequence}(items[:2])
+
+
+        def pytest_sessionfinish(session):
+            session.config.rootpath.joinpath(type(session.items).__name__).touch()
+        """
+    )
+    pytester.makepyfile(
+        """
+        import pytest
+
+
+        @pytest.mark.wave("second")
+        def test_a():
+            pass
+
+
+        def test_b():
+            pass
+
+
+        def test_c():
+            pass
+        """
+    )
+
+    result = run()
+
+    # pytest takes any sequence.  One that can be sorted stays the object that the hook set, with what a hook keeps in it.
+    assert result.ret == pytest.ExitCode.OK
+    assert [nodeid.rpartition("::")[2] for nodeid in result.order] == ["test_b", "test_a"]
+    assert (pytester.path / "Tests").exists() == (sequence == "Tests")
+
+
 def test_collect_only_lists_the_tests_in_run_order(pytester, run):
     pytester.makeini(
         """

@@ -98,8 +98,14 @@ NO_WAVE = {
     ),
 }
 
+
+def written(marker: str) -> str:
+    """A marker as an error gives it: made anew from its arguments, so with the quotes of repr()."""
+    return marker.replace('"', "'")
+
+
 WRONG_FORM = {
-    marker: (DECLARED, marked(marker), [TEST, marker.partition("(")[0] + " marker"])
+    marker: (DECLARED, marked(marker), [TEST, marker.partition("(")[0] + " marker", f"not {written(marker)}"])
     for marker in [
         "wave()",
         'wave("install", "web")',
@@ -129,7 +135,7 @@ WRONG_FORM = {
 
 #: A group by function does not stop, whatever the value of the keyword.
 STOP_BY_FUNCTION = {
-    marker: (DECLARED, marked(marker), [TEST, 'by="function"', "stop_on_failure"])
+    marker: (DECLARED, marked(marker), [TEST, 'by="function"', "stop_on_failure", written(marker)])
     for marker in ['wave_group(by="function", stop_on_failure=True)', 'wave_group(by="function", stop_on_failure=False)']
 }
 

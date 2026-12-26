@@ -86,6 +86,8 @@ def test_plan_shows_waves_groups_and_tests(run, project, quiet):
         ],
         consecutive=True,
     )
+    if quiet:
+        assert result.stdout.lines[0] == "wave install"
 
 
 def test_plan_shows_the_selected_tests_only(run, project):

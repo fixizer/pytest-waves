@@ -237,12 +237,13 @@ MUTATIONS = [
         "reports of a stopping group not counted for its wave",
         "plugin.py",
         "            self._failures.add(group, report)",
-        "            self._failures.add(group, report)\n"
-        "            if group in self.classification.stops:\n"
-        "                self._failures._failed.pop(group.wave, None)",
+        "            class Apart(Group):\n"
+        "                wave = None  # equal to the group, which stops, but its failures count for no wave\n"
+        "\n"
+        "            self._failures.add(Apart(*group) if group in self.classification.stops else group, report)",
     ),
     Mutation(
-        "worker notes the failures of groups that do not stop",
+        "group that does not stop stopped by its first failure as well",
         "plugin.py",
         "        failed = self._failures.first(group) if group in self.classification.stops else None",
         "        failed = self._failures.first(group)",
@@ -326,7 +327,7 @@ MUTATIONS = [
         "worker reads the verdict for the wave before",
         "plugin.py",
         "self._channel.read_verdict(self.classification.waves.index(wave))",
-        "self._channel.read_verdict(self.classification.waves.index(wave) - 1)",
+        "self._channel.read_verdict(max(self.classification.waves.index(wave) - 1, 0))",
     ),
     Mutation(
         "test that has a next item but no verdict runs",
@@ -368,11 +369,29 @@ MUTATIONS = [
         "        first[classification.groups[item.nodeid]] = position",
     ),
     Mutation(
+        "tests of a group put in the order of their node ids, not in the order pytest gave them",
+        "plugin.py",
+        "        return wave_index[group.wave], first[group]\n",
+        "        return wave_index[group.wave], first[group], item.nodeid\n",
+    ),
+    Mutation(
         "worker does not put its tests in order (the ordering only in a sequential run)",
         "plugin.py",
         "            _put_in_order(session.items, self.classification)\n",
         "            if self.worker is None:\n"
         "                _put_in_order(session.items, self.classification)\n",
+    ),
+    Mutation(
+        "tests that a hook sets as a sequence that cannot be sorted not put in a list, so that the run ends with an internal error",
+        "plugin.py",
+        "                session.items = list(session.items)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "tests that a hook sets as a sequence of its own that can be sorted put in a list, which has nothing else that the hook keeps in it",
+        "plugin.py",
+        '            if not hasattr(session.items, "sort"):  #',
+        "            if not isinstance(session.items, list):  #",
     ),
     # plugin.py: the report attribute (open item 19)
     Mutation(
@@ -635,6 +654,12 @@ MUTATIONS = [
         "            pending is None\n",
     ),
     Mutation(
+        "whole-group selection: a collection that Ctrl-C ended checked (open item 21, decision 15)",
+        "plugin.py",
+        "            (pending is None or pending is self._pending)\n",
+        "            (pending is None or pending is self._pending or isinstance(pending, KeyboardInterrupt))\n",
+    ),
+    Mutation(
         "whole-group selection: the exception pending at the end of the collection not read",
         "plugin.py",
         "            (pending is None or pending is self._pending)\n            and not session.shouldfail\n",
@@ -809,7 +834,99 @@ MUTATIONS = [
         "whole-group selection: the children of the first report of a collector kept, not those of its last",
         "plugin.py",
         "        self._children[id(collector)] = list(children)\n",
-        "        self._children.setdefault(id(collector), list(children))\n",
+        "        self._children[id(collector)] = self._children.get(id(collector)) or list(children)\n",
+    ),
+    Mutation(
+        "whole-group selection: what is around a collector left out of its report, so that a part passes of a module where the session has collected the collector for each backend, made in the module, before it gives that one (open item 28)",
+        "plugin.py",
+        "        self._children[id(collector)] = list(children)\n",
+        "        children = [child for child in children if child not in collector.listchain()]\n"
+        "        self._children[id(collector)] = list(children)\n",
+    ),
+    Mutation(
+        "whole-group selection: what has the place of a collector left out of its report, so that a part passes of a module where a collector in the place of a test gives it once for each backend (open item 28)",
+        "plugin.py",
+        "        self._children[id(collector)] = list(children)\n",
+        "        children = [child for child in children if self.place(child) != self.place(collector)]\n"
+        "        self._children[id(collector)] = list(children)\n",
+    ),
+    Mutation(
+        "whole-group selection: each place in a report given before the next one is taken, so that the run ends with an internal error where a collector in a class gives the class twice before a report lists it (open item 28)",
+        "plugin.py",
+        "            places.append(self._place(child, collector, before[label]))\n",
+        "            places.append(self._place(child, collector, before[label]))\n"
+        "            child.__dict__[_PLACE] = places[-1]\n",
+    ),
+    Mutation(
+        "whole-group selection: what has the node id of a collector left out of its report, so that a module of a plugin with the node id of the collector that makes it has no tests (open item 28)",
+        "plugin.py",
+        "        self._children[id(collector)] = list(children)\n",
+        "        children = [child for child in children if child.nodeid != collector.nodeid]\n"
+        "        self._children[id(collector)] = list(children)\n",
+    ),
+    Mutation(
+        "whole-group selection: the reports followed without end where they lead back to a collector, so that the run ends with an internal error (open item 28)",
+        "plugin.py",
+        "        way: dict[int, pytest.Collector] = {}\n"
+        "        lister = self._lister(node)\n"
+        "        while lister is not None and not _of_directory(lister) and id(lister) not in way:\n"
+        "            way[id(lister)] = lister\n"
+        "            lister = self._lister(lister)\n"
+        "        return [*way.values()]\n",
+        "        lister = self._lister(node)\n"
+        "        return [] if lister is None or _of_directory(lister) else [lister, *self._way(lister)]\n",
+    ),
+    Mutation(
+        "whole-group selection: a collector that a hook makes anew in each report of one in it collected without end (open item 28)",
+        "plugin.py",
+        "            if many and [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 2:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "whole-group selection: the fourth of the modules that a module class gives one in the report of the other taken for one made without end, so that its tests are missed (open item 28)",
+        "plugin.py",
+        "            if many and [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 2:\n",
+        "            if [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 2:\n",
+    ),
+    Mutation(
+        "whole-group selection: the reports of the modules of a file counted and not the modules, so that the last tests are missed of thirty modules made one in the report of the other (open item 28)",
+        "plugin.py",
+        "            many = len({*map(id, self._reported.get(collector.nodeid, []))}) > _MANY\n",
+        "            many = len(self._reported.get(collector.nodeid, [])) > _MANY\n",
+    ),
+    Mutation(
+        "whole-group selection: many modules that a module class gives in one report taken for ones made without end, so that their tests are missed (open item 28)",
+        "plugin.py",
+        "            if many and [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 2:\n",
+        "            if many:\n",
+    ),
+    Mutation(
+        "whole-group selection: what is in a class that stands in the reports of two files collected for the check without end where it leads back to its module, so that the run ends with an internal error (open item 28)",
+        "plugin.py",
+        "            if isinstance(child, pytest.Collector) and not _of_directory(child) and id(child) not in read:\n",
+        "            if isinstance(child, pytest.Collector) and not _of_directory(child):\n",
+    ),
+    Mutation(
+        "whole-group selection: of the sections of a file that have one name only the first collected for the check, so that a part passes that leaves out a test of another (open item 28)",
+        "plugin.py",
+        "        read.add(id(collector))\n"
+        "        for child in self.children(collector):\n"
+        "            if isinstance(child, pytest.Collector) and not _of_directory(child) and id(child) not in read:\n",
+        "        read.add(collector.nodeid)\n"
+        "        for child in self.children(collector):\n"
+        "            if isinstance(child, pytest.Collector) and not _of_directory(child) and child.nodeid not in read:\n",
+    ),
+    Mutation(
+        "whole-group selection: two directories that a hook gives each in the report of a module in the other read without end, so that the run ends with an internal error (open item 28)",
+        "classify.py",
+        "    if id(children) in read:\n        return []\n",
+        "",
+    ),
+    Mutation(
+        "whole-group selection: directories that a hook gives in the reports of each other's modules read once for every order of these modules, so that a run takes years with a few dozen of them (open item 28)",
+        "classify.py",
+        "    if id(children) in read:\n        return []\n    read[id(children)] = children\n",
+        "    if id(node) in read:\n        return []\n    read = {**read, id(node): children}\n",
     ),
     Mutation(
         "whole-group selection: the module collectors of a file in the reverse order of their reports",
@@ -899,11 +1016,13 @@ MUTATIONS = [
         "plugin.py",
         "        paths = {_path(one) for one in of_selected}\n"
         "        given = self._given[kind].get(of_selected[0].nodeid, {}).items()\n"
-        "        given = [one for place, one in given if self._in_the_run(self._last[place[:-1]])]\n"
+        "        # A directory that a hook makes in one has no place but its path, which does not say whose report lists it.\n"
+        "        given = [one for place, one in given if len(place) > 1 and self._in_the_run(self._last[place[:-1]])]\n"
         "        nodes, given = ([one for one in some if _file(one) in files or _path(one) not in paths] for some in (nodes, given))\n",
         "        paths = {one.path for one in of_selected}\n"
         "        given = self._given[kind].get(of_selected[0].nodeid, {}).items()\n"
-        "        given = [one for place, one in given if self._in_the_run(self._last[place[:-1]])]\n"
+        "        # A directory that a hook makes in one has no place but its path, which does not say whose report lists it.\n"
+        "        given = [one for place, one in given if len(place) > 1 and self._in_the_run(self._last[place[:-1]])]\n"
         "        nodes, given = ([one for one in some if _file(one) in files or one.path not in paths] for some in (nodes, given))\n",
     ),
     Mutation(
@@ -1238,8 +1357,8 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: several collectors of one name in one report taken for one (open item 28)",
         "plugin.py",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before[label])\n",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before[label] if isinstance(child, pytest.Item) else 0)\n",
+        "            places.append(self._place(child, collector, before[label]))\n",
+        "            places.append(self._place(child, collector, before[label] if isinstance(child, pytest.Item) else 0))\n",
     ),
     Mutation(
         "whole-group selection: a module numbered among those of its node id, so that it is another where one of its reports lists its doctests as well (open item 28)",
@@ -1250,8 +1369,8 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: several tests of one name in one report taken for one (open item 28)",
         "plugin.py",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before[label])\n",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before[label] if isinstance(child, pytest.Collector) else 0)\n",
+        "            places.append(self._place(child, collector, before[label]))\n",
+        "            places.append(self._place(child, collector, before[label] if isinstance(child, pytest.Collector) else 0))\n",
     ),
     Mutation(
         "whole-group selection: the node id and the name of a test read at the end of the collection, not kept from its report, so that a test that a hook gives others is taken for two tests (open item 28)",
@@ -1263,14 +1382,14 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: a collector numbered among all those in its report, not among those of its name, so that it is collected again where the report of another object of it lists others before it (open item 28)",
         "plugin.py",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before[label])\n",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before.total())\n",
+        "            places.append(self._place(child, collector, before[label]))\n",
+        "            places.append(self._place(child, collector, before.total()))\n",
     ),
     Mutation(
         "whole-group selection: the copies that a hook makes of a test or of a class with copy.copy taken for one, since they share its stash (open item 28)",
         "plugin.py",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before[label])\n",
-        "            place = child.__dict__[_PLACE] = child.stash.setdefault(_PLACE, self._place(child, collector, before[label]))\n",
+        "            child.__dict__[_PLACE] = place\n",
+        "            place = child.__dict__[_PLACE] = child.stash.setdefault(_PLACE, place)\n",
     ),
     Mutation(
         "whole-group selection: what the arguments name numbered by the report of the session, so that two objects of a file are taken for two files (--keep-duplicates, --pyargs, open item 28)",
@@ -1285,9 +1404,9 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: the tests of one name that a hook gives in place of a class, each in an object of the class of its own, taken for one (open item 28)",
         "plugin.py",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before[label])\n"
+        "            places.append(self._place(child, collector, before[label]))\n"
         "            before[label] += 1\n",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before[id(child.parent), label])\n"
+        "            places.append(self._place(child, collector, before[id(child.parent), label]))\n"
         "            before[id(child.parent), label] += 1\n",
     ),
     Mutation(
@@ -1365,14 +1484,14 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: a test that a hook gives beside its class known by the class, not by the report that lists it, so that it and one of its name in the class are taken for one (open item 28)",
         "plugin.py",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before[label])\n",
-        "            place = child.__dict__[_PLACE] = self._place(child, child.parent, before[label])\n",
+        "            places.append(self._place(child, collector, before[label]))\n",
+        "            places.append(self._place(child, child.parent, before[label]))\n",
     ),
     Mutation(
         "whole-group selection: the tests of one name that a hook gives beside their class taken for one (open item 28)",
         "plugin.py",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before[label])\n",
-        "            place = child.__dict__[_PLACE] = self._place(child, collector, before[label] if child.parent is collector else 0)\n",
+        "            places.append(self._place(child, collector, before[label]))\n",
+        "            places.append(self._place(child, collector, before[label] if child.parent is collector else 0))\n",
     ),
     Mutation(
         "whole-group selection: a class whose tests a hook gives in its place has every test of the report (open item 28)",
@@ -1401,6 +1520,18 @@ MUTATIONS = [
         "                        self._given[kind].setdefault(holder.nodeid, {})[place] = child\n",
         '                        if kind == "class" or set(self._given[kind]) <= {holder.nodeid}:\n'
         "                            self._given[kind].setdefault(holder.nodeid, {})[place] = child\n",
+    ),
+    Mutation(
+        "whole-group selection: a directory that a hook makes in a module or a class and gives in another report counted, so that the run ends with an internal error (open item 28)",
+        "plugin.py",
+        "        given = [one for place, one in given if len(place) > 1 and self._in_the_run(self._last[place[:-1]])]\n",
+        "        given = [one for place, one in given if self._in_the_run(self._last[place[:-1]])]\n",
+    ),
+    Mutation(
+        "whole-group selection: a directory that a hook gives in place of a class does not say which tests the class has, so that every run is refused (open item 28)",
+        "plugin.py",
+        "                    if holder is child:\n",
+        "                    if holder is child or isinstance(child, pytest.Directory):\n",
     ),
     Mutation(
         "whole-group selection: a test that a hook gives in the report of the directory noted for its class alone, not for its module as well (open item 28)",
@@ -1474,6 +1605,12 @@ MUTATIONS = [
         "                        self._told.setdefault(_typed(holder), {})[id(through)] = through\n",
     ),
     Mutation(
+        "whole-group selection: what a class in no file lists of one file there taken to say which tests another file there has, so that a part of that one passes (open item 28)",
+        "plugin.py",
+        "        in_file = [one for one in way if one is collector or _file(one) == _file(holder)]\n",
+        "        in_file = way\n",
+    ),
+    Mutation(
         "whole-group selection: what the collector of a plugin for a file lists of a module that it makes not taken for all of that module, since it is not around it (open item 28)",
         "plugin.py",
         "                    through = self._through(collector, holder)\n",
@@ -1489,7 +1626,7 @@ MUTATIONS = [
         "whole-group selection: a class that its module does not list taken itself where a hook gives its tests in a copy of the file as well (open item 28)",
         "plugin.py",
         "            elsewhere = any(_file(one) == _file(holder) for one in given)\n",
-        "            elsewhere = all(_file(one) == _file(holder) for one in given)\n",
+        "            elsewhere = bool(given) and all(_file(one) == _file(holder) for one in given)\n",
     ),
     Mutation(
         "whole-group selection: what a hook gives of a module in the report of another directory taken for all of it (open item 28)",
@@ -1518,26 +1655,50 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: a collector in another one of the file not collected, so that the tests of the class that it has are not found (open item 28)",
         "plugin.py",
-        "                self._collect_in(child)\n",
+        "                self._collect_in(child, read)\n",
         "                self.children(child)\n",
     ),
     Mutation(
         "whole-group selection: a class not collected where it can have a test of another class of the file, of which a hook gives one in the module (open item 28)",
         "plugin.py",
-        "            if isinstance(child, pytest.Collector) and not _of_directory(child):\n",
-        "            if isinstance(child, pytest.Collector) and not _of_directory(child) and not isinstance(child, pytest.Class):\n",
+        "            if isinstance(child, pytest.Collector) and not _of_directory(child) and id(child) not in read:\n",
+        "            if isinstance(child, pytest.Collector) and not _of_directory(child) and not isinstance(child, pytest.Class) and id(child) not in read:\n",
     ),
     Mutation(
         "whole-group selection: a directory in a file collected for the tests that a hook gives of a class in the file (open item 28)",
         "plugin.py",
-        "            if isinstance(child, pytest.Collector) and not _of_directory(child):\n",
-        "            if isinstance(child, pytest.Collector):\n",
+        "            if isinstance(child, pytest.Collector) and not _of_directory(child) and id(child) not in read:\n",
+        "            if isinstance(child, pytest.Collector) and id(child) not in read:\n",
     ),
     Mutation(
         "whole-group selection: what is in the directory of a file collected where the report of that directory has tests in place of the file (open item 28)",
         "plugin.py",
         "                    if _file(one) is not None:  # any other collector in the file can list more\n",
         "                    if True:\n",
+    ),
+    Mutation(
+        "whole-group selection: only the first collector of the selected tests asked for the sections into which a project sorts the tests of a file, so that a part passes beside a doctest (open item 28)",
+        "plugin.py",
+        "            for typed in dict.fromkeys(map(_typed, nodes)):\n",
+        "            for typed in dict.fromkeys(map(_typed, nodes[:1])):\n",
+    ),
+    Mutation(
+        "whole-group selection: of two collectors of a project that sort the tests of a file into sections only the first searched for more of them, so that a part passes (open item 28)",
+        "plugin.py",
+        "                for one in [*self._told.get(typed, {}).values()]:\n",
+        "                for one in [*self._told.get(typed, {}).values()][:1]:\n",
+    ),
+    Mutation(
+        "whole-group selection: of two collectors of a project that sort the tests of a file into sections only the last searched for more of them, so that a part passes (open item 28)",
+        "plugin.py",
+        "                for one in [*self._told.get(typed, {}).values()]:\n",
+        "                for one in [*self._told.get(typed, {}).values()][-1:]:\n",
+    ),
+    Mutation(
+        "whole-group selection: the other sections of a file collected for a class that stands whole in one of them, so that the error of another section ends a run of the class (open item 28)",
+        "plugin.py",
+        "            for typed in dict.fromkeys(map(_typed, nodes)):\n",
+        "            for typed in dict.fromkeys(map(_typed, around)):\n",
     ),
     Mutation(
         "whole-group selection: what a hook gives of a class, or of the doctests of a file, taken for all of the module with that node id (open item 28)",
@@ -1744,6 +1905,12 @@ MUTATIONS = [
         "        in_file = [one for one in way if _file(one) == _file(holder)]\n",
     ),
     Mutation(
+        "whole-group selection: a section of a file that makes the class of its tests itself taken for the outermost collector around them, so that a part of the class passes (open item 28)",
+        "plugin.py",
+        "        in_file = [one for one in way if one is collector or _file(one) == _file(holder)]\n",
+        "        in_file = [one for one in way if one is collector]\n",
+    ),
+    Mutation(
         "whole-group selection: a module that the module class of a project wraps taken itself where a hook gives a test of it in another file (open item 28)",
         "plugin.py",
         "            if typed not in listed and not told and not (own and elsewhere):\n",
@@ -1897,6 +2064,20 @@ MUTATIONS = [
         "        if isinstance(one, pytest.Collector) and not _of_directory(one):\n",
     ),
     Mutation(
+        "whole-group selection: a directory that a plugin collects as a pytest.File taken for no file, so that every run is refused where it leaves out a test of a module (open item 28)",
+        "plugin.py",
+        "        if isinstance(one, pytest.File):\n"
+        "            return one\n"
+        "        if isinstance(one, pytest.Collector) and not isinstance(one, (pytest.Session, pytest.Directory)) and not os.path.isdir(one.path):\n",
+        "        if isinstance(one, pytest.Collector) and not isinstance(one, (pytest.Session, pytest.Directory)) and not os.path.isdir(one.path):\n",
+    ),
+    Mutation(
+        "whole-group selection: a collector in a directory that has the path of that directory, as a class that a plugin makes in no file, taken for a directory (open item 28)",
+        "plugin.py",
+        "    return not isinstance(node, pytest.File) and str(node.path) != str(node.parent.path) and os.path.isdir(node.path)\n",
+        "    return not isinstance(node, pytest.File) and os.path.isdir(node.path)\n",
+    ),
+    Mutation(
         "whole-group selection: a directory that a plugin collects as a file taken for one that the check does not collect (open item 28)",
         "plugin.py",
         "    return not isinstance(node, pytest.File) and str(node.path) != str(node.parent.path) and os.path.isdir(node.path)\n",
@@ -1981,7 +2162,7 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: what a hook gives of a class in a module that the session collected for the one in its place counted, so that every run is refused (open item 28)",
         "plugin.py",
-        "        given = [one for place, one in given if self._in_the_run(self._last[place[:-1]])]\n",
+        "        given = [one for place, one in given if len(place) > 1 and self._in_the_run(self._last[place[:-1]])]\n",
         "        given = [one for _, one in given]\n",
     ),
     Mutation(
@@ -2015,6 +2196,18 @@ MUTATIONS = [
         "plugin.py",
         "                self._came.update(around[:end] for end in range(1, len(around)))\n",
         "                self._came.update(around[:end] for end in range(2, len(around)))\n",
+    ),
+    Mutation(
+        "whole-group selection: a class not counted in a module that a file beside it has the session collect, so that a part of the class passes (open item 28)",
+        "plugin.py",
+        "        first = [collector, *self._way(collector)][-1]\n",
+        "        first = collector\n",
+    ),
+    Mutation(
+        "whole-group selection: a module that a collector of a project has the session collect counted, so that every run is refused where that one leaves out a test (open item 28)",
+        "plugin.py",
+        "        own, self._collection.own = self._collection.own, isinstance(collector, pytest.Session)\n",
+        "        own, self._collection.own = self._collection.own, True\n",
     ),
     Mutation(
         "whole-group selection: the doctests of a module that no report lists left out where the arguments name a test beside them, so that a part of the module passes (open item 28)",
@@ -2061,6 +2254,18 @@ MUTATIONS = [
         "        return (yield)\n",
     ),
     Mutation(
+        "whole-group selection: every collector that reports counted, also one that a collector of a project or a hook has the session collect (open item 28)",
+        "plugin.py",
+        "        if self.own:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "whole-group selection: what a collector lists of its own taken for what a hook gives there, so that a class nested in a class that is checked is collected for the check too (open item 28)",
+        "plugin.py",
+        "            if child.parent is not collector:  # one of its own is of the groups that it is of itself\n",
+        "            if True:\n",
+    ),
+    Mutation(
         "whole-group selection: what the check collects taken for what a hook has the session collect, so that a part of a module passes in a later collection (open item 28)",
         "plugin.py",
         "        self._collection.own = False\n"
@@ -2074,8 +2279,26 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: a class that the session collected for a hook that adds its tests at the end left out where none of them is selected, so that a part passes (open item 28)",
         "plugin.py",
-        "        self._collection.tests.extend(items)\n",
+        "        self._collection.tests.extend(item for item in items if isinstance(item, pytest.Item))\n",
         "        del items\n",
+    ),
+    Mutation(
+        "whole-group selection: what a plugin gives in place of a test that it leaves out taken for a test, so that the run ends with a crash (open item 28)",
+        "plugin.py",
+        "        self._collection.tests.extend(item for item in items if isinstance(item, pytest.Item))\n",
+        "        self._collection.tests.extend(items)\n",
+    ),
+    Mutation(
+        "whole-group selection: of what an option leaves out only the functions counted, so that a run without the doctests that a hook adds at the end passes (open item 28)",
+        "plugin.py",
+        "        self._collection.tests.extend(item for item in items if isinstance(item, pytest.Item))\n",
+        "        self._collection.tests.extend(item for item in items if isinstance(item, pytest.Function))\n",
+    ),
+    Mutation(
+        "whole-group selection: only what the last option leaves out counted, as -m after -k, so that a run without a test that a hook adds at the end passes (open item 28)",
+        "plugin.py",
+        "        self._collection.tests.extend(item for item in items if isinstance(item, pytest.Item))\n",
+        "        self._collection.tests = [item for item in items if isinstance(item, pytest.Item)]\n",
     ),
     Mutation(
         "whole-group selection: a class that the session collected for a hook that adds one of its tests at the end left out where none is deselected, so that a part passes (open item 28)",
@@ -2309,9 +2532,9 @@ MUTATIONS = [
         "whole-group selection: a collector of another module that a hook gives in the report of a module collected for the check, though its tests do not count (open item 28)",
         "classify.py",
         "        if inside(child, key):\n"
-        "            tests += _tests(child, key, inside, collection)\n",
+        "            tests += _tests(child, key, inside, collection, read)\n",
         "        if inside(child, key):\n"
-        "            tests += _tests(child, key, inside, collection)\n"
+        "            tests += _tests(child, key, inside, collection, read)\n"
         "        elif inside is _in_module and isinstance(child, pytest.Collector):\n"
         "            collection.children(child)\n",
     ),
@@ -2787,23 +3010,16 @@ MUTATIONS = [
         '                lines = re.split(r"\\n(?=\\S)", str(report.longrepr).strip())[-1].splitlines()\n',
     ),
     Mutation(
-        "whole-group selection: the error of a collector that fails for the check has the first line of a text without a traceback, not the last (open item 28)",
+        "whole-group selection: the error of a collector that fails for the check has the beginning of its text, not the last line (open item 28)",
         "plugin.py",
         '                lines = re.split(r"\\n(?=\\S)", report.longreprtext)[-1].splitlines()  # the last line, and what is indented below it\n',
-        '                lines = report.longreprtext.splitlines()\n'
-        '                lines = lines[-1:] if lines and lines[-1].startswith("E ") else lines[:1]\n',
+        '                lines = re.split(r"\\n(?=\\S)", report.longreprtext)[0].splitlines()\n',
     ),
     Mutation(
         "whole-group selection: the error of a collector that fails for the check has the last line of its text alone, also where that is a value (open item 28)",
         "plugin.py",
         '                lines = re.split(r"\\n(?=\\S)", report.longreprtext)[-1].splitlines()  # the last line, and what is indented below it\n',
         "                lines = report.longreprtext.splitlines()[-1:]\n",
-    ),
-    Mutation(
-        "whole-group selection: the error of a collector that fails for the check has an earlier line of its text where the last begins with a bracket (open item 28)",
-        "plugin.py",
-        '                lines = re.split(r"\\n(?=\\S)", report.longreprtext)[-1].splitlines()  # the last line, and what is indented below it\n',
-        '                lines = re.split(r"\\n(?=\\w)", report.longreprtext)[-1].splitlines()  # the last line, and what is indented below it\n',
     ),
     Mutation(
         "whole-group selection: the error of a collector that fails for the check has a line that a tab indents alone, without the one above it (open item 28)",
@@ -2887,6 +3103,12 @@ MUTATIONS = [
         '        lines = ["no plan: pytest-waves is turned off (--no-waves)"]',
     ),
     Mutation(
+        "empty line before the plan with -q as well",
+        "plugin.py",
+        "    if reporter is not None and config.get_verbosity() >= 0:\n",
+        "    if reporter is not None:\n",
+    ),
+    Mutation(
         "plan and its notices not printed with -q",
         "plugin.py",
         "    for line in lines:\n        write(line)\n",
@@ -2906,7 +3128,7 @@ MUTATIONS = [
         "plan takes groups of the same key for one group",
         "plugin.py",
         "                tests.setdefault(group, []).append(item.nodeid)",
-        "                tests.setdefault(group._replace(kind=''), []).append(item.nodeid)",
+        "                tests.setdefault(next((other for other in tests if other.key == group.key), group), []).append(item.nodeid)",
     ),
     Mutation(
         "plan does not say which groups stop",
@@ -3151,12 +3373,6 @@ MUTATIONS = [
         "        if self.classification is None and self.worker is not None:\n"
         "            self._channel.write_classification(self.worker, Classification((), frozenset(), {}, frozenset()))\n"
         "        if self.classification is not None:\n            if self.worker is not None:\n",
-    ),
-    Mutation(
-        "controller does not look at what the workers found",
-        "plugin.py",
-        "        classification = self._channel.read_classification(node.workerinput[_WORKER])\n",
-        "        classification = None\n",
     ),
     Mutation(
         "controller reads what the first worker found, for every worker",
@@ -3429,6 +3645,12 @@ MUTATIONS = [
         "    @pytest.hookimpl(optionalhook=True)\n    def pytest_testnodedown",
         "    @pytest.hookimpl\n    def pytest_testnodedown",
     ),
+    Mutation(
+        "error for a worker that went down does not say that no test was running on it",
+        "plugin.py",
+        'f"worker {worker} went down with no test running on it: {error}"',
+        'f"worker {worker} went down: {error}"',
+    ),
     # scheduler.py: the test lists
     Mutation(
         "test lists of the workers not compared",
@@ -3554,6 +3776,21 @@ MUTATIONS = [
         "        if self._current < len(self._unfinished)",
     ),
     Mutation(
+        "first wave without tests not passed when the tests are handed out, so that no wave after it starts",
+        "scheduler.py",
+        "        self._give_verdict()\n"
+        "        self._pass_finished_waves()\n",
+        "        self._give_verdict()\n",
+    ),
+    Mutation(
+        "waves without tests passed before the first one has its verdict, so that a parallel run in which no test is selected ends with an internal error",
+        "scheduler.py",
+        "        self._give_verdict()\n"
+        "        self._pass_finished_waves()\n",
+        "        self._pass_finished_waves()\n"
+        "        self._give_verdict()\n",
+    ),
+    Mutation(
         "worker parks on the most distant wave, not the nearest",
         "scheduler.py",
         "        for groups in self._unassigned[self._current :]:\n",
@@ -3571,6 +3808,20 @@ MUTATIONS = [
         "scheduler.py",
         "        self._plan()\n        self._give_verdict()\n",
         "        self._plan()\n",
+    ),
+    Mutation(
+        "verdict for the first wave given only after the first tests are sent",
+        "scheduler.py",
+        "        self._give_verdict()\n"
+        "        self._pass_finished_waves()\n"
+        "        self._send()\n"
+        "\n"
+        "    def add_report",
+        "        self._pass_finished_waves()\n"
+        "        self._send()\n"
+        "        self._give_verdict()\n"
+        "\n"
+        "    def add_report",
     ),
     Mutation(
         "no verdict for the waves after the first",
@@ -3591,12 +3842,6 @@ MUTATIONS = [
         "        wave = self.classification.waves[max(self._current - 1, 0)]\n",
     ),
     Mutation(
-        "verdict written for the next wave",
-        "scheduler.py",
-        "        self._channel.write_verdict(self._current, ",
-        "        self._channel.write_verdict(self._current + 1, ",
-    ),
-    Mutation(
         "report counted for the first wave, not for the wave of its test",
         "scheduler.py",
         "        self._failures.add(self.classification.groups[report.nodeid], report)",
@@ -3607,13 +3852,14 @@ MUTATIONS = [
         "scheduler does not count the reports of a stopping group for its wave",
         "scheduler.py",
         "        self._failures.add(self.classification.groups[report.nodeid], report)",
+        "        class Apart(Group):\n"
+        "            wave = None  # equal to the group, which stops, but its failures count for no wave\n"
+        "\n"
         "        group = self.classification.groups[report.nodeid]\n"
-        "        self._failures.add(group, report)\n"
-        "        if group in self.classification.stops:\n"
-        "            self._failures._failed.pop(group.wave, None)",
+        "        self._failures.add(Apart(*group) if group in self.classification.stops else group, report)",
     ),
     Mutation(
-        "scheduler notes the failures of groups that do not stop",
+        "crash item withheld in a group that does not stop, once a test of it has failed",
         "scheduler.py",
         "        if group in self.classification.stops and self._failures.first(group) not in (None, test):",
         "        if self._failures.first(group) not in (None, test):",
@@ -3954,6 +4200,12 @@ MUTATIONS = [
         "        return waves[0]\n",
     ),
     Mutation(
+        "wave of a test given by the marker farthest from it, such as that of its module, not by the closest",
+        "classify.py",
+        '    marker = item.get_closest_marker("wave")\n',
+        '    marker = next(reversed([*item.iter_markers("wave")]), None)\n',
+    ),
+    Mutation(
         "wave marker with a keyword accepted",
         "classify.py",
         "    if len(marker.args) != 1 or marker.kwargs or not isinstance(marker.args[0], str):",
@@ -3987,12 +4239,26 @@ MUTATIONS = [
         '    if marker is None or (not marker.args and len(marker.kwargs) > 1 and marker.kwargs.get("by", "") is None):\n'
         '        by = "module"\n',
     ),
+    Mutation(
+        "marker in the error of its form given without its keywords",
+        "classify.py",
+        '    arguments += [f"{name}={value!r}" for name, value in marker.kwargs.items()]\n',
+        "",
+    ),
     # classify.py: the groups
     Mutation(
-        "kind of the group dropped, so a name equal to a module is that module",
+        "kind of a named group dropped, so one with the name of a module is that module",
         "classify.py",
-        "Group(wave, *_group(item))",
-        'Group(wave, "x", _group(item)[1])',
+        '        return "name", marker.args[0]\n',
+        '        return "module" if marker.args[0].endswith(".py") else "name", marker.args[0]\n',
+    ),
+    Mutation(
+        "group of a test given by the marker farthest from it, such as that of its module, not by the closest",
+        "classify.py",
+        '    marker = item.get_closest_marker("wave_group")\n'
+        "    # Either form may have",
+        '    marker = next(reversed([*item.iter_markers("wave_group")]), None)\n'
+        "    # Either form may have",
     ),
     Mutation(
         "xdist_group marker taken as the group name of a test without a wave_group marker",
@@ -4034,6 +4300,12 @@ MUTATIONS = [
         "classify.py",
         '{item.originalname}"',
         '{item.function.__name__}"',
+    ),
+    Mutation(
+        "function key of a test that another plugin collects is the node id of what is around it, so its tests are one group",
+        "classify.py",
+        '        return "function", item.nodeid\n',
+        '        return "function", item.parent.nodeid\n',
     ),
     Mutation(
         "class key cut from the node id",
@@ -4207,6 +4479,14 @@ MUTATIONS = [
         "    file = node.getparent(pytest.File)\n",
     ),
     Mutation(
+        "a test asked for its file, and one that knows none, as one of sybil, keyed by the path in its own node id (open item 28)",
+        "classify.py",
+        "    file = next((one for one in reversed(chain) if isinstance(one, pytest.File)), None)\n",
+        "    file = node.getparent(pytest.File)\n"
+        "    if file is None:\n"
+        "        return None\n",
+    ),
+    Mutation(
         "kind decided by the module that a test gives when it is asked, so an example of sybil joins the group of the module (open item 28)",
         "classify.py",
         "    return next((one for one in chain if isinstance(one, kind) and one.path == file.path), None)\n",
@@ -4305,6 +4585,14 @@ MUTATIONS = [
         "classify.py",
         '    if marker is None or "stop_on_failure" not in marker.kwargs:\n        return False\n',
         '    if marker is None or "stop_on_failure" not in marker.kwargs:\n        return True\n',
+    ),
+    Mutation(
+        "stop_on_failure taken from a marker farther from the test where the closest has none",
+        "classify.py",
+        '    marker = item.get_closest_marker("wave_group")\n'
+        '    if marker is None or "stop_on_failure" not in marker.kwargs:\n',
+        '    marker = next((one for one in item.iter_markers("wave_group") if "stop_on_failure" in one.kwargs), None)\n'
+        '    if marker is None or "stop_on_failure" not in marker.kwargs:\n',
     ),
     Mutation(
         "tests of a group that disagree on stop_on_failure accepted",
@@ -4424,6 +4712,12 @@ MUTATIONS = [
         "            pass\n",
     ),
     Mutation(
+        "whole-group selection: a partial selection refused in every group whose tests that are not selected are classified, whether it allows none or not",
+        "classify.py",
+        "        if group in wholes:\n",
+        "        if True:\n",
+    ),
+    Mutation(
         "whole-group selection: the group of a test that is not selected taken by its key without its wave",
         "classify.py",
         "            group = Group(_wave(item, waves, default), *_group(item))\n            _stops(item)\n",
@@ -4448,6 +4742,14 @@ MUTATIONS = [
         "classify.py",
         "    if marker is None or _KEYWORD not in marker.kwargs:\n",
         "    if marker is None or marker.kwargs.get(_KEYWORD) is None:\n",
+    ),
+    Mutation(
+        "whole-group selection: the keyword taken from a marker farther from the test where the closest has none",
+        "classify.py",
+        '    marker = item.get_closest_marker("wave_group")\n'
+        "    if marker is None or _KEYWORD not in marker.kwargs:\n",
+        '    marker = next((one for one in item.iter_markers("wave_group") if _KEYWORD in one.kwargs), None)\n'
+        "    if marker is None or _KEYWORD not in marker.kwargs:\n",
     ),
     Mutation(
         "whole-group selection: the keyword accepted with a named group",
@@ -4706,6 +5008,12 @@ MUTATIONS = [
         "                for node in dict.fromkeys((found[0], found[-1])):\n",
     ),
     Mutation(
+        "whole-group selection: of the classes of the selected tests of a group only the first searched for the tests left out (open item 28)",
+        "classify.py",
+        "                for node in collection.of_class(classes):\n",
+        "                for node in collection.of_class(classes[:1]):\n",
+    ),
+    Mutation(
         "whole-group selection: the tests of a describe block in a class not looked for in its group (open item 28)",
         "classify.py",
         '                    tests += [("class", test) for test in _tests(node, key, _in_class, collection)]\n',
@@ -4724,8 +5032,9 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: the tests of a class in a describe block classified with the class around the block (open item 28)",
         "classify.py",
-        "            tests += _tests(child, key, inside, collection)\n",
-        "            tests += _tests(child, key, inside if inside is _in_module else lambda child, key: True, collection)\n",
+        "            tests += _tests(child, key, inside, collection, read)\n",
+        "            anything = inside if inside is _in_module else lambda child, key: True\n"
+        "            tests += _tests(child, key, anything, collection, read)\n",
     ),
     Mutation(
         "whole-group selection: only the last collector that a plugin makes in a class searched for tests (open item 28)",
@@ -4740,9 +5049,9 @@ MUTATIONS = [
         "whole-group selection: a class nested in a class that is checked collected for the check, though its tests do not count (open item 28)",
         "classify.py",
         "        if inside(child, key):\n"
-        "            tests += _tests(child, key, inside, collection)\n",
+        "            tests += _tests(child, key, inside, collection, read)\n",
         "        if inside(child, key):\n"
-        "            tests += _tests(child, key, inside, collection)\n"
+        "            tests += _tests(child, key, inside, collection, read)\n"
         "        elif inside is _in_class and isinstance(child, pytest.Collector):\n"
         "            collection.children(child)\n",
     ),
@@ -4837,8 +5146,10 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: another object of a selected test counts as left out (--keep-duplicates, open item 28)",
         "classify.py",
-        "        if place in places:\n            continue\n",
-        "",
+        "        if place in places:\n"
+        "            continue\n",
+        "        if test in chosen:\n"
+        "            continue\n",
     ),
     Mutation(
         "whole-group selection: a test that a hook puts in place of another counts for none, so that a whole selection is refused (open item 28)",
@@ -4923,6 +5234,12 @@ MUTATIONS = [
         "plugin.py",
         "        return bool(self._apart) and any(_in_file(one) in self._apart for one in item.listchain())\n",
         "        return bool(self._apart) and any(one.nodeid in {nodeid for nodeid, _ in self._apart} for one in item.listchain())\n",
+    ),
+    Mutation(
+        "whole-group selection: a module or a class that no report lists taken for one that the report of the collector around it lists (open item 28)",
+        "plugin.py",
+        "        return self._last[place[:-1]] if len(place) > 1 and self._in_a_report(node) else None\n",
+        "        return self._last.get(place[:-1]) if len(place) > 1 else None\n",
     ),
     Mutation(
         "whole-group selection: every selected test of a file counted by its node id where the check collected a class of the file that no report lists (open item 28)",
@@ -5121,14 +5438,14 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: only classes collected for the check",
         "classify.py",
-        "            tests += _tests(child, key, inside, collection)\n",
+        "            tests += _tests(child, key, inside, collection, read)\n",
         "            if isinstance(child, (pytest.Item, pytest.Class)):\n"
-        "                tests += _tests(child, key, inside, collection)\n",
+        "                tests += _tests(child, key, inside, collection, read)\n",
     ),
     Mutation(
         "whole-group selection: nested classes left out of the module's group",
         "classify.py",
-        "            tests += _tests(child, key, inside, collection)\n",
+        "            tests += _tests(child, key, inside, collection, read)\n",
         "            tests += [child] if isinstance(child, pytest.Item) else [test for test in collection.children(child) if isinstance(test, pytest.Item)]\n",
     ),
     Mutation(
@@ -5587,6 +5904,12 @@ MUTATIONS = [
         "            by = path\n",
     ),
     Mutation(
+        "whole-group selection: the error names the directory of a file in which a hook gives a module of another directory, though the path of the module runs it (open item 28)",
+        "plugin.py",
+        "            found = first.path == by and lister.path == by.parent\n",
+        "            found = first.path == by and lister.path == path.parent\n",
+    ),
+    Mutation(
         "whole-group selection: the error names the directory for the path of a test, and not for that of its file, so that it is the very run that failed (open item 28)",
         "plugin.py",
         "            elsewhere |= not found and (whole or _file(first) == _file(holder) and path.is_relative_to(lister.path))\n",
@@ -5641,6 +5964,20 @@ MUTATIONS = [
         "plugin.py",
         "            lister = self._lister(first)\n",
         "            lister = self._last[self.place(first)[:-1]]\n",
+    ),
+    Mutation(
+        "whole-group selection: the error names the file alone for a class that pytest finds by its names, as if the group were in the report of a directory with the path of the file (open item 28)",
+        "plugin.py",
+        "            first = [node, *self._way(node)][-1]\n",
+        "            first = node\n",
+    ),
+    Mutation(
+        "whole-group selection: the error names the path of the file, by which pytest does not find the group, once a hook has added a test of it (open item 28)",
+        "plugin.py",
+        "            if lister is None:  # a hook added it, or one around it\n"
+        "                continue\n",
+        "            if lister is None:  # a hook added it, or one around it\n"
+        "                return None\n",
     ),
     Mutation(
         "whole-group selection: the error names the directory above the one for which a plugin has a collector that is no pytest.Directory (open item 28)",
@@ -5856,6 +6193,13 @@ MUTATIONS = [
         "return self.listed(node)\n",
     ),
     Mutation(
+        "whole-group selection: a test taken for a collector with its node id, so that every run of a class with the node id of a doctest is refused (open item 28)",
+        "plugin.py",
+        "            if isinstance(child, pytest.Collector):\n"
+        "                self._listed.setdefault(child.nodeid, {})[place] = child\n",
+        "            self._listed.setdefault(child.nodeid, {})[place] = child\n",
+    ),
+    Mutation(
         "whole-group selection: the error names the file around a module that a hook gives in the report of the directory, by which pytest does not find the module (open item 28)",
         "plugin.py",
         "        return any(one.path == file.path and (type(one) is pytest.Module or self._in_a_report(one)) for one in first)\n",
@@ -5924,8 +6268,8 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: the error names a file itself, not the one that includes it, in a directory with a collector of a plugin that is no pytest.Directory (open item 28)",
         "plugin.py",
-        "        return [] if lister is None or _of_directory(lister) else [lister, *self._way(lister)]\n",
-        "        return [] if isinstance(lister, (pytest.Session, pytest.Directory, type(None))) else [lister, *self._way(lister)]\n",
+        "        while lister is not None and not _of_directory(lister) and id(lister) not in way:\n",
+        "        while not isinstance(lister, (pytest.Session, pytest.Directory, type(None))) and id(lister) not in way:\n",
     ),
     Mutation(
         "whole-group selection: the error does not say that the other tests run as well where pytest finds nothing of the group by its names (open item 28)",
@@ -6236,16 +6580,16 @@ MUTATIONS = [
         "whole-group selection: the tests below a collector listed with its own tests first, not in the order of the collection",
         "classify.py",
         "    tests = []\n"
-        "    for child in collection.children(node):\n",
+        "    for child in children:\n",
         "    tests = []\n"
-        "    for child in sorted(collection.children(node), key=lambda child: not isinstance(child, pytest.Item)):\n",
+        "    for child in sorted(children, key=lambda child: not isinstance(child, pytest.Item)):\n",
     ),
     Mutation(
         "whole-group selection: only modules and classes inside a module searched for the tests of its group",
         "classify.py",
-        "            tests += _tests(child, key, inside, collection)\n",
+        "            tests += _tests(child, key, inside, collection, read)\n",
         "            if isinstance(child, (pytest.Item, pytest.Module, pytest.Class)):\n"
-        "                tests += _tests(child, key, inside, collection)\n",
+        "                tests += _tests(child, key, inside, collection, read)\n",
     ),
     Mutation(
         "whole-group selection: the error names the first five tests left out by node id, not in the order of the collection",

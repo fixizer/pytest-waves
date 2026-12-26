@@ -290,7 +290,7 @@ def _no_bytecode(monkeypatch: pytest.MonkeyPatch) -> None:
     it compares the size and the whole second of the time.
     """
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
-    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")  # for the workers
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")  # for the workers, and for a run in a process of its own
 
 
 @pytest.fixture

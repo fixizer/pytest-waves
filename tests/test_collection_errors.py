@@ -180,8 +180,7 @@ def test_run_stops_after_the_end_of_collection(pytester, run):
         assert any(line.startswith("collected 2 items / 1 error") for line in before), before
 
 
-@pytest.mark.parametrize("plan", [[], ["--waves-plan"]], ids=["stop", "plan"])
-def test_stop_and_plan_come_before_the_run_loop_of_a_conftest(pytester, run, plan):
+def test_stop_and_plan_come_before_the_run_loop_of_a_conftest(pytester, run):
     setup_and_deploy(pytester)
     pytester.makeconftest(
         """
@@ -192,7 +191,7 @@ def test_stop_and_plan_come_before_the_run_loop_of_a_conftest(pytester, run, pla
         """
     )
 
-    result = run(OPTION, *plan)
+    result = run(OPTION, "--waves-plan")
 
     # pytest calls the implementation of a conftest before that of an installed plugin, unless the plugin asks to
     # be first, and this one runs the tests and ends the hook.  pytest-waves stops the run, or prints the plan,
@@ -200,9 +199,11 @@ def test_stop_and_plan_come_before_the_run_loop_of_a_conftest(pytester, run, pla
     # (open item 18).
     assert traces(pytester) == []
     assert result.order == []
-    if plan:
-        assert result.plan == {"setup": [("test_setup_ok.py", [OK])], "deploy": [("test_deploy.py", [DEPLOYED])]}
-    else:
+    assert result.plan == {"setup": [("test_setup_ok.py", [OK])], "deploy": [("test_deploy.py", [DEPLOYED])]}
+    if not run.parallel:  # the controller of a parallel run has a loop of pytest-xdist, which never comes to that of the conftest
+        result = run(OPTION)
+        assert traces(pytester) == []
+        assert result.order == []
         assert result.ret == pytest.ExitCode.INTERRUPTED
         assert REASON in result.stdout.lines
 

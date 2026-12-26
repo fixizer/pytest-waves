@@ -28,8 +28,9 @@ class Group(NamedTuple):
     #: not that of the module with the same path (open item 23).
     kind: str
     #: The node id of the module, class or function, the name of the group, or for a file group the node id
-    #: of the file or, for a test that a hook adds without a file, that of the directory it is added under or
-    #: "" directly under the session (see _file_key).
+    #: of the file.  For the file group of a test that a hook adds without a file, it is that of the directory
+    #: it is added under, "" directly under the session, or the path that the node id of the test names (see
+    #: _file_key).
     key: str
 
 
@@ -72,8 +73,9 @@ class Collection(Protocol):
         """The classes of a group by class, given those of its selected tests, and what a hook gives of them in another report."""
 
     def collect_around(self, nodes: Sequence[pytest.Collector]) -> None:
-        """Collect what has the node id of one of these or of a collector around it below the directories: it can list more of their
-        group."""
+        """Collect what has the node id of one of these or of a collector around it below the directories, and where a hook gives
+        tests of one of these in the report of another collector in its file, every collector in the outermost one around that:
+        it can list more of their group."""
 
     def reports(self) -> int:
         """How many collectors have reported.  More than before: what was collected for the check can list more of a group."""
@@ -91,7 +93,8 @@ class Collection(Protocol):
         """Whether the reports have the file in another collector with its path."""
 
     def other_directory(self, kind: str, nodes: Sequence[pytest.Item | pytest.Collector], path: Path) -> Path | None:
-        """The directory to run for these, of a group of a kind, where pytest does not find them by this path of their file."""
+        """The directory to run for these, of a group of a kind, where pytest does not find all of them by this path of their
+        file."""
 
     def name(self, node: pytest.Item | pytest.Collector) -> str | None:
         """The name by which pytest finds the node, or None where it finds it by none."""
@@ -236,6 +239,7 @@ def _group(item: pytest.Item) -> tuple[str, str]:
 
     # The keys come from the collection tree, not from splitting the node id of the test: a
     # parametrized id may itself contain "::" or "[", and so may the name of a directory or a file.
+    # Only for a test that a hook adds with no file above it can the node id say more (_file_key).
     if by == "function":
         if isinstance(item, pytest.Function):
             # All parametrized cases of the function.
@@ -539,15 +543,22 @@ def _tests(
     key: str,
     inside: Callable[[pytest.Item | pytest.Collector, str], bool],
     collection: Collection,
+    read: dict[int, list[pytest.Item | pytest.Collector]] | None = None,
 ) -> list[pytest.Item]:
     """A test itself, or every test below a collector that is in the module or the class with the node id ``key``, as the reports
-    list them.  ``inside`` says whether a node is.  What is not, is not collected."""
+    list them.  ``inside`` says whether a node is.  What is not, is not collected.  ``read`` has what each report read so far lists,
+    by its id(): each is read once, also that of a directory that a hook gives in the report of a module in it."""
     if isinstance(node, pytest.Item):
         return [node]
+    read = {} if read is None else read
+    children = collection.children(node)
+    if id(children) in read:
+        return []
+    read[id(children)] = children
     tests = []
-    for child in collection.children(node):
+    for child in children:
         if inside(child, key):
-            tests += _tests(child, key, inside, collection)
+            tests += _tests(child, key, inside, collection, read)
     return tests
 
 
@@ -581,7 +592,9 @@ def _command(config: pytest.Config, group: Group, test: pytest.Item, collection:
     node id in two files is named in one of them, and so is such a module
     where both have one path.  A class that a plugin makes with no file above
     it is run by the path of its directory, after which pytest takes no names,
-    and so is a module that a hook gives in the report of another directory.
+    and a module that a hook gives in the reports of other directories by that
+    of the directory around all in whose reports the group is
+    (Collection.other_directory).
     """
     collector = test.getparent(pytest.Class) if group.kind == "class" else _outermost(test, pytest.Module)
     nodes = collection.of_class([collector]) if group.kind == "class" else collection.of_module([collector])

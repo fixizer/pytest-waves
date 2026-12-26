@@ -389,7 +389,7 @@ def test_stop_does_not_reach_a_group_of_another_kind_with_the_same_key(pytester,
         """
     )
 
-    result = run()
+    result = run(*["-n", "1"] * run.parallel)  # one worker, which has both groups
 
     # The name "test_a.py" is the key of the module's group as well, and both groups stop at their first
     # failure.  They are two groups all the same: the failure of test_1 skips test_2 and not test_3.
@@ -422,7 +422,7 @@ def test_group_that_does_not_stop_goes_on_beside_a_group_of_another_kind_with_it
         """
     )
 
-    result = run()
+    result = run(*["-n", "1"] * run.parallel)  # one worker, which has both groups
 
     # Only the group named "test_a.py" stops at its first failure, and it has none.  The module's group, which has the same key
     # and the failure of test_1, goes on.

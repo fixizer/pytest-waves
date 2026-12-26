@@ -22,12 +22,13 @@ import pytest
 BOTH = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
 
 #: Stands in for pytest-rerunfailures 16.7 with --reruns 1: a test that fails is run once more, unless its marker says
-#: flaky(reruns=0).  It keeps the order of the plugin's reports.  Each attempt has a start and a finish, and the
-#: reports of setup, call and teardown come together, after the teardown; so that of a failed subtest, which pytest makes
-#: while the test runs, comes before them.  In an attempt that is run again, the report of each failed phase has the
-#: outcome "rerun", and that of the call as well when only a subtest failed.  The plugin takes the failed subtests of
-#: such an attempt out of pytest's counts too, and this stand-in only in the process that runs the test, so no test here
-#: looks at the exit code of a run in which a subtest failed first and passed then.
+#: flaky(reruns=0).  It gives the plugin's reports in their order (but that of a subtest that fails in the first setup of
+#: its test, for which the plugin gives none).  Each attempt has a start and a finish, and the reports of setup, call and
+#: teardown come together, after the teardown; so that of a failed subtest, which pytest makes while the test runs, comes
+#: before them.  In an attempt that is run again, the report of each failed phase has the outcome "rerun", and that of the
+#: call as well when only a subtest failed.  The plugin takes the failed subtests of such an attempt out of the count of
+#: failed tests that decides the exit code, and this stand-in does not.  So no test here looks at the exit code of a run in
+#: which a subtest failed first and passed then.
 RERUNS = """
 import pytest
 from _pytest.runner import runtestprotocol
@@ -427,7 +428,6 @@ def test_worker_crash_after_a_failure_that_passed_on_the_rerun_fails_the_test_it
 
     # The subtest of test_1 fails in its first attempt, and test_1 passes on its rerun, so the group has not stopped, and
     # test_2 was running when its worker crashed.  So the crash is reported for test_2, not as an error for the worker.
-    assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes[T2] == "failed"
     assert result.collection_errors == []
     result.stdout.fnmatch_lines([f"*worker 'gw*' crashed while running '{T2}'*"])
@@ -473,7 +473,6 @@ def test_1(subtests):
     result = run("-n", "2")
 
     # The worker has started test_1 and not finished it, so test_1 is the crash item.
-    assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes[T1].endswith("rerun, failed"), result.outcomes
     assert result.collection_errors == []
     result.stdout.fnmatch_lines([f"*worker 'gw*' crashed while running '{T1}'*"])

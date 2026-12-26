@@ -181,8 +181,13 @@ class _Run:
         self._collection.add(collector, [])
 
     def pytest_deselected(self, items: Sequence[pytest.Item]) -> None:
-        """Note the tests that are left out by an option such as -k: pytest came to them all the same (open item 28)."""
-        self._collection.tests.extend(items)
+        """Note the tests that are left out by an option such as -k: pytest came to them all the same (open item 28).
+
+        A plugin can hand over objects of its own in their place, which have
+        no parent and no node id, as pytest-testmon does.  They count for
+        nothing.
+        """
+        self._collection.tests.extend(item for item in items if isinstance(item, pytest.Item))
 
     @pytest.hookimpl(wrapper=True)
     def pytest_collection_modifyitems(self) -> Generator[None, None, None]:
@@ -260,6 +265,8 @@ class _Run:
                 self._state = WaveState(
                     self.classification.waves, self.classification.continue_on_failure, self._failures
                 )
+            if not hasattr(session.items, "sort"):  # a hook can set another sequence, as a tuple, which pytest takes
+                session.items = list(session.items)
             _put_in_order(session.items, self.classification)
 
     @property
@@ -400,6 +407,10 @@ _run_key = pytest.StashKey[_Run]()
 #: makes with copy.copy.
 _PLACE = "_waves_place"
 
+#: How many collectors with one node id report before the check looks whether they lie in each other without end
+#: (_Collection.children).
+_MANY = 50
+
 
 class _Collection:
     """The collection as the check of whole-group selection reads it (open item 21; classify.Collection).
@@ -436,10 +447,13 @@ class _Collection:
         #: The classes and the modules (_typed) of which the reports tell all that pytest runs, each with the collectors, by id(),
         #: in which the reports list it (_through).
         self._told: dict[tuple[object, str | None], dict[int, pytest.Collector]] = {}
-        #: Whether it is pytest itself that has the session collect now, not a collector of a project nor a hook (_in_the_run).
+        #: False while a collector other than the session is being collected, and in pytest_collection_modifyitems: it is a collector
+        #: of a project or a hook, not pytest itself, that has the session collect then (_in_the_run).  What a hook has it collect at
+        #: another time, as in pytest_sessionstart, is taken for what pytest collects (a limit, open item 28).
         self.own = True
-        #: The tests to which pytest came, selected or not, until it is asked for them, and the places of the collectors that pytest
-        #: itself had the session collect, then also of all that is around those tests.
+        #: The tests to which pytest came, those of the run and those that it was told are left out (pytest_deselected), until it is
+        #: asked for them, and the places of the collectors that pytest itself had the session collect, then also of all that is around
+        #: those tests.
         self.tests: list[pytest.Item] = []
         self._came: set[object] = set()
         #: The classes and the modules that no report lists and that were collected for the check (_in_file).
@@ -452,6 +466,12 @@ class _Collection:
 
         The report of the session lists what the arguments name, so nothing is
         read from it.
+
+        A hook can give a collector in its own report, or in that of one to
+        which pytest comes from it, as to have a module run twice: a file is
+        collected once more then, and its last report says what it has.  Its
+        place is in the report that gave it last, so the places of all that a
+        report lists are taken before one of them is given.
         """
         if isinstance(collector, pytest.Session):
             return
@@ -461,10 +481,13 @@ class _Collection:
         if self.own:
             self._came.add(self.place(collector))
         before: Counter[object] = Counter()
+        places = []
         for child in children:
             label = _label(child)
-            place = child.__dict__[_PLACE] = self._place(child, collector, before[label])
+            places.append(self._place(child, collector, before[label]))
             before[label] += 1
+        for child, place in zip(children, places):
+            child.__dict__[_PLACE] = place
             self._names[place] = child.name
             if isinstance(child, pytest.Collector):
                 self._listed.setdefault(child.nodeid, {})[place] = child
@@ -505,17 +528,18 @@ class _Collection:
     def of_module(self, modules: Sequence[pytest.Module]) -> list[pytest.Item | pytest.Collector]:
         """What the reports list of a group by module, given the module objects of its selected tests.
 
-        That is each module collector with the node id that is the key of the
-        group, those that reported before the others: the Module of the file,
-        with --doctest-modules its DoctestModule, and those of other plugins,
-        which have the node id of the file unless the plugin gives them one.
-        Those of an earlier collection of the session are among them
-        (decision 25).  One that a plugin makes inside another, with its node
-        id, is read with that one as well.  One inside a module of the same
-        path with another node id is of the group of that one, and a file that
-        a plugin collects in a module is a group of its own.  And it is what a
-        hook gives of the module in the report of a collector outside of it,
-        as for a class (of_class).
+        That is each module collector in the run (_in_the_run) with the node
+        id that is the key of the group, those that reported before the
+        others: the Module of the file, with --doctest-modules its
+        DoctestModule, and those of other plugins, which have the node id of
+        the file unless the plugin gives them one.  Those of an earlier
+        collection of the session are among them (decision 25).  One that a
+        plugin makes inside another, with its node id, is read with that one
+        as well.  One inside a module of the same path with another node id is
+        of the group of that one, and a file that a plugin collects in a
+        module is a group of its own.  And it is what a hook gives of the
+        module in the report of a collector outside of it, as for a class
+        (of_class).
         """
         nodes = [node for node in self._like(modules) if isinstance(node, pytest.Module)]
         nodes = [node for node in nodes if collectors_of_groups(node)["module"].nodeid == modules[0].nodeid]
@@ -524,17 +548,18 @@ class _Collection:
     def of_class(self, classes: Sequence[pytest.Class]) -> list[pytest.Item | pytest.Collector]:
         """What the reports list of a group by class (open item 28), given the class objects of its selected tests.
 
-        That is each class with the node id that is the key of the group: one
-        alone, but where a plugin gives several classes one node id, as
-        pytest-describe does with a class of one name in each of two blocks to
-        which it gives one name.  Of several objects of a class (place), it is
-        each that holds a selected test, or for one without a report the last
-        that reported, and where none holds one the last, with the children of
-        the last that reported.  And it is each test, and each collector in the
-        class, that a hook gives in the report of a collector outside of the
+        That is each class in the run (_in_the_run) with the node id that is
+        the key of the group: one alone, but where a plugin gives several
+        classes one node id, as pytest-describe does with a class of one name
+        in each of two blocks to which it gives one name.  Of several objects
+        of a class (place), it is each that holds a selected test, or for one
+        without a report the last that reported, and where none holds one the
+        last, with the children of the last that reported.  And it is each
+        test, and each collector in the class but a directory (a limit, open
+        item 28), that a hook gives in the report of a collector outside of the
         class, as pytest_pycollect_makeitem can give the tests of a class in
-        that of the module.  Where the hook gives them in place of the class, no
-        report lists the class, and pytest does not collect it.
+        that of the module.  Where the hook gives them in place of the class,
+        no report lists the class, and pytest does not collect it.
         """
         holders = {id(self._that_reported(cls)) for cls in classes}
         objects: dict[object, list[pytest.Class]] = {}
@@ -568,7 +593,8 @@ class _Collection:
         files = {_file(one) for one in of_selected}
         paths = {_path(one) for one in of_selected}
         given = self._given[kind].get(of_selected[0].nodeid, {}).items()
-        given = [one for place, one in given if self._in_the_run(self._last[place[:-1]])]
+        # A directory that a hook makes in one has no place but its path, which does not say whose report lists it.
+        given = [one for place, one in given if len(place) > 1 and self._in_the_run(self._last[place[:-1]])]
         nodes, given = ([one for one in some if _file(one) in files or _path(one) not in paths] for some in (nodes, given))
         listed = {_typed(one) for one in nodes}
         for typed, holder in {_typed(one): one for one in of_selected}.items():
@@ -597,8 +623,10 @@ class _Collection:
 
         And where a hook gives tests of a module or a class in the report of
         another collector in the file, as where a project sorts the tests of a
-        file into sections, any collector there can list more of them: each is
-        collected.
+        file into sections, any collector in the outermost one around that can
+        list more of them: each is collected.  What another collector of the
+        file lists, to which pytest does not come from there, is missed (a
+        limit, open item 28).
         """
         around = [one for node in nodes for one in node.listchain() if not _of_directory(one)]
         files = {_file(one) for one in around}  # None for a class that a plugin makes in no file, which can have the file in it
@@ -612,13 +640,15 @@ class _Collection:
             for typed in dict.fromkeys(map(_typed, nodes)):
                 for one in [*self._told.get(typed, {}).values()]:
                     if _file(one) is not None:  # any other collector in the file can list more
-                        self._collect_in(one)
+                        self._collect_in(one, set())
 
-    def _collect_in(self, collector: pytest.Collector) -> None:
-        """Collect every collector in this one that has no report."""
+    def _collect_in(self, collector: pytest.Collector, read: set[int]) -> None:
+        """Collect every collector in this one that has no report.  ``read`` are those read so far, by their id(), since the reports
+        can lead back to one of them (add)."""
+        read.add(id(collector))
         for child in self.children(collector):
-            if isinstance(child, pytest.Collector) and not _of_directory(child):
-                self._collect_in(child)
+            if isinstance(child, pytest.Collector) and not _of_directory(child) and id(child) not in read:
+                self._collect_in(child, read)
 
     def _like(self, nodes: Sequence[pytest.Collector]) -> list[pytest.Collector]:
         """The collectors in the run with the node id of these, and of these themselves those that reported: a hook can give a
@@ -634,9 +664,11 @@ class _Collection:
         the tests that it finds, some of them, or others that it makes.  That
         report counts, and the one of the module or the class does not, but
         where a report that counts lists that one, or where a test in it is in
-        the run all the same, selected or not, as one that the hook adds at
-        the end.  pytest itself has the session collect nothing while it
-        collects another collector than the session, and nothing in
+        the run all the same, selected or told to pytest as left out, as one
+        that the hook adds at the end.  Of such a test that a plugin leaves
+        out without a word nothing is known (a limit, open item 28).  pytest
+        itself has the session collect nothing while it collects another
+        collector than the session, and nothing in
         pytest_collection_modifyitems.
         """
         first = [collector, *self._way(collector)][-1]
@@ -663,9 +695,13 @@ class _Collection:
 
     def _way(self, node: pytest.Collector) -> list[pytest.Collector]:
         """The collectors below the directories by whose reports pytest comes to this one: the one that lists it, or another object
-        of it, and so on; none where no report lists it."""
+        of it, and so on, each once, since the reports can lead back to one of them (add); none where no report lists it."""
+        way: dict[int, pytest.Collector] = {}
         lister = self._lister(node)
-        return [] if lister is None or _of_directory(lister) else [lister, *self._way(lister)]
+        while lister is not None and not _of_directory(lister) and id(lister) not in way:
+            way[id(lister)] = lister
+            lister = self._lister(lister)
+        return [*way.values()]
 
     def _lister(self, node: pytest.Item | pytest.Collector) -> pytest.Collector | None:
         """The collector whose report lists a node below the directories, or another object of it; None where no report does."""
@@ -753,9 +789,17 @@ class _Collection:
         this is asked first, and whenever the check reaches it again, at a
         later end of the collection or in a later collection of the session,
         the error comes again, without collecting it again.
+
+        A hook can make a collector anew in each report of one in it, as a
+        module in that of its class.  pytest has not come to it, and the check
+        would collect one in the other without end.  So once many with one node
+        id have reported, one to which three of them lead has no children.
         """
         collector = self._that_reported(collector)
         if id(collector) not in self._children:
+            many = len({*map(id, self._reported.get(collector.nodeid, []))}) > _MANY
+            if many and [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 2:
+                return []
             if not self.listed(collector):
                 self._apart.add(_in_file(collector))
             report = collect_one_node(collector)

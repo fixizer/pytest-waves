@@ -539,15 +539,15 @@ def test_surplus_workers_finish_first(pytester, run):
 
 
 @pytest.mark.parametrize(
-    "different, change",
+    "different, change, difference",
     [
-        pytest.param("gw1", "del items[-1]", id="a test missing"),
+        pytest.param("gw1", "del items[-1]", [" a", " b", "-c"], id="a test missing"),
         # Every list is compared with the first one: that of the second worker and that of the last one.
-        pytest.param("gw1", "items.insert(0, items.pop())", id="another order"),
-        pytest.param("gw2", "items.insert(0, items.pop())", id="another order in the last worker alone"),
+        pytest.param("gw1", "items.insert(0, items.pop())", ["+c", " a", " b", "-c"], id="another order"),
+        pytest.param("gw2", "items.insert(0, items.pop())", ["+c", " a", " b", "-c"], id="another order in the last worker alone"),
     ],
 )
-def test_workers_that_collect_different_tests_end_the_run(pytester, run, different, change):
+def test_workers_that_collect_different_tests_end_the_run(pytester, run, different, change, difference):
     pytester.makeini("[pytest]\nwaves = main\nwaves_default = main\n")
     pytester.makepyfile(test_a="def test_1(): pass\n", test_b="def test_1(): pass\n", test_c="def test_1(): pass\n")
     # One worker collects differently: it lacks the test of test_c.py or has it in another place.  The test lists
@@ -581,10 +581,11 @@ def test_workers_that_collect_different_tests_end_the_run(pytester, run, differe
     assert len(result.errors) == 1
     assert "different tests" in result.errors[0]
     assert "gw0" in result.errors[0] and different in result.errors[0]
-    # The lines at the top of the difference, "---" and "+++", give the list of each worker a sign.  The test of
-    # test_c.py has that of gw0, since the other worker does not have the test in that place.
-    sign = "-" if "--- gw0" in result.stderr.lines else "+"
-    assert f"{sign}test_c.py::test_1" in result.stderr.lines
+    # The lines at the top of the difference, "---" and "+++", give the list of each worker a sign: here "-" to that of gw0.
+    lines = result.stderr.lines
+    assert lines.index("--- gw0") + 1 == lines.index(f"+++ {different}")
+    tests = [line for line in lines if line.endswith(".py::test_1")]
+    assert tests == [f"{line[0]}test_{line[1]}.py::test_1" for line in difference]
     assert "INTERNALERROR" not in result.stdout.str() + result.stderr.str()
 
 
@@ -674,6 +675,55 @@ def test_collection_errors_are_counted_as_pytest_xdist_counts_them(pytester, run
     assert result.collection_errors == plain.collection_errors
     result.stdout.fnmatch_lines(["*Interrupted: 2 errors during collection*"])
     assert result.order == []
+
+
+class NoteTheVerdictsAtEachSend:
+    """A plugin of the controller: it notes which waves have a verdict in the channel each time that a worker is sent tests."""
+
+    def __init__(self, monkeypatch):
+        self.verdicts = []
+        self.at_each_send = []
+        write_verdict = Channel.write_verdict
+
+        def note(channel, wave, blocked_by):
+            write_verdict(channel, wave, blocked_by)
+            self.verdicts.append(wave)
+
+        monkeypatch.setattr(Channel, "write_verdict", note)
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_configure_node(self, node):
+        send_runtest_some = node.send_runtest_some
+
+        def note(indices):
+            self.at_each_send.append([*self.verdicts])
+            send_runtest_some(indices)
+
+        node.send_runtest_some = note
+
+
+def test_first_wave_has_its_verdict_before_any_worker_is_sent_a_test(pytester, run, monkeypatch):
+    pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
+    pytester.makepyfile(test_1="def test_1(): pass\n", test_2="def test_2(): pass\n")
+    noted = NoteTheVerdictsAtEachSend(monkeypatch)
+
+    result = run("-n", "2", plugins=[noted])
+
+    # A worker looks for the verdict of a test's wave once the test has come and it knows of what comes next, and it does not
+    # wait for one.  So a verdict written after the first tests are sent would mostly be there in time, and sometimes not.
+    assert result.outcomes == {"test_1.py::test_1": "passed", "test_2.py::test_2": "passed"}
+    assert noted.at_each_send == [[0], [0]]
+
+
+def test_run_in_which_no_test_is_selected_ends_as_pytest_ends_it(pytester, run):
+    pytester.makeini("[pytest]\nwaves =\n    a\n    b\nwaves_default = a\n")
+    pytester.makepyfile("def test_1(): pass\n")
+
+    # Every wave finishes as soon as it gets its verdict, and after the last one there is none to give.
+    result = run("-n", "2", "-k", "nothing")
+
+    assert result.ret == pytest.ExitCode.NO_TESTS_COLLECTED
+    assert "INTERNALERROR" not in result.stdout.str() + result.stderr.str()
 
 
 @pytest.fixture
@@ -1361,6 +1411,7 @@ def test_worker_that_goes_down_without_a_crash_item_gets_an_error(pytester, run,
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == outcomes
     assert result.collection_errors == [result.worker_of(down)]
+    result.stdout.fnmatch_lines([f"worker {result.worker_of(down)} went down with no test running on it: Not properly terminated"])
     assert len(result.workers) == 2
     # The error for the worker is a collection report, which carries no attribute (open item 19).
     assert result.collection_attributes == [result.NO_ATTRIBUTE]
@@ -1461,6 +1512,8 @@ def test_worker_that_goes_down_before_the_first_test_or_after_the_last_one_gets_
     # from the start of a worker to the end of its session, not only while there are tests to finish.  No worker
     # starts in its place.
     assert sorted(result.collection_errors) == (down or [result.worker_of(QUICK)])
+    for worker in result.collection_errors:
+        result.stdout.fnmatch_lines([f"worker {worker} went down with no test running on it: Not properly terminated"])
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == outcomes
     assert len(result.workers) == 2
@@ -2098,7 +2151,8 @@ class EndTheParkedWorkerWhenWaveAEnds(EndAWorkerWhenATestEnds):
     With ``clear_the_flag``, the plugin then sets the worker object's ``_down`` back to False before it passes the
     event on.  A parked worker has not been sent the shutdown command, so that clears its shutdown flag: the flag is
     as it is before the thread that receives the worker's events has handled the end of its channel.  From then on,
-    the plugin notes what the worker object's sendcommand raises.
+    the plugin notes what the worker object's sendcommand raises.  A send can still go through right after the flag was
+    set, since the pipe to the worker closes a moment later, at either end, so the plugin repeats it until it fails.
     """
 
     test = "test_a.py::test_last"
@@ -2120,11 +2174,14 @@ class EndTheParkedWorkerWhenWaveAEnds(EndAWorkerWhenATestEnds):
         sendcommand = worker.sendcommand
 
         def note_what_it_raises(name, **kwargs):
-            try:
-                return sendcommand(name, **kwargs)
-            except BaseException as error:
-                self.send_errors.append(error)
-                raise
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                try:
+                    sendcommand(name, **kwargs)
+                except BaseException as error:
+                    self.send_errors.append(error)
+                    raise
+                time.sleep(0.01)
 
         worker.sendcommand = note_what_it_raises
 
