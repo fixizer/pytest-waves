@@ -62,6 +62,14 @@ class Classification(NamedTuple):
     #: checks the selection of its own collection.
     wholes: frozenset[Group] = frozenset()
 
+    def with_earlier(self, earlier: Classification | None) -> Classification:
+        """This one with the tests and the groups of an earlier collection of the session, which a plugin can still run (open item 28)."""
+        if earlier is None:
+            return self
+        return self._replace(
+            groups={**earlier.groups, **self.groups}, stops=earlier.stops | self.stops, wholes=earlier.wholes | self.wholes
+        )
+
 
 class Collection(Protocol):
     """The collection as the check of whole-group selection reads it; plugin.py keeps it (open item 21)."""
@@ -160,7 +168,9 @@ def classify(
     whole_values: dict[Group, dict[bool, str]] = {}
     for item in items:
         wave = _wave(item, waves, default)
-        group = groups[item.nodeid] = Group(wave, *_group(item))
+        group = Group(wave, *_group(item))
+        if groups.setdefault(item.nodeid, group) != group:
+            raise _two_groups(item.nodeid, groups[item.nodeid], group)
         selected.append((item, group))
         stop_values.setdefault(group, {}).setdefault(_stops(item), item.nodeid)
         whole_values.setdefault(group, {}).setdefault(_whole(item, group.kind), item.nodeid)
@@ -687,6 +697,38 @@ def _one_node_id(config: pytest.Config, nodeid: str, first: Path, second: Path) 
         "relative to an argument of the run, and pytest-waves tells tests and groups apart by their node ids. Choose a "
         "root directory above both files: a configuration file in a directory above both, or --rootdir together with "
         "-c and the configuration file"
+    )
+
+
+def _two_groups(nodeid: str, first: Group, second: Group) -> pytest.UsageError:
+    """The error for two selected tests with one node id in two groups, which can differ by the wave alone (open item 28)."""
+    names = " and ".join(f"the {title(group)} {group.key!r} of wave {group.wave!r}" for group in (first, second))
+    return pytest.UsageError(
+        f"two tests have the same node id, {nodeid!r}, but not the same group: {names}. pytest-waves tells tests apart by their "
+        "node ids: rename one of the two, or put both in one group of one wave"
+    )
+
+
+def unknown(nodeid: str) -> pytest.UsageError:
+    """The error for a test of the run that no test was classified under the node id of (open item 28)."""
+    return pytest.UsageError(
+        f"{nodeid}: a hook put this test into the run, or gave it this node id, after pytest-waves had read the tests at the end "
+        "of the collection, so its wave is not known. Do it in pytest_collection_modifyitems instead; with anyio, put its marker "
+        "in the test file or set anyio_mode = auto"
+    )
+
+
+def moved(nodeid: str) -> pytest.UsageError:
+    """The error for a test of the run for whose group no place is left where it stands (open item 28).
+
+    It is the first such test, which need not be the one that the hook
+    touched: a test that a hook puts first leaves no place for those of the
+    groups before its own.
+    """
+    return pytest.UsageError(
+        f"{nodeid}: this test is not in a place of its group: after pytest-waves had put the tests in order at the end of the "
+        "collection, a hook moved a test, put one in once more, or gave one the node id of a test of another group. So the waves "
+        "and the groups would not run in their order. Do it in pytest_collection_modifyitems instead"
     )
 
 

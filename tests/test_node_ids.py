@@ -9,6 +9,11 @@ takes part in, in which two files that reported have one node id, ends
 during collection with a configuration error, before any marker is
 classified.
 
+Two tests of one file can have one node id as well, as two cases of stacked
+parametrize markers, or a doctest and the function of its name (open item
+28).  They are an error where they are in two groups of the run, which can
+differ by the wave alone, since a report says only the node id.
+
 The projects keep their configuration file where it is not above the tests, so
 that test files are outside the root directory. The tests run in both ways of
 running (BOTH), except those with a conftest that makes the session collect
@@ -547,3 +552,76 @@ def test_error_comes_before_the_errors_of_the_markers(pytester, run, marker):
     # found where its test is classified.  The files are compared before any marker is classified.
     result = run("-c", "project/pytest.ini", "tests/test_a.py", "tests/test_b.py")
     assert_error(result, one_node_id("tests/test_a.py", "tests/test_b.py", "", "project"))
+
+
+# ----------------------------------------------------------------------- two tests of one file with one node id
+
+#: Two cases of test_x have the node id "test_m.py::test_x[a-b-c]": a-b with c, which has this marker, and a with b-c.
+CASES = """
+import pytest
+
+
+@pytest.mark.parametrize("second", [pytest.param(1, id="c"), pytest.param(2, id="b-c")])
+@pytest.mark.parametrize("first", [pytest.param(1, id="a-b", marks={marks}), pytest.param(2, id="a")])
+def test_x(first, second):
+    pass
+"""
+#: The doctest of the module and the function after it have the node id "test_m.py::test_m".
+DOCTEST = """
+'''
+>>> 1 + 1
+2
+'''
+import pytest
+
+
+@pytest.mark.wave_group("login")
+def test_m():
+    pass
+"""
+
+
+@BOTH
+@pytest.mark.parametrize(
+    "text, name, groups",
+    [
+        (
+            CASES.format(marks='pytest.mark.wave("second")'),
+            "test_x[a-b-c]",
+            "the group 'test_m.py' of wave 'second' and the group 'test_m.py' of wave 'first'",
+        ),
+        (
+            CASES.format(marks='pytest.mark.wave_group("mine")'),
+            "test_x[a-b-c]",
+            "the named group 'mine' of wave 'first' and the group 'test_m.py' of wave 'first'",
+        ),
+        (DOCTEST, "test_m", "the group 'test_m.py' of wave 'first' and the named group 'login' of wave 'first'"),
+    ],
+    ids=["two cases in two waves", "two cases in two groups", "a doctest and a function"],
+)
+def test_two_tests_with_one_node_id_in_two_groups_are_a_configuration_error(pytester, run, text, name, groups):
+    project(pytester, {"test_m.py": text}, at=".")
+
+    assert_error(
+        run("--doctest-modules"),
+        f"ERROR: two tests have the same node id, 'test_m.py::{name}', but not the same group: {groups}. pytest-waves tells "
+        "tests apart by their node ids: rename one of the two, or put both in one group of one wave",
+    )
+
+
+@BOTH
+def test_two_tests_with_one_node_id_in_one_group_are_no_error(pytester, run):
+    project(pytester, {"test_m.py": CASES.format(marks="[]")}, at=".")
+
+    result = run()
+    assert result.ret == pytest.ExitCode.OK, (result.ret, result.errors)
+    assert sorted(result.outcomes.values()) == ["passed", "passed", "passed, passed"]
+
+
+@BOTH
+def test_test_with_the_node_id_of_a_deselected_one_of_another_group_is_no_error(pytester, run):
+    project(pytester, {"test_m.py": DOCTEST}, at=".")
+
+    for selected in "wave_group", "not wave_group":  # the function, and the doctest
+        result = run("--doctest-modules", "-m", selected)
+        assert (result.ret, result.outcomes) == (pytest.ExitCode.OK, {"test_m.py::test_m": "passed"}), result.errors

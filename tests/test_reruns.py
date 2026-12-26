@@ -450,24 +450,25 @@ def pytest_runtest_logfinish(nodeid):
 """
 
 
-@pytest.mark.parametrize("moment", ["between the attempts", "in the second attempt"])
+@pytest.mark.parametrize("moment", ["between the attempts", "in the second attempt, before its first report", "in the second attempt"])
 def test_worker_crash_at_a_test_that_is_run_again_fails_that_test(pytester, run, moment):
-    between = moment == "between the attempts"
     project(
         pytester,
         ATTEMPT + STOPS + f"""
 
 def test_1(subtests):
-    first = attempt() == 1
-    with subtests.test("one"):
-        assert not first
-    if not (first or {between}):
-        import os
+    import os
 
+    moment = {moment!r} if attempt() == 2 else None
+    if moment == "in the second attempt, before its first report":
+        os._exit(1)
+    with subtests.test("one"):
+        assert moment
+    if moment == "in the second attempt":
         os._exit(1)
 """ + SECOND,
     )
-    if between:
+    if moment == "between the attempts":
         pytester.makeconftest(RERUNS + CRASH_BETWEEN_THE_ATTEMPTS)
 
     result = run("-n", "2")

@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pytest_waves.channel import Channel
-from pytest_waves.classify import Classification, Group
+from pytest_waves.classify import Classification, Group, unknown
 from pytest_waves.state import Failures, WaveState
 
 if TYPE_CHECKING:
@@ -176,12 +176,32 @@ class WaveScheduling:
         scheduler has every report of the wave.  The first failure of a group
         that stops at its first failure is needed for the crash item: the
         worker that runs the group skips the tests after it.
+
+        A worker sends only the reports of the test that it runs, the first
+        one that it has not finished.  So its report counts for that test,
+        also with another node id, which a hook can have given to the test,
+        and the test has started.  Any other report is that of a worker
+        crash, or one that a plugin of the controller made: it counts for the
+        test of its node id, and for none if there is no such test (open item
+        28).
         """
-        self._failures.add(self.classification.groups[report.nodeid], report)
+        test = report.nodeid
+        sent = self._sent.get(getattr(report, "node", None))
+        if sent:
+            test = self._collections[report.node][sent[0]]
+            self._started.add(test)
+        elif self.classification is None or test not in self.classification.groups:
+            return
+        self._failures.add(self.classification.groups[test], test, report)
 
     def mark_test_complete(self, node: WorkerController, item_index: int, duration: float = 0) -> None:
-        """A worker has finished a test: its reports have all arrived."""
+        """A worker has finished a test: its reports have all arrived.
+
+        No later report takes back its failures, also not that of another
+        test with its node id (open item 28).
+        """
         self._sent[node].remove(item_index)
+        self._failures.start(self._collections[node][item_index])
         self._unfinished[self._wave[item_index]] -= 1
         self._pass_finished_waves()
         self._send()
@@ -258,7 +278,9 @@ class WaveScheduling:
         of its going down, so the scheduler knows of it when it is asked for
         the crash item.  A plugin that runs a failed test again tells of the
         start of each attempt as well, and a failure counts only if its
-        attempt is not run again (see state.Failures).
+        attempt is not run again (see state.Failures).  A test to which a hook
+        has given another node id before its start is known here only from its
+        first report on (add_report).
         """
         self._started.add(nodeid)
         self._failures.start(nodeid)
@@ -289,6 +311,8 @@ class WaveScheduling:
         position = {wave: index for index, wave in enumerate(self.classification.waves)}
         groups: dict[Group, list[int]] = {}
         for index, nodeid in enumerate(tests):
+            if nodeid not in self.classification.groups:
+                raise unknown(nodeid)  # a hook changed the tests before the worker sent its list
             groups.setdefault(self.classification.groups[nodeid], []).append(index)
         self._unassigned = [[] for _ in position]
         self._unfinished = [0 for _ in position]

@@ -1732,12 +1732,12 @@ def test_file_that_two_classes_with_no_file_above_them_collect_is_one_in_each(py
     pytester.makeconftest(module(SUITE.replace(tests, file), rows, asks=""))
     (pytester.mkdir("inner") / "rows.csv").touch()
 
-    # The file has one node id in the two classes, and so have its tests.
-    error = left_out("inner::second", ["inner/rows.csv::test_2"], "inner, which runs the other tests there as well")
-    assert_error(run("-k", "first or test_1", "inner"), error)
-    result = run("inner")
+    # The file has one node id in the two classes, and so have its tests, of which each class leaves out another one.
+    error = left_out("inner::first", ["inner/rows.csv::test_2"], "inner, which runs the other tests there as well")
+    assert_error(run("-k", "(first and test_1) or (second and test_2)", "inner"), error)
+    result = run("-k", "second", "inner")
     assert result.ret == pytest.ExitCode.OK, (result.ret, result.errors)
-    assert result.outcomes == dict.fromkeys(["inner/rows.csv::test_1", "inner/rows.csv::test_2"], "passed, passed")
+    assert result.outcomes == dict.fromkeys(["inner/rows.csv::test_1", "inner/rows.csv::test_2"], "passed")
 
 
 #: A plugin that gives the class above the node id of the module around it, for a function called Suite, and one that gives
@@ -4967,7 +4967,6 @@ def test_every_one_of_several_tests_with_one_node_id_counts(pytester, run):
     pytester.makepyfile(
         test_m=module(functions("test_1"), blocks(other)),
         test_n=module(class_k(TEST_1, blocks(mark=OUT)), asks=""),
-        test_o=module(functions("test_1"), blocks("", other)),
         test_p=module(parametrized),
     )
 
@@ -4979,11 +4978,10 @@ def test_every_one_of_several_tests_with_one_node_id_counts(pytester, run):
     key = "test_n.py::TestK"
     assert_error(run("test_n.py", "-m", "not out"), left_out(key, [f"{key}::describe_x::it_works"], key))
     assert_error(run("test_n.py", "-m", "out"), left_out(key, [f"{key}::test_1", f"{key}::describe_x::it_works"], key))
-    # Both are selected, the second in a group of another wave.  The first is a test of the group that leaves out test_1.
-    assert_error(run("test_o.py", "-k", "it_works"), left_out("test_o.py", ["test_o.py::test_1"], "test_o.py"))
     # Two cases of one function, for which no plugin is needed: x-y with z, and x with y-z, which is left out.
     assert_error(run("test_p.py", "-m", "not (x and out)"), left_out("test_p.py", ["test_p.py::test_p[x-y-z]"], "test_p.py"))
-    for name, count in ("test_m.py", 3), ("test_n.py", 3), ("test_o.py", 3), ("test_p.py", 4):
+    # Those of test_m.py cannot run together, since they are in two groups (test_node_ids.py).
+    for name, count in ("test_n.py", 3), ("test_p.py", 4):
         result = run(name)
         assert result.ret == pytest.ExitCode.OK, (result.ret, result.errors)
         assert ", ".join(result.outcomes.values()) == ", ".join(["passed"] * count), result.outcomes
@@ -5005,34 +5003,6 @@ def test_tests_with_one_node_id_in_two_classes_are_told_apart_by_the_classes(pyt
     assert_all_passed(run("test_m.py"), 2)
     for name in "TestA", "TestB":
         assert_error(run("test_m.py", "-k", name), left_out("test_m.py", ["test_m.py::check"], "test_m.py"))
-
-
-@BOTH
-@pytest.mark.parametrize("last", ["the block", "the class"])
-def test_class_is_checked_beside_a_test_of_another_group_with_the_node_id_of_one_of_its_tests(pytester, run, last):
-    pytester.makeini(INI + "markers = out\n")
-    pytester.makeconftest(DESCRIBE)
-    # A block and a class of one name, each with a test_1: that of the block is in the group of the module, which does not ask.
-    parts = [
-        block("describe_0", functions("test_1")) + '\n\ndescribe_0.__name__ = "describe_x"\n',
-        class_k("__test__ = True", method("test_1"), OUT + method("test_2")).replace("TestK", "describe_x"),
-    ]
-    pytester.makepyfile(test_m=module(*(parts if last == "the class" else reversed(parts)), asks=""))
-
-    key = "test_m.py::describe_x"
-    assert_error(run("-m", "not out"), f"group {key!r} of wave 'main' allows no partial selection", f"leaves out {key}::test_2:")
-
-
-@BOTH
-def test_module_is_checked_beside_a_test_of_another_group_with_the_node_id_of_one_of_its_tests(pytester, run):
-    pytester.makeini(INI)
-    login = '@pytest.mark.wave_group("login")\n' + functions("test_login")
-    pytester.makepyfile(test_login='"""The login.\n\n>>> 1 + 1\n2\n"""\n\n' + module(login, functions("test_other")))
-
-    # The node id is that of the doctest of the docstring, in the group of the module, and that of the function after it, which
-    # is not.
-    key = "test_login.py"
-    assert_error(run("--doctest-modules", f"{key}::test_login"), left_out(key, [f"{key}::test_other"], key))
 
 
 #: Gives what the classes TestK and TestOuter collect in place of the class, but no test_0.

@@ -40,13 +40,18 @@ class Failures:
     one node id, and the final failure of the first copy still counts when
     the second is run again.  The failures of other tests stay as well, so
     each failure is kept, not only the first one of a wave or a group.
+
+    The process that runs the tests says of each report whether it is of what
+    a test did itself, so that the failure is one of that test too, by its
+    id(): a copy has its node id.
     """
 
     def __init__(self) -> None:
-        #: For each wave and each group, the tests of its failures that count, each under the number of the failure.
-        self._failed: dict[str | Group, dict[int, str]] = {}
-        #: For each test, the numbers of its failures since its last start.
-        self._since_start: dict[str, list[int]] = {}
+        #: For each wave, each group and the id() of each test that failed itself, the tests of its failures that count, each under
+        #: the number of the failure.
+        self._failed: dict[str | Group | int | None, dict[int, str]] = {}
+        #: For each test, its failures since its last start: the number of each, and what it is a failure of (_failed).
+        self._since_start: dict[str, list[tuple[int, tuple[str | Group | int | None, ...]]]] = {}
         #: The number of the last failure.
         self._number = 0
 
@@ -54,21 +59,26 @@ class Failures:
         """Take the start of a test (pytest_runtest_logstart), which a plugin gives again for each attempt."""
         self._since_start[nodeid] = []
 
-    def add(self, group: Group, report: pytest.TestReport) -> None:
-        """Take a report of a test of ``group``, for the group and for its wave."""
-        since_start = self._since_start.setdefault(report.nodeid, [])
+    def add(self, group: Group, test: str, report: pytest.TestReport, itself: int | None = None) -> None:
+        """Take a report of ``test``, a test of ``group``, for the group and for its wave.  The report can have another node id.
+
+        ``itself`` is the id() of the test where the report is of what it did itself.
+        """
+        since_start = self._since_start.setdefault(test, [])
         if report.outcome == "rerun":
-            for number in since_start:
-                del self._failed[group.wave][number], self._failed[group][number]
+            for number, owners in since_start:
+                for owner in owners:
+                    del self._failed[owner][number]
             since_start.clear()
         elif counts_as_failure(report):
             self._number += 1
-            for owner in (group.wave, group):
-                self._failed.setdefault(owner, {})[self._number] = report.nodeid
-            since_start.append(self._number)
+            owners = (group.wave, group, itself)
+            for owner in owners:
+                self._failed.setdefault(owner, {})[self._number] = test
+            since_start.append((self._number, owners))
 
-    def first(self, owner: str | Group) -> str | None:
-        """The node id of the first test whose failure counts for this wave or this group, or None if none does."""
+    def first(self, owner: str | Group | int) -> str | None:
+        """The node id of the first test whose failure counts for this wave, this group or this test (its id()), or None if none does."""
         return next(iter(self._failed.get(owner, {}).values()), None)
 
 

@@ -12,7 +12,8 @@ as well asks for both ways:
 
 Section 7 of the architecture says from which stage on a set of tests runs
 both ways.  The tests that run only in parallel are in test_parallel.py and
-test_channel.py, and a few in test_reruns.py; they pass ``-n`` themselves.
+test_channel.py, and a few in test_changes.py and test_reruns.py; they pass
+``-n`` themselves.
 One in test_whole.py, on the node ids that pytest-xdist changes, asks for the
 parallel way alone.
 
@@ -179,6 +180,17 @@ class Run:
         return {
             (report.nodeid, report.when): getattr(report, "waves", self.NO_ATTRIBUTE) for report, _ in self._reports
         }
+
+    @property
+    def reports(self) -> list[tuple[str, str, str, object]]:
+        """Each test report in the order in which it came: the node id, the phase, the outcome, and the attribute ``waves``.
+
+        For runs in which two tests report under one node id; phase and attribute are those of ``attributes``.
+        """
+        return [
+            (report.nodeid, report.when, report.outcome, getattr(report, "waves", self.NO_ATTRIBUTE))
+            for report, _ in self._reports
+        ]
 
     @property
     def collection_attributes(self) -> list[object]:

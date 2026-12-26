@@ -13,9 +13,8 @@ import pytest
 from pytest_waves.classify import Group
 from pytest_waves.state import Failures, WaveState
 
-#: A failed report of a test of wave a, and the group of the test.
-FAILED = SimpleNamespace(nodeid="test_a.py::test_1", outcome="failed", failed=True)
-GROUP = Group("a", "module", "test_a.py")
+#: A failed report of a test of wave a, with the group and the node id of the test.
+FAILED = Group("a", "module", "test_a.py"), "test_a.py::test_1", SimpleNamespace(outcome="failed", failed=True)
 
 
 @pytest.fixture
@@ -31,7 +30,7 @@ def state(failures):
 def test_verdict_does_not_change_after_it_is_given(state, failures):
     assert state.blocked_by("b") is None
 
-    failures.add(GROUP, FAILED)
+    failures.add(*FAILED)
 
     # Wave a counted as passed when wave b got its verdict, and wave b ran.
     assert state.blocked_by("b") is None
@@ -41,6 +40,6 @@ def test_verdict_does_not_change_after_it_is_given(state, failures):
 def test_verdict_of_a_later_wave_settles_the_waves_before_it(state, failures):
     assert state.blocked_by("c") is None
 
-    failures.add(GROUP, FAILED)
+    failures.add(*FAILED)
 
     assert state.blocked_by("b") is None
