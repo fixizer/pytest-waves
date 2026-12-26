@@ -29,6 +29,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import signal
+import sys
 from collections.abc import Iterator, Sequence
 
 import pytest
@@ -278,6 +279,18 @@ def _time_limit(seconds: float) -> Iterator[None]:
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
+
+
+@pytest.fixture(autouse=True)
+def _no_bytecode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let no run of a test write bytecode, so that none takes that of an earlier file for a later one.
+
+    A test can write one file twice within a second.  pytest 9.0.0 then takes
+    the bytecode of the first for that of the second if the two have one size:
+    it compares the size and the whole second of the time.
+    """
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")  # for the workers
 
 
 @pytest.fixture

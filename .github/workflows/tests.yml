@@ -24,8 +24,9 @@ jobs:
     name: ${{ matrix.versions }}, Python ${{ matrix.python }}, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     # The interrupt after 20 seconds in tests/conftest.py does not work on Windows, so a run that
-    # hangs would otherwise hang the job.
-    timeout-minutes: 20
+    # hangs would otherwise hang the job.  The tests run in one process, as in a user's first run,
+    # and are expected to take up to about 20 minutes on Windows (open item 13).
+    timeout-minutes: 60
     # The development version of pytest-xdist warns of its changes before they are released; it
     # does not block.
     continue-on-error: ${{ matrix.versions == 'development' }}
