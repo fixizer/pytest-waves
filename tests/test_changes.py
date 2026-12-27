@@ -83,14 +83,15 @@ def named(session, name):
     return next(item for item in session.items if item.name == name)
 '''
 
-#: Writes down what a tryfirst wrapper of pytest_runtest_logreport sees of the reports in the process that runs the tests.
+#: Writes down what a tryfirst wrapper of pytest_runtest_logreport sees of the reports in the process that runs the tests, each
+#: process into a file of its own: two workers that append to one file may lose lines on Windows.
 SEES = '''
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_logreport(report):
     if not hasattr(report, "node"):
         waves = getattr(report, "waves", {"wave": "no attribute", "skip": None})
-        with open("seen.txt", "a") as file:
+        with open(f"seen-{os.getpid()}.txt", "a") as file:
             print(report.nodeid, report.when, waves["wave"], waves["skip"] and waves["skip"]["kind"], file=file)
     return (yield)
 '''
@@ -180,6 +181,11 @@ def project(pytester, conftest: str, *, fails: str = "", stops: bool = False, be
 def ran(pytester) -> list[str]:
     """The names of the tests that ran, by the files that they left."""
     return sorted(path.stem for path in pytester.path.glob("*.ran"))
+
+
+def seen(pytester) -> list[str]:
+    """What SEES wrote down: the lines of one process after those of another, each in their order."""
+    return [line for file in pytester.path.glob("seen-*.txt") for line in file.read_text().splitlines()]
 
 
 def names(nodeids) -> list[str]:
@@ -869,8 +875,7 @@ def test_report_that_a_plugin_makes_once_the_test_is_over_counts_for_it(pytester
     assert result.skip_reasons[f"sub/{A2}"] == f"group 'sub/test_a.py' is stopped: sub/{A1} failed"
     assert {result.outcomes[f"sub/{nodeid}"] for nodeid in (B1, B2, C1, C2, D)} == {"skipped"}
     # The attribute is there before any other hook sees the report.
-    seen = (pytester.path / "seen.txt").read_text().splitlines()
-    assert [line for line in seen if line.startswith(shown)] == [
+    assert [line for line in seen(pytester) if line.startswith(shown)] == [
         f"{shown} {when} setup None" for when in ("setup", "call", "teardown", "teardown")
     ]
 
@@ -892,8 +897,7 @@ def test_report_that_a_plugin_makes_anew_gets_the_attribute(pytester, run, optio
         for nodeid in TESTS
         for when in (("setup", "call", "teardown") if nodeid == A1 else ("setup", "teardown"))
     }
-    seen = (pytester.path / "seen.txt").read_text().splitlines()
-    assert sorted(seen) == sorted(
+    assert sorted(seen(pytester)) == sorted(
         f"{nodeid} {when} {attribute['wave']} {attribute['skip'] and attribute['skip']['kind']}"
         for (nodeid, when), attribute in result.attributes.items()
     )
@@ -929,7 +933,7 @@ def test_report_of_a_test_that_does_not_run_counts_for_that_test(pytester, run):
     assert result.outcomes == {**dict.fromkeys(TESTS, "passed"), B1: "failed, passed", D: "skipped"}
     assert result.skip_reasons == {D: "wave 'late' is blocked: wave 'main' failed"}
     assert result.reports[2] == (B1, "call", "failed", waves(B1))
-    assert (pytester.path / "seen.txt").read_text().splitlines()[2] == f"{B1} call main None"
+    assert seen(pytester)[2] == f"{B1} call main None"
 
 
 def test_failed_report_of_the_test_before_stops_the_test_that_is_about_to_run(pytester, run):
