@@ -807,7 +807,11 @@ class _Collection:
                 return []
             if not self.listed(collector):
                 self._apart.add(_in_file(collector))
-            report = collect_one_node(collector)
+            try:
+                report = collect_one_node(collector)
+            except SystemExit as error:  # pytest makes no report of it
+                text = pytest.ExceptionInfo.from_exception(error).exconly()
+                report = pytest.CollectReport(collector.nodeid, "failed", text, [])
             if report.failed:
                 lines = re.split(r"\n(?=\S)", report.longreprtext)[-1].splitlines()  # the last line, and what is indented below it
                 self._failed[id(collector)] = (

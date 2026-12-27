@@ -1112,6 +1112,19 @@ def test_worker_crash_fails_the_test_it_was_running_and_ends_the_run(pytester, r
         assert "runtests" not in after_the_shutdown, names
 
 
+def test_worker_crash_in_the_last_test_of_a_wave_fails_that_test(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    text = "import os\n\nimport pytest\n\n\n@pytest.mark.wave({!r})\ndef test_{}():\n    {}\n"
+    pytester.makepyfile(test_a=text.format("a", "crash", "os._exit(1)"), test_b=text.format("b", "later", "pass"))
+
+    result = run("-n", "1")
+
+    # The worker has test_later, a test of a wave that has not started, as its next item: the crash is that of the one before it.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_crash": "failed"}
+    assert result.collection_errors == []
+
+
 #: Ends the session of the worker that ran test_quick with an error, after its last test.
 END_THE_WORKER_OF_QUICK = """
     import os
@@ -2186,6 +2199,18 @@ class EndTheParkedWorkerWhenWaveAEnds(EndAWorkerWhenATestEnds):
         worker.sendcommand = note_what_it_raises
 
 
+class EndOneOfTheParkedWorkersWhenWaveAEnds(EndTheParkedWorkerWhenWaveAEnds):
+    """Of the two workers that wait with a test of wave b then, ends the one at this place among the scheduler's workers."""
+
+    def __init__(self, directory, place):
+        super().__init__(directory)
+        self._place = place
+
+    def _worker_to_end(self, node, scheduler):
+        first, second = [worker for worker in scheduler.nodes if worker is not node]
+        return (first, second)[self._place]
+
+
 class EndTheWorkerBetweenTest1AndTest2(EndAWorkerWhenATestEnds):
     """Ends the worker that ran test_1 when the end of test_1 is handled.
 
@@ -2249,6 +2274,27 @@ def test_parked_worker_that_went_down_keeps_the_next_wave_from_starting_before_t
     assert result.outcomes == {"test_a.py::test_last": "passed"}
     assert result.collection_errors == [plugin.ended]
     assert len(result.workers) == 2
+
+
+@pytest.mark.parametrize("place", [0, 1], ids=["the first", "the last"])
+def test_one_of_two_parked_workers_that_went_down_keeps_the_next_wave_from_starting(pytester, run, place):
+    pytester.makeini("[pytest]\nwaves = a b\nwaves_default = b\n")
+    pytester.makeconftest(WORKERS_NOTE_THEIR_PROCESS_AND_THE_TESTS_THAT_RUN)
+    pytester.makepyfile(
+        test_a="import pytest\n\n\n@pytest.mark.wave('a')\ndef test_last():\n    pass\n",
+        test_b1="def test_b1():\n    pass\n",
+        test_b2="def test_b2():\n    pass\n",
+        test_b3="def test_b3():\n    pass\n",
+    )
+    plugin = EndOneOfTheParkedWorkersWhenWaveAEnds(pytester.path, place)
+
+    result = run("-n", "3", plugins=[plugin])
+
+    # As above, with one more worker that waits for wave b and stays up: it would run its test if the wave got its verdict.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_last": "passed"}
+    assert result.collection_errors == [plugin.ended]
+    assert len(result.workers) == 3
 
 
 def test_worker_that_goes_down_between_two_tests_gets_an_error_and_its_next_test_is_not_reported(pytester, run):

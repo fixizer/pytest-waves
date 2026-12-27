@@ -148,7 +148,7 @@ def classify(
     # Before any marker is classified: the markers of two files with one node id would be read as those of one.
     paths: dict[str, Path] = {}
     for file in files:
-        path = Path(file.path)  # a hook can give a file a str
+        path = Path(os.path.abspath(file.path))  # a hook can give a file a str, or a relative path
         if paths.setdefault(file.nodeid, path) != path:
             raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], path))
 

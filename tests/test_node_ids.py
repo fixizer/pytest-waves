@@ -18,7 +18,9 @@ configuration error (open item 11; test_parallel.py has such a run with an
 undeclared wave). No test asserts the accepted limits: tests that a hook adds
 without a file, under two directories with one node id, are still taken for
 one, and so are two files where a wrapper of a conftest makes the report of one
-in place of pytest's own.
+in place of pytest's own; and a file to which a hook gives a relative path is
+taken for another one than the module of that path where the current directory
+is another one.
 
 Two tests give no configuration file at or above the common directory of
 their arguments, so that pytest takes that of the first argument.  They hold
@@ -474,12 +476,19 @@ def test_one_file_that_a_plugin_collects_twice_is_no_error(pytester, run, monkey
 
 
 @BOTH
-def test_file_with_a_str_as_its_path_beside_the_module_of_that_path_is_no_error(pytester, run, monkeypatch):
-    files = {"project/conftest.py": STR.replace("NAME", repr("test_x.py")), "project/test_x.py": module("first", "test_1")}
-    project(pytester, files)
+@pytest.mark.parametrize("order", ["tryfirst", "trylast"])
+@pytest.mark.parametrize("path", ["str(file_path)", "pathlib.Path(file_path.name)"], ids=["a str", "a relative path"])
+def test_file_with_a_path_of_another_form_beside_the_module_of_that_path_is_no_error(
+    pytester, run, monkeypatch, path, order
+):
+    plugin = STR.replace("NAME", repr("test_x.py")).replace("str(file_path)", path)
+    hook = "def pytest_collect_file("
+    plugin = "import pathlib\n" + plugin.replace(hook, f"@pytest.hookimpl({order}=True)\n{hook}")
+    project(pytester, {"project/conftest.py": plugin, "project/test_x.py": module("first", "test_1")})
     monkeypatch.chdir(pytester.path / "project")
 
-    # The two collectors of the file have one node id, and one path.
+    # The two collectors of the file have one node id, and one path, the relative one from the current directory, which is
+    # that of the run here.  Either of them reports first.
     result = run()
     assert result.ret == pytest.ExitCode.OK, (result.ret, result.errors)
     assert result.outcomes == {"test_x.py::check": "passed", "test_x.py::test_1": "passed"}

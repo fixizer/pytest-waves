@@ -62,6 +62,7 @@ def marked(*markers: str) -> str:
 
 DECLARED_TWICE = {
     "apart": ("[pytest]\nwaves = install web install\nwaves_default = web\n", PLAIN, ["waves:", "'install'"]),
+    "in a row, not the last": ("[pytest]\nwaves = web web install\nwaves_default = web\n", PLAIN, ["waves:", "'web'"]),
     "in a row": ("[pytest]\nwaves = install web web\nwaves_default = web\n", PLAIN, ["waves:", "'web'"]),
 }
 
@@ -75,6 +76,11 @@ UNDECLARED_WAVE = {
     "waves_default that no test needs": (MISTYPED, marked('wave("web")'), ["waves_default", "'wbe'"]),
     "waves_default without a selected test": (MISTYPED + "addopts = -k nothing\n", PLAIN, ["waves_default", "'wbe'"]),
     "waves_default without waves": ("[pytest]\nwaves_default = web\n", PLAIN, ["waves_default", "'web'"]),
+    "waves_continue_on_failure, not the last": (
+        MISTYPED_CONTINUE.replace("web wbe", "wbe web"),
+        PLAIN,
+        ["waves_continue_on_failure", "'wbe'"],
+    ),
     "waves_continue_on_failure": (MISTYPED_CONTINUE, PLAIN, ["waves_continue_on_failure", "'wbe'"]),
     "waves_continue_on_failure without a selected test": (
         MISTYPED_CONTINUE + "addopts = -k nothing\n",
