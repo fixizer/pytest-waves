@@ -831,6 +831,45 @@ MUTATIONS = [
         "            del self._collection._children[id(collector)]\n",
     ),
     Mutation(
+        "whole-group selection: a result of a report that can be read only once read before pytest reads it, so that its tests do not run (open item 28)",
+        "plugin.py",
+        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
+        "                report.result = list(report.result)\n",
+        "",
+    ),
+    Mutation(
+        "whole-group selection: a result of a report that can be read only once left to pytest, so that a test of it that is left out is missed (open item 28)",
+        "plugin.py",
+        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
+        "                report.result = list(report.result)\n"
+        "        finally:\n"
+        "            self._collection.own = own\n"
+        "        self._collection.add(collector, report.result)\n",
+        "        finally:\n"
+        "            self._collection.own = own\n"
+        "        if isinstance(report.result, list):\n"
+        "            self._collection.add(collector, report.result)\n",
+    ),
+    Mutation(
+        "whole-group selection: a new list made of each result of a report, so that pytest does not go through the list that a hook gave it and can still change (open item 28)",
+        "plugin.py",
+        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
+        "                report.result = list(report.result)\n",
+        "            report.result = list(report.result)\n",
+    ),
+    Mutation(
+        "whole-group selection: a result of a report that can be read only once read when its collector is no longer being collected, so that what it has the session collect counts and every run is refused (open item 28)",
+        "plugin.py",
+        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
+        "                report.result = list(report.result)\n"
+        "        finally:\n"
+        "            self._collection.own = own\n",
+        "        finally:\n"
+        "            self._collection.own = own\n"
+        "        if not isinstance(report.result, list):\n"
+        "            report.result = list(report.result)\n",
+    ),
+    Mutation(
         "whole-group selection: the children of the first report of a collector kept, not those of its last",
         "plugin.py",
         "        self._children[id(collector)] = list(children)\n",
@@ -965,6 +1004,8 @@ MUTATIONS = [
         "plugin.py",
         "        try:\n"
         "            report = yield\n"
+        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
+        "                report.result = list(report.result)\n"
         "        finally:\n"
         "            self._collection.own = own\n"
         "        self._collection.add(collector, report.result)\n"
@@ -975,6 +1016,8 @@ MUTATIONS = [
         "    def pytest_collectstart(self, collector: pytest.Collector) -> None:\n",
         "        try:\n"
         "            report = yield\n"
+        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
+        "                report.result = list(report.result)\n"
         "        except BaseException:\n"
         "            self._collection.add(collector, [])\n"
         "            raise\n"
@@ -2226,10 +2269,14 @@ MUTATIONS = [
         "plugin.py",
         "        try:\n"
         "            report = yield\n"
+        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
+        "                report.result = list(report.result)\n"
         "        finally:\n"
         "            self._collection.own = own\n",
         "        try:\n"
         "            report = yield\n"
+        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
+        "                report.result = list(report.result)\n"
         "        finally:\n"
         "            self._collection.own = True\n",
     ),
@@ -2238,9 +2285,13 @@ MUTATIONS = [
         "plugin.py",
         "        try:\n"
         "            report = yield\n"
+        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
+        "                report.result = list(report.result)\n"
         "        finally:\n"
         "            self._collection.own = own\n",
         "        report = yield\n"
+        "        if not isinstance(report.result, list):\n"
+        "            report.result = list(report.result)\n"
         "        self._collection.own = own\n",
     ),
     Mutation(
@@ -6954,25 +7005,29 @@ MUTATIONS = [
     Mutation(
         "files with one node id: the check taken out",
         "classify.py",
-        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n",
+        "        if paths.setdefault(file.nodeid, path) != path:\n",
         "        if False:\n",
     ),
     Mutation(
         "files with one node id: the node ids of the selected tests compared, not those of the files",
         "classify.py",
         "    for file in files:\n"
-        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n"
-        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))\n",
+        "        path = Path(file.path)  # a hook can give a file a str\n"
+        "        if paths.setdefault(file.nodeid, path) != path:\n"
+        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], path))\n",
         "    for file in items:\n"
-        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n"
-        "            nodeid = file.nodeid.partition(\"::\")[0]\n"
-        "            raise pytest.UsageError(_one_node_id(config, nodeid, paths[file.nodeid], file.path))\n",
+        "        path = Path(file.path)  # a hook can give a file a str\n"
+        "        if paths.setdefault(file.nodeid, path) != path:\n"
+        '            nodeid = file.nodeid.partition("::")[0]\n'
+        "            raise pytest.UsageError(_one_node_id(config, nodeid, paths[file.nodeid], path))\n",
     ),
     Mutation(
         "files with one node id: only the files with a selected test counted",
         "classify.py",
-        "    for file in files:\n        if paths.setdefault(",
-        "    for file in [file for file in files if any(item.path == file.path for item in items)]:\n        if paths.setdefault(",
+        "    for file in files:\n"
+        "        path = Path(file.path)  # a hook can give a file a str\n",
+        "    for file in [file for file in files if any(item.path == file.path for item in items)]:\n"
+        "        path = Path(file.path)  # a hook can give a file a str\n",
     ),
     Mutation(
         "files with one node id: the check made after the markers are classified",
@@ -6980,15 +7035,17 @@ MUTATIONS = [
         "    # Before any marker is classified: the markers of two files with one node id would be read as those of one.\n"
         "    paths: dict[str, Path] = {}\n"
         "    for file in files:\n"
-        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n"
-        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))\n"
+        "        path = Path(file.path)  # a hook can give a file a str\n"
+        "        if paths.setdefault(file.nodeid, path) != path:\n"
+        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], path))\n"
         "\n"
         "    groups = {}\n",
         "    def late() -> None:\n"
         "        paths: dict[str, Path] = {}\n"
         "        for file in files:\n"
-        "            if paths.setdefault(file.nodeid, file.path) != file.path:\n"
-        "                raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))\n"
+        "            path = Path(file.path)  # a hook can give a file a str\n"
+        "            if paths.setdefault(file.nodeid, path) != path:\n"
+        "                raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], path))\n"
         "\n"
         "    classification = _classify(config, items, collection, waves, default, continue_on_failure)\n"
         "    late()\n"
@@ -7001,8 +7058,20 @@ MUTATIONS = [
     Mutation(
         "files with one node id: the path not compared, so that one file collected twice is taken for two",
         "classify.py",
-        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n",
-        "        if file.nodeid in paths or paths.setdefault(file.nodeid, file.path) != file.path:\n",
+        "        if paths.setdefault(file.nodeid, path) != path:\n",
+        "        if file.nodeid in paths or paths.setdefault(file.nodeid, path) != path:\n",
+    ),
+    Mutation(
+        "files with one node id: a str that a hook gives a file as its path compared as it is, so that the file and the module of that path are taken for two (open item 28)",
+        "classify.py",
+        "        path = Path(file.path)  # a hook can give a file a str\n",
+        "        path = file.path\n",
+    ),
+    Mutation(
+        "files with one node id: a file to which a hook gives a str as its path left out, so that it and another file with its node id are taken for one (open item 28)",
+        "classify.py",
+        "        if paths.setdefault(file.nodeid, path) != path:\n",
+        "        if isinstance(file.path, Path) and paths.setdefault(file.nodeid, path) != path:\n",
     ),
     Mutation(
         "files with one node id: only module collectors compared, not the files of other plugins",
@@ -7051,8 +7120,10 @@ MUTATIONS = [
     Mutation(
         "files with one node id: the check made only when a test is selected",
         "classify.py",
-        "    for file in files:\n        if paths.setdefault(",
-        "    for file in files if items else ():\n        if paths.setdefault(",
+        "    for file in files:\n"
+        "        path = Path(file.path)  # a hook can give a file a str\n",
+        "    for file in files if items else ():\n"
+        "        path = Path(file.path)  # a hook can give a file a str\n",
     ),
     Mutation(
         "files with one node id: the check made after the selected tests are classified and agree on stop_on_failure",
@@ -7060,8 +7131,9 @@ MUTATIONS = [
         "    # Before any marker is classified: the markers of two files with one node id would be read as those of one.\n"
         "    paths: dict[str, Path] = {}\n"
         "    for file in files:\n"
-        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n"
-        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))\n"
+        "        path = Path(file.path)  # a hook can give a file a str\n"
+        "        if paths.setdefault(file.nodeid, path) != path:\n"
+        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], path))\n"
         "\n"
         "    groups = {}\n"
         "    selected: list[tuple[pytest.Item, Group]] = []  # beside the groups, since two tests can have one node id\n"
@@ -7078,7 +7150,7 @@ MUTATIONS = [
         "    # Picking one of two values would be a silent guess, as with a wave declared twice.\n"
         "    for group, tests in stop_values.items():\n"
         "        if len(tests) > 1:\n"
-        "            raise _disagree(group, tests, \"stop_on_failure\")\n",
+        '            raise _disagree(group, tests, "stop_on_failure")\n',
         "    groups = {}\n"
         "    selected: list[tuple[pytest.Item, Group]] = []  # beside the groups, since two tests can have one node id\n"
         "    # For each group, the first selected test with each value of stop_on_failure, and the first\n"
@@ -7094,11 +7166,12 @@ MUTATIONS = [
         "    # Picking one of two values would be a silent guess, as with a wave declared twice.\n"
         "    for group, tests in stop_values.items():\n"
         "        if len(tests) > 1:\n"
-        "            raise _disagree(group, tests, \"stop_on_failure\")\n"
+        '            raise _disagree(group, tests, "stop_on_failure")\n'
         "    paths: dict[str, Path] = {}\n"
         "    for file in files:\n"
-        "        if paths.setdefault(file.nodeid, file.path) != file.path:\n"
-        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))\n",
+        "        path = Path(file.path)  # a hook can give a file a str\n"
+        "        if paths.setdefault(file.nodeid, path) != path:\n"
+        "            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], path))\n",
     ),
 ]
 

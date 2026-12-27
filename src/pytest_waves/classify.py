@@ -148,8 +148,9 @@ def classify(
     # Before any marker is classified: the markers of two files with one node id would be read as those of one.
     paths: dict[str, Path] = {}
     for file in files:
-        if paths.setdefault(file.nodeid, file.path) != file.path:
-            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], file.path))
+        path = Path(file.path)  # a hook can give a file a str
+        if paths.setdefault(file.nodeid, path) != path:
+            raise pytest.UsageError(_one_node_id(config, file.nodeid, paths[file.nodeid], path))
 
     groups = {}
     selected: list[tuple[pytest.Item, Group]] = []  # beside the groups, since two tests can have one node id

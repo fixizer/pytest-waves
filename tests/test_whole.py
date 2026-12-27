@@ -2802,6 +2802,58 @@ def test_class_is_checked_only_when_a_test_directly_in_it_asks(pytester, run):
     assert_passed(run("test_m.py::TestO::test_1"), 1)
 
 
+#: A conftest that makes the report of each module with an iterator as its result, which can be read only once.
+ITERATOR = """
+@pytest.hookimpl(tryfirst=True)
+def pytest_make_collect_report(collector):
+    if isinstance(collector, pytest.Module):
+        return pytest.CollectReport(collector.nodeid, "passed", None, iter(collector.collect()))
+"""
+
+
+@BOTH
+def test_tests_of_a_report_that_can_be_read_only_once_run_in_a_project_that_uses_nothing_of_pytest_waves(pytester, run):
+    pytester.makeconftest(module(ITERATOR, asks=""))
+    pytester.makepyfile(test_m=functions("test_a", "test_b", "test_c"))
+
+    # There is no setting and no marker.  pytest-waves reads the result of each report all the same, and before pytest does.
+    assert_passed(run(), 3)
+
+
+@BOTH
+def test_tests_of_a_report_that_can_be_read_only_once_are_tests_of_the_group(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(module(ITERATOR, asks=""))
+    pytester.makepyfile(test_m=module(functions("test_a", "test_b", "test_c")))
+
+    assert_passed(run(), 3)
+    assert_error(run("-k", "not test_b"), left_out("test_m.py", ["test_m.py::test_b"], "test_m.py"))
+
+
+@BOTH
+def test_report_keeps_the_list_that_a_hook_gave_it(pytester, run):
+    hook = """
+    TESTS = []
+
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_make_collect_report(collector):
+        if isinstance(collector, pytest.Module):
+            TESTS[:] = collector.collect()
+            return pytest.CollectReport(collector.nodeid, "passed", None, TESTS)
+
+
+    def pytest_itemcollected(item):
+        if item is TESTS[0]:
+            TESTS.pop()
+    """
+    pytester.makeconftest(module(hook, asks=""))
+    pytester.makepyfile(test_m=functions("test_a", "test_b", "test_c"))
+
+    # The hook takes the last test out of its own list once pytest has come to the first one, and pytest goes through that list.
+    assert_passed(run(), 2)
+
+
 # ------------------------------------------------------------------------------------------------ the collection for the check
 
 
@@ -6823,6 +6875,7 @@ OF_THE_MODULE = {
     "a module with its own tests": "[QuickOwn.from_parent(parent, path=file_path)]",
     "a module with other objects of the tests": "[QuickAnew.from_parent(parent, path=file_path)]",
     "a module that has them collected twice": "[QuickTwice.from_parent(parent, path=file_path)]",
+    "a module that has them collected when its report is read": "[QuickLate.from_parent(parent, path=file_path)]",
     "a module around one with all of them": "[QuickOuter.from_parent(parent, path=file_path)]",
     "a file": "[QuickFile.from_parent(parent, path=file_path)]",
     "a collector": "[QuickCollector.from_parent(parent, name=file_path.name, path=file_path)]",
@@ -6861,6 +6914,17 @@ def test_what_stands_in_place_of_a_module_that_the_session_collected_says_which_
     class QuickTwice(Quick):
         def collect(self):
             return super().collect() and super().collect()
+
+
+    class QuickLate(Quick):
+        def collect(self):
+            yield from super().collect()
+
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_make_collect_report(collector):
+        if isinstance(collector, QuickLate):
+            return pytest.CollectReport(collector.nodeid, "passed", None, collector.collect())
 
 
     class All(pytest.Module):

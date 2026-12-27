@@ -231,6 +231,42 @@ def test_two_files_of_another_plugin_are_a_configuration_error(pytester, run, mo
     assert_error(result, one_node_id("../data/o1/test_a.data", "../data/o2/test_b.data", "", "."))
 
 
+#: Another stand-in, which gives the file whose path ends with NAME a str as its path, where pytest has a pathlib.Path.
+STR = """
+import pytest
+
+
+class Check(pytest.Item):
+    def runtest(self):
+        pass
+
+
+class Checks(pytest.File):
+    def collect(self):
+        return [Check.from_parent(self, name="check")]
+
+
+def pytest_collect_file(file_path, parent):
+    is_str = file_path.as_posix().endswith(NAME)
+    if is_str or file_path.suffix == ".data":
+        checks = Checks.from_parent(parent, path=file_path)
+        if is_str:
+            checks.path = str(file_path)
+        return checks
+"""
+
+
+@BOTH
+@pytest.mark.parametrize("name", ["o1/a.data", "o2/a.data"], ids=["the first", "the second"])
+def test_two_files_of_which_one_has_a_str_as_its_path_are_a_configuration_error(pytester, run, monkeypatch, name):
+    project(pytester, {"data/conftest.py": STR.replace("NAME", repr(name)), "data/o1/a.data": "", "data/o2/a.data": ""})
+    monkeypatch.chdir(pytester.path / "project")
+
+    # The arguments are the directories, since pytest does not find a file with a str as its path that is one itself.
+    result = run("-c", "pytest.ini", "../data/o1", "../data/o2")
+    assert_error(result, one_node_id("../data/o1/a.data", "../data/o2/a.data", "a.data", "."))
+
+
 # ------------------------------------------------------------------------------------------------ what counts
 
 
@@ -435,6 +471,18 @@ def test_one_file_that_a_plugin_collects_twice_is_no_error(pytester, run, monkey
     result = run("-c", "pytest.ini", "../o1/test_x.py")
     assert result.ret == pytest.ExitCode.OK, (result.ret, result.errors)
     assert result.outcomes == {"::test_1": "passed"}
+
+
+@BOTH
+def test_file_with_a_str_as_its_path_beside_the_module_of_that_path_is_no_error(pytester, run, monkeypatch):
+    files = {"project/conftest.py": STR.replace("NAME", repr("test_x.py")), "project/test_x.py": module("first", "test_1")}
+    project(pytester, files)
+    monkeypatch.chdir(pytester.path / "project")
+
+    # The two collectors of the file have one node id, and one path.
+    result = run()
+    assert result.ret == pytest.ExitCode.OK, (result.ret, result.errors)
+    assert result.outcomes == {"test_x.py::check": "passed", "test_x.py::test_1": "passed"}
 
 
 @BOTH

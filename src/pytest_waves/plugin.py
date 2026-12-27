@@ -158,11 +158,16 @@ class _Run:
         The copy is kept with the collector, not under its node id: a
         module's DoctestModule has the module's node id.  The wrapper is
         trylast, so it resumes before the plain wrapper of --lf, which drops
-        tests from a module's report, in place: a copy keeps them.
+        tests from a module's report, in place: a copy keeps them.  What a
+        hook gives a report in place of a list, as an iterator, can be read
+        only once, and pytest reads it after this: it is made a list first (open
+        item 28).
         """
         own, self._collection.own = self._collection.own, isinstance(collector, pytest.Session)
         try:
             report = yield
+            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read
+                report.result = list(report.result)
         finally:
             self._collection.own = own
         self._collection.add(collector, report.result)
