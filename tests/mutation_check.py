@@ -897,6 +897,13 @@ MUTATIONS = [
         "            child.__dict__[_PLACE] = places[-1]\n",
     ),
     Mutation(
+        "whole-group selection: a module that is given in its own report left in the place that it had before, so that a part passes without the tests of its last report (open item 28)",
+        "plugin.py",
+        "            child.__dict__[_PLACE] = place\n",
+        "            if child is not collector:\n"
+        "                child.__dict__[_PLACE] = place\n",
+    ),
+    Mutation(
         "whole-group selection: what has the node id of a collector left out of its report, so that a module of a plugin with the node id of the collector that makes it has no tests (open item 28)",
         "plugin.py",
         "        self._children[id(collector)] = list(children)\n",
@@ -928,7 +935,7 @@ MUTATIONS = [
         "            if [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 2:\n",
     ),
     Mutation(
-        "whole-group selection: the reports of the modules of a file counted and not the modules, so that the last tests are missed of thirty modules made one in the report of the other (open item 28)",
+        "whole-group selection: each module of a file counted twice, when its collection starts and with its report, so that the last tests are missed of thirty modules made one in the report of the other (open item 28)",
         "plugin.py",
         "            many = len({*map(id, self._reported.get(collector.nodeid, []))}) > _MANY\n",
         "            many = len(self._reported.get(collector.nodeid, [])) > _MANY\n",
@@ -938,6 +945,12 @@ MUTATIONS = [
         "plugin.py",
         "            if many and [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 2:\n",
         "            if many:\n",
+    ),
+    Mutation(
+        "whole-group selection: every collector that leads to one counted before the check takes it for one made without end, not only those with its node id, so that the tests of a class in a class are missed in the last of many modules of a file (open item 28)",
+        "plugin.py",
+        "            if many and [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 2:\n",
+        "            if many and len(self._way(collector)) > 2:\n",
     ),
     Mutation(
         "whole-group selection: what is in a class that stands in the reports of two files collected for the check without end where it leads back to its module, so that the run ends with an internal error (open item 28)",

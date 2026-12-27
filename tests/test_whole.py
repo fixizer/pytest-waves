@@ -112,7 +112,7 @@ def left_out(key: str, tests: list[str], hint: str | None = None, *, wave: str =
     """The error of a partial selection of a group: up to five of the tests left out, and the number of the others.
 
     Without a hint it is only what comes before the command, for a test in which the command of the error does not run the
-    whole group (a limit), or in which several would.
+    whole group or says of it what is not so (limits), or in which several would run it.
     """
     names = ", ".join(tests[:5])
     if len(tests) > 5:
@@ -7813,6 +7813,33 @@ def test_module_that_a_hook_gives_in_its_own_report_or_in_that_of_a_class_in_it_
 
 
 @BOTH
+def test_tests_of_the_last_report_of_a_module_that_gives_itself_are_tests_of_the_module(pytester, run):
+    hook = """
+    BACKENDS = ["a", "b"]
+
+
+    class Backends(pytest.Module):
+        def collect(self):
+            made = [*super().collect()]
+            for one in made:
+                one.add_marker(BACKENDS[0])
+            del BACKENDS[0]
+            return [*made, self] if BACKENDS else made
+
+
+    def pytest_pycollect_makemodule(module_path, parent):
+        return Backends.from_parent(parent, path=module_path)
+    """
+    pytester.makeini(INI + "markers =\n    a\n    b\n")
+    pytester.makeconftest(module(hook, asks=""))
+    pytester.makepyfile(test_m=module(functions("test_1", "test_2")))
+
+    # The module has its place in the report that gave it last, its own, and so have its tests for the second backend.
+    assert_all_passed(run(), 4)
+    assert_error(run("-m", "a"), left_out("test_m.py", ["test_m.py::test_1", "test_m.py::test_2"]))
+
+
+@BOTH
 def test_modules_that_a_hook_gives_each_in_the_reports_of_the_others_are_each_read_once(pytester, run):
     hook = """
     MODULES = []
@@ -8059,6 +8086,50 @@ def test_each_module_that_a_module_class_makes_for_a_test_of_its_file_counts(pyt
     # Each has the node id of the file.  For this node id pytest collects the first alone, and the check the others.
     assert_all_passed(run(), count)
     assert_error(run("test_m.py::test_0"), left_out("test_m.py", [f"test_m.py::{name}" for name in names[1:]], "test_m.py"))
+
+
+@BOTH
+def test_class_in_a_class_counts_in_each_of_many_modules_that_a_module_class_makes_of_its_file(pytester, run):
+    hook = """
+    class Part(pytest.Module):
+        number = 0
+
+        def collect(self):
+            made = of_its_part(self, super().collect())
+            for number in range(1, 60) if self.number == 0 else []:
+                made.append(Part.from_parent(self.parent, path=self.path, name=f"part_{number}"))
+                made[-1].number = number
+            return made
+
+
+    class ClassOfItsPart(pytest.Class):
+        def collect(self):
+            return of_its_part(self, super().collect())
+
+
+    def of_its_part(collector, made):
+        name = f"test_{collector.getparent(Part).number}"
+        return [one for one in made if isinstance(one, pytest.Class) or one.name == name]
+
+
+    def pytest_pycollect_makemodule(module_path, parent):
+        return Part.from_parent(parent, path=module_path)
+
+
+    def pytest_pycollect_makeitem(collector, name):
+        if name in ("TestK", "TestIn"):
+            return ClassOfItsPart.from_parent(collector, name=name)
+    """
+    tests = [method(f"test_{number}") for number in range(1, 60)]
+    inner = "class TestIn:\n" + textwrap.indent("\n".join(tests), "    ")
+    pytester.makeini(INI)
+    pytester.makeconftest(module(hook, asks=""))
+    pytester.makepyfile(test_m=module(functions("test_0"), class_k(inner, marker="")))
+
+    # Each class has sixty objects with its node id, each in a module of its own: none of them is made without end.
+    assert_all_passed(run(), 60)
+    missing = [f"{KEY}::TestIn::test_{number}" for number in range(1, 60)]
+    assert_error(run("test_m.py::test_0"), left_out("test_m.py", missing, "test_m.py"))
 
 
 @BOTH
