@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -445,27 +446,36 @@ def test_verdict_that_was_not_there_is_looked_for_again(pytester, run):
     assert result.outcomes == {"test_a.py::test_1": "error", "test_a.py::test_2": "passed", "test_a.py::test_3": "failed"}
 
 
+#: The beginning of a conftest, with what it puts in the place of os.path.join: a path in the directory of a channel leads elsewhere, on
+#: every system.  Every other one stays right, since pytest joins paths with it as well: on Windows, with posixpath.join there, it would
+#: not find the directory of the project.
+ELSEWHERE = """
+import os
+from unittest import mock
+
+
+def elsewhere(first, *rest, join=os.path.join):
+    channel = os.path.basename(os.fsdecode(first)).startswith("pytest-waves-")
+    return join(first, "elsewhere", *rest) if channel else join(first, *rest)
+"""
+
+
 def test_verdict_is_found_where_a_conftest_had_replaced_os_path_join_while_the_channel_was_made(pytester, run):
     pytester.makeini("[pytest]\nwaves = a b\n")
-    pytester.makeconftest(
-        """
-        import ntpath
-        import os
-        import posixpath
-        from unittest import mock
+    replaces = """
 
-        replaced = mock.patch("os.path.join", (posixpath if os.path is ntpath else ntpath).join)
+    replaced = mock.patch("os.path.join", elsewhere)
 
 
-        def pytest_configure(config):
-            if hasattr(config, "workerinput"):
-                replaced.start()
+    def pytest_configure(config):
+        if hasattr(config, "workerinput"):
+            replaced.start()
 
 
-        def pytest_sessionstart():
-            replaced.stop()
-        """
-    )
+    def pytest_sessionstart():
+        replaced.stop()
+    """
+    pytester.makeconftest(ELSEWHERE + textwrap.dedent(replaces))
     pytester.makepyfile(
         test_a="""
             import pytest
@@ -490,11 +500,10 @@ def test_verdict_is_found_where_a_conftest_had_replaced_os_path_join_while_the_c
 
 
 #: What a conftest replaces while a worker collects, and while the tests run, in the controller: there the files are written.
-OTHER_JOIN = '"os.path.join", (posixpath if os.path is ntpath else ntpath).join'
 WHILE_WRITING = {
-    "os.path.join in a worker": ("pytest_collection", OTHER_JOIN),
+    "os.path.join in a worker": ("pytest_collection", '"os.path.join", elsewhere'),
     "json.dumps in a worker": ("pytest_collection", '"json.dumps"'),
-    "os.path.join": ("pytest_runtestloop", OTHER_JOIN),
+    "os.path.join": ("pytest_runtestloop", '"os.path.join", elsewhere'),
     "os.name": ("pytest_runtestloop", '"os.name", "posix" if os.name == "nt" else "nt"'),
     "os.replace": ("pytest_runtestloop", '"os.replace"'),
     "pathlib.Path.write_text": ("pytest_runtestloop", '"pathlib.Path.write_text"'),
@@ -506,24 +515,19 @@ WHILE_WRITING = {
 def test_files_are_written_where_a_conftest_has_replaced_what_writes_them(pytester, run, case):
     hook, what = WHILE_WRITING[case]
     pytester.makeini("[pytest]\nwaves = a b\n")
-    pytester.makeconftest(
-        f"""
-        import contextlib
-        import ntpath
-        import os
-        import posixpath
-        from unittest import mock
+    replaces = f"""
+    import contextlib
 
-        import pytest
+    import pytest
 
 
-        @pytest.hookimpl(wrapper=True, tryfirst=True)
-        def {hook}(session):
-            there = hasattr(session.config, "workerinput") == {hook == "pytest_collection"}
-            with mock.patch({what}) if there else contextlib.nullcontext():
-                return (yield)
-        """
-    )
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def {hook}(session):
+        there = hasattr(session.config, "workerinput") == {hook == "pytest_collection"}
+        with mock.patch({what}) if there else contextlib.nullcontext():
+            return (yield)
+    """
+    pytester.makeconftest(ELSEWHERE + textwrap.dedent(replaces))
     pytester.makepyfile(
         test_a="""
             import pytest
