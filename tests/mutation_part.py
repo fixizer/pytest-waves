@@ -15,7 +15,7 @@ Usage
     another exit code than 0 or 1; 128 + N after signal N.
 
 The first form runs ``python tests/mutation_check.py ARGUMENT ...`` (``--part
-K/N``, words from the names of entries, or both) and appends to the file
+K/N``, words from the names of entries, ``--workers N``) and appends to the file
 RECORD, which it creates if need be:
 
   * the command line of this script, with the form of the record (4)
@@ -58,12 +58,12 @@ another run of this script, of either form, is writing it: that run holds a
 lock on the open record, which goes with it however it ends, so after a kill
 of the first run alone the second form can write.  Nothing else about RECORD is
 checked, and a file system in memory such as /dev/shm is accepted.  Keep it on
-a disk that outlasts the machine.  A run that finds the last line of RECORD
-without its end, as a record that filled leaves it, first writes at the end of
-that line the mark " <<the line was cut here>>" and ends it, and so does a run
-before it writes again after a write of its own that failed; a mark that is cut
-itself leaves the line still without its end, and the next write marks it
-again.  Nothing else of a run is written before its command line.  The
+a disk, which a restart does not empty.  A run that finds the last line of
+RECORD without its end, as a record that filled leaves it, first writes at the
+end of that line the mark " <<the line was cut here>>" and ends it, and so does
+a run before it writes again after a write of its own that failed; a mark that
+is cut itself leaves the line still without its end, and the next write marks
+it again.  Nothing else of a run is written before its command line.  The
 procedure of a full check (section 6 of
 docs/design/pytest-waves-architecture-plan.md) gives each part a record of its
 own, and each run again of a part or of entries a record of its own as well.
@@ -71,18 +71,19 @@ own, and each run again of a part or of entries a record of its own as well.
 The check passes its environment on to every run of the tests, so this script
 first takes out of its own environment what is known to change those runs: CI,
 TMPDIR, TEMP, TMP, every variable whose name begins with PYTEST, PYTHON or GIT_
-(those of git would change what the state reads of the clone; this environment
-sets GIT_EDITOR, which each state then names), and FORCE_COLOR, PY_COLORS and
-NO_COLOR, which pytest reads for colour.  With FORCE_COLOR set, for example,
-pytest colours its summary, the check finds no failing test in it, and every
-entry is BROKEN.  A variable that changes the runs and is not in this list
-shows in the line of the control or in a line BROKEN.  The record names the
-variables that were set, never their values or the rest of the environment.
+(those of git would change what the state reads of the clone; the session of an
+agent sets GIT_EDITOR, which each state of a part that comes from one then
+names), and FORCE_COLOR, PY_COLORS and NO_COLOR, which pytest reads for colour.
+With FORCE_COLOR set, for example, pytest colours its summary, the check finds
+no failing test in it, and every entry is BROKEN.  A variable that changes the
+runs and is not in this list shows in the line of the control or in a line
+BROKEN.  The record names the variables that were set, never their values or
+the rest of the environment.
 
 ``--nice N`` runs the part at that niceness (a negative one needs the right
 to raise the priority), and ``--cores LIST`` on those cores only, for example
-``--nice -10 --cores 4-7``.  Section 6 of the plan document gives the command
-of a part on the machine of the check.
+``--nice -10 --cores 0-7``.  Section 6 of the plan document gives the command
+of a part on each machine of the check.
 
 The temporary directory of the system is /tmp: the script takes TMPDIR out
 first, and a part does not start when Python's tempfile module answers another
@@ -125,43 +126,46 @@ the reasons in its output and in RECORD, when the state before shows
 A process of a check or of this script is told by what it runs: a Python (a
 program whose name is python, with a version or without, and with the letters
 of its build, as python3.15t and python3.15d) whose script, its first argument
-that is no option, is a file named mutation_check.py, mutation_part.py or
-part_trials.py.  The helper of the trials runs the code of this script: a part
-does not start beside a trial, nor a trial beside a part.  The processes of the
-runs of a check are told by their TMPDIR, which lies beside the check's
-control/.  A reader, an editor, a search, a pathspec or a shell that has the
-name in its arguments is none, and a Python that runs ``-m mutation_part`` or
-``-c`` is not told.  This script and its ancestors are passed over.  ``nice``
-and ``taskset`` run the command in their own process, so a run started through
-them shows as the one process of the Python; ``timeout`` stays in front of it
-as a process of its own, which is not listed.  ``--start-anyway`` starts the
-part all the same: the state says so, and a part started with it does not
-count for a full check.
+that is no option, is a file named mutation_check.py, mutation_part.py,
+mutation_sweep.py or part_trials.py.  The sweep of the list makes a directory
+like that of a check, which nobody may remove while it runs.  The helper of the
+trials runs the code of this script: a part does not start beside a trial, nor
+a trial beside a part.  The processes of the runs of a check are told by their
+TMPDIR, which lies beside the check's control/.  A reader, an editor, a search,
+a pathspec or a shell that has the name in its arguments is none, and a Python
+that runs ``-m mutation_part`` or ``-c`` is not told.  This script and its
+ancestors are passed over.  ``nice`` and ``taskset`` run the command in their
+own process, so a run started through them shows as the one process of the
+Python; ``timeout`` stays in front of it as a process of its own, which is not
+listed.  ``--start-anyway`` starts the part all the same: the state says so,
+and a part started with it does not count for a full check.
 
-Start the script with the time limit of the environment and do not detach it
-(no setsid, no nohup): a stop has to reach the whole process group.  When the
-script is ended by a signal that it catches (SIGTERM, SIGINT or SIGHUP) while
-the check runs, it writes to RECORD only: first what the samples of the last
-run showed, if that line was still held back for the failing tests of its
-entry, and "cut off by signal N"; then it sends SIGTERM to the check and to
-every process of the part, the orphans of the part included, whose subreaper it
-is, kills what is left after about a second, writes the state after the part
-and exits with 128 + N.  From the first line of a run until its command: line,
-the handler writes only "cut off by signal N" and exits with 128 + N: nothing
-runs that it could end, and the run has no state after.  After the check has
-ended, a signal ends nothing and writes no state: the script writes the exit
-code and the state after as at a normal end, then the line "signal N came after
-the end of the check: tests/mutation_part.py exits with 128 + N", and exits
-with that code.  Before the first line of a run, and after its last line, a
-signal ends the script as it ends any Python: SIGINT, SIGTERM and SIGHUP by the
-signal, without a line in RECORD.  So that a run has its handler from its first
-line on and none after its last line, the three signals wait from right before
-the first line until its handler is set, from right before the last line of a
-state alone or of a refused start, and from the state after of a part (until
-then a signal is noted), until the handlers are given back; the script has no
-other thread then, so the wait
-of its main thread holds a signal sent to the process.  They do not wait while
-the commands of a state run, which would inherit them waiting.
+A stop has to reach the whole process group of the script.  In a full check
+tests/mutation_machines.py starts every part in the group of the queue of its
+machine, and a SIGTERM to that group ends the part.  Do not detach a part that
+is started by hand (no setsid, no nohup), so that what stops the command that
+started it reaches it as well.  When the script is ended by a signal that it
+catches (SIGTERM, SIGINT or SIGHUP) while the check runs, it writes to RECORD
+only: first what the samples of the last run showed, if that line was still
+held back for the failing tests of its entry, and "cut off by signal N"; then
+it sends SIGTERM to the check and to every process of the part, the orphans of
+the part included, whose subreaper it is, kills what is left after about a
+second, writes the state after the part and exits with 128 + N.  From the first
+line of a run until its command: line, the handler writes only "cut off by
+signal N" and exits with 128 + N: nothing runs that it could end, and the run
+has no state after.  After the check has ended, a signal ends nothing and
+writes no state: the script writes the exit code and the state after as at a
+normal end, then the line "signal N came after the end of the check:
+tests/mutation_part.py exits with 128 + N", and exits with that code.  Before
+the first line of a run, and after its last line, a signal ends the script as
+it ends any Python: SIGINT, SIGTERM and SIGHUP by the signal, without a line in
+RECORD.  So that a run has its handler from its first line on and none after
+its last line, the three signals wait from right before the first line until
+its handler is set, from right before the last line of a state alone or of a
+refused start, and from the state after of a part (until then a signal is
+noted), until the handlers are given back; the script has no other thread then,
+so the wait of its main thread holds a signal sent to the process.  They do not
+wait while the commands of a state run, which would inherit them waiting.
 
 The commands of a state run in a process group of their own, so that a second
 signal to the group of the script does not end them, and through ``setpriv
@@ -178,15 +182,15 @@ the command and not what that starts (git, pip and df start nothing here); a
 state in which git hangs takes three limits and their waits, 195 seconds, and
 the rest of the state about a second more, since the files hidden from git
 status are not looked for further once the first command of them has failed;
-and under a time limit that kills soon after its SIGTERM, as that of this
-environment (1.5 s), a command that hangs leaves the state after cut off, and
-the second form then writes it with "not read" for that command.  Otherwise the
-state takes about half a second, so such a time limit may cut off the state
-after a cut-off as well, which the handler writes after up to a second of
-ending the processes.  A record whose "cut off by signal" line is not followed
-by that state gets it from the second form, which is run before anything else
-is done, with the Python that ran the part (a state that another Python writes
-differs from the state before):
+and where a part has a time limit that kills soon after its SIGTERM, as only
+one that is started by hand can have, a command that hangs leaves the state
+after cut off, and the second form then writes it with "not read" for that
+command.  Otherwise the state takes about half a second, so such a time limit
+may cut off the state after a cut-off as well, which the handler writes after up
+to a second of ending the processes.  A record whose "cut off by signal" line
+is not followed by that state gets it from the second form, which is run before
+anything else is done, with the Python that ran the part (a state that another
+Python writes differs from the state before):
 
     PYTHON tests/mutation_part.py RECORD --state "after the part was cut off"
 
@@ -365,9 +369,11 @@ AFTER_KILL = 5
 SETPRIV = "setpriv"
 #: The file of the helper of the trials, whose runs run the code of this script.
 HELPER = "part_trials.py"
+#: The file of the sweep of the list, whose directory in /tmp looks like that of a check.
+SWEEP = "mutation_sweep.py"
 
-#: When a line of the check does not count (plan section 6).  The limits are those of the machine of the
-#: check, far from where a test would reach its time limit of 20 seconds.
+#: When a line of the check does not count (plan section 6).  The limits are the same on every machine
+#: of the check, far from where a test would reach its time limit of 20 seconds.
 MOST_LOAD = 16.0  # the 1-minute load average stays below it
 LEAST_MEMORY = 1024  # MB available
 LEAST_SPACE = 500  # MB free in the temporary directory
@@ -1354,7 +1360,7 @@ def _table() -> dict[int, tuple[int, str, list[str], str]]:
 
 
 def _runs_a_script(arguments: list[str]) -> bool:
-    """Whether the arguments are those of a Python that runs mutation_check.py, mutation_part.py or part_trials.py.
+    """Whether the arguments are those of a Python that runs one of the scripts of a check, its helper among them.
 
     The script is the first argument that is no option; ``-c``, ``-m`` and ``-`` run none.
     """
@@ -1377,7 +1383,7 @@ def _runs_a_script(arguments: list[str]) -> bool:
                         next(rest, None)
                     break
             continue
-        return Path(argument).name in (CHECK.name, SCRIPT.name, HELPER)
+        return Path(argument).name in (CHECK.name, SCRIPT.name, SWEEP, HELPER)
     return False
 
 

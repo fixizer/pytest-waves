@@ -27,11 +27,11 @@ does not start beside a part, nor a part beside a trial.
 
 narrow changes tests/mutation_check.py of this clone into the narrowed check:
 its runs of all tests run tests/test_registration.py and tests/test_failure.py,
-for the entries of the given numbers only, with four workers and with the
-second look as the real check does, and it sleeps once for the control and for
-each entry, after the first run, for the seconds that the environment variable
-NARROW_SLEEP gives (none without it).  Commit the change in the clone and push
-it nowhere, so that the tree is clean.
+for the entries of the given numbers only, with the workers that --workers
+gives (four without it) and with the second look as the real check does, and it
+sleeps once for the control and for each entry, after the first run, for the
+seconds that the environment variable NARROW_SLEEP gives (none without it).
+Commit the change in the clone and push it nowhere, so that the tree is clean.
 
 ways narrows the check to five entries and adds tests of its own to
 tests/test_registration.py, so that the entries go through the ways of

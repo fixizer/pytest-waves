@@ -2,7 +2,7 @@
 """Mutation check: do the tests notice when the implementation breaks a rule?
 
 Usage
-    python tests/mutation_check.py [--part K/N] [WORD ...]
+    python tests/mutation_check.py [--workers N] [--part K/N] [WORD ...]
 
 Every entry of MUTATIONS is one small change to the implementation that breaks
 one rule of pytest-waves.  For each entry the script copies src/ to a temporary
@@ -15,24 +15,27 @@ The first run is the control: the copy without a change, which has to pass.
 When words are given, only the entries with one of the words in their name
 are run after it.
 
-A run of all tests spreads them over four workers of pytest-xdist (-n 4).  When
-tests fail in that of an entry, the script looks a second time: it runs all
-tests that failed once more alone, in one run without -n, against the same
-copy.  A kill rests on this second look: it holds when at least one of the
-tests fails again, and those that do are the ones that the line of the entry
-counts and lists.  When none fails again, all tests run once without -n against
-the copy.  If they pass, the entry has survived; if some fail, they get a second
-look as well, and the kill holds when one of them fails again.  In each of
-these cases the script prints one more line right before that of the entry,
-"not again: ...", with the tests that failed in the first run and in no second
-look: a test that fails by chance, or only beside others.  The report of a
-check names the entries that have such a line, if the line of the entry counts.
+A run of all tests spreads them over four workers of pytest-xdist (-n 4), or
+over as many as --workers gives, which changes how long the run takes and which
+tests run beside each other, and nothing else.  When tests fail in that of an
+entry, the script looks a second time: it runs all tests that failed once more
+alone, in one run without -n, against the same copy.  A kill rests on this
+second look: it holds when at least one of the tests fails again, and those
+that do are the ones that the line of the entry counts and lists.  When none
+fails again, all tests run once without -n against the copy.  If they pass, the
+entry has survived; if some fail, they get a second look as well, and the kill
+holds when one of them fails again.  In each of these cases the script prints
+one more line right before that of the entry, "not again: ...", with the tests
+that failed in the first run and in no second look: a test that fails by
+chance, or only beside others.  The report of a check names the entries that
+have such a line, if the line of the entry counts.
 
 With --part K/N, only part K of N of these entries is run, after its own
 control run: of the n entries that the words select (the whole list without
 words), those at positions (K-1)*n//N to K*n//N - 1, counted from 0, in list
-order.  So the N parts of one split hold every entry exactly once.  Choose N
-so that a part ends within the time limit of the environment.
+order.  So the N parts of one split hold every entry exactly once.  N decides
+how much runs again when the control of a part fails, and in a full check how
+long a machine works before it reads its records again.
 
 A verdict belongs to an entry, not to a part.  A full check has passed for a
 commit when every entry of the list has the verdict "killed" and that verdict
@@ -43,9 +46,12 @@ part that was cut off, run again by name.  Section 6 of
 docs/design/pytest-waves-architecture-plan.md has the rule in full and the
 procedure of a full check: what to look at before and after each part, and
 when a line does not count.  tests/mutation_part.py runs one part and keeps
-the record that the procedure asks for; tests/mutation_records.py reads the
-records; and tests/mutation_list.py checks that every entry applies exactly
-once, and compares the code with that of an earlier commit.
+the record that the procedure asks for; tests/mutation_machines.py has several
+machines work through the parts; tests/mutation_records.py reads the records;
+and tests/mutation_list.py checks that every entry applies exactly once, and
+compares the code with that of an earlier commit.  tests/mutation_sweep.py is
+no part of a full check: it runs each entry only against tests that failed
+under it before.
 
 What a line of the output says
     ok        the control passed
@@ -8072,6 +8078,7 @@ MUTATIONS = [
 
 
 #: The workers of pytest-xdist over which a run of all tests spreads them.
+#: --workers gives another number.
 WORKERS = 4
 #: What a run of all tests runs.
 TESTS = (str(REPO / "tests"),)
@@ -8110,7 +8117,7 @@ class Judgement(NamedTuple):
 
 def main(argv: list[str]) -> int:
     try:
-        part, words = _arguments(argv[1:])
+        workers, part, words = _arguments(argv[1:])
     except ValueError as error:
         print(error)
         return 1
@@ -8132,12 +8139,12 @@ def main(argv: list[str]) -> int:
         if not _is_used(control):
             print("the tests would not run against the copy of src/: PYTHONPATH does not come first here")
             return 1
-        used, output = _what_workers_import(control)
+        used, output = _what_workers_import(control, workers)
         if not used:
             print("the tests would not run against the copy of src/: the workers of a run with -n do not all import it")
             print(output[-3000:])
             return 1
-        run = _run_tests(control)
+        run = _run_tests(control, workers)
         if not run.passed:
             print(f"{'FAILED':9} control (no change): the tests do not pass as they are")
             print(run.output[-3000:])
@@ -8152,12 +8159,12 @@ def main(argv: list[str]) -> int:
                 found = Judgement("STALE", f"the text stands {text.count(mutation.old)} times in {mutation.file}")
             else:
                 module.write_text(text.replace(mutation.old, mutation.new), encoding="utf-8")
-                found = _judge(source)
+                found = _judge(source, workers)
             counts[found.verdict] += 1
             if found.not_again is not None:
                 # Right before the line of the entry: tests/mutation_records.py reads what follows it as its failing tests.
                 names = "; ".join(found.not_again) or "none"
-                print(f"not again: {mutation.name}: failed with -n {WORKERS} and in no second look: {names}")
+                print(f"not again: {mutation.name}: failed with -n {workers} and in no second look: {names}")
             print(f"{found.verdict:9} {mutation.name}: {found.detail}")
             for nodeid in found.failed[:4]:
                 print(" " * 12 + nodeid)
@@ -8172,9 +8179,9 @@ def main(argv: list[str]) -> int:
     return 0 if counts["killed"] == len(selected) else 1
 
 
-def _judge(source: Path) -> Judgement:
+def _judge(source: Path, workers: int) -> Judgement:
     """Run the tests against the changed copy in ``source``, look at a kill a second time, and give the verdict."""
-    first = _run_tests(source)
+    first = _run_tests(source, workers)
     if first.passed:
         return Judgement("SURVIVED", "all tests passed")
     if not first.tests_failed:
@@ -8204,14 +8211,20 @@ def _broken(run: Run) -> Judgement:
     return Judgement("BROKEN", f"pytest ended with exit code {run.code} and no test result", output=run.output)
 
 
-def _arguments(arguments: list[str]) -> tuple[tuple[int, int] | None, list[str]]:
-    """The part that ``--part K/N`` asks for, if any, and the words.
+def _arguments(arguments: list[str]) -> tuple[int, tuple[int, int] | None, list[str]]:
+    """The workers of ``--workers N``, the part that ``--part K/N`` asks for, if any, and the words.
 
     Anything else is a word, so that a word such as ``--no-waves`` still selects its entry.
     """
-    part, words = None, []
+    workers, part, words = WORKERS, None, []
     rest = iter(arguments)
     for argument in rest:
+        if argument == "--workers":
+            value = next(rest, "")
+            if re.fullmatch(r"[1-9]\d*", value) is None:
+                raise ValueError(f"--workers takes a number from 1 on, not {value!r}")
+            workers = int(value)
+            continue
         if argument != "--part":
             words.append(argument)
             continue
@@ -8220,7 +8233,7 @@ def _arguments(arguments: list[str]) -> tuple[tuple[int, int] | None, list[str]]
         if found is None or not 1 <= int(found[1]) <= int(found[2]):
             raise ValueError(f"--part takes K/N with 1 <= K <= N, not {value!r}")
         part = int(found[1]), int(found[2])
-    return part, words
+    return workers, part, words
 
 
 def _bounds(count: int, part: int, parts: int) -> tuple[int, int]:
@@ -8273,7 +8286,7 @@ def pytest_configure(config):
 """
 
 
-def _what_workers_import(source: Path) -> tuple[bool, str]:
+def _what_workers_import(source: Path, workers: int) -> tuple[bool, str]:
     """Whether every worker of a run of the tests imports the package from ``source``, and what the run showed.
 
     The run is one of all tests as _run_tests makes it, with the plugin PROBE and a word that selects no test.
@@ -8284,11 +8297,11 @@ def _what_workers_import(source: Path) -> tuple[bool, str]:
     environment = _environment(source)
     environment["PYTHONPATH"] += os.pathsep + str(directory)
     done = subprocess.run(
-        [*_pytest(WORKERS), "-p", "mutation_check_probe", "-k", "no_test_has_this_in_its_name", *TESTS],
+        [*_pytest(workers), "-p", "mutation_check_probe", "-k", "no_test_has_this_in_its_name", *TESTS],
         cwd=REPO, env=environment, capture_output=True, text=True,
     )
     files = {note.name: note.read_text(encoding="utf-8") for note in sorted(directory.glob("gw*"))}
-    used = len(files) == WORKERS and all(_is_below(file, source) for file in files.values())
+    used = len(files) == workers and all(_is_below(file, source) for file in files.values())
     imports = "".join(f"{worker} imported {file}\n" for worker, file in files.items())
     return used, done.stdout + done.stderr + imports
 
@@ -8303,7 +8316,7 @@ def _pytest(workers: int) -> list[str]:
     return command + (["-n", str(workers)] if workers else [])
 
 
-def _run_tests(source: Path, workers: int = WORKERS) -> Run:
+def _run_tests(source: Path, workers: int) -> Run:
     """Run all tests against the package in ``source``."""
     return _run([*_pytest(workers), *TESTS], source)
 

@@ -17,21 +17,35 @@ the checkout that this script is in, whose list it reads
 (tests/mutation_check.py): that commit is the commit of the check.  The script
 starts no run and changes nothing.  Section 6 of
 docs/design/pytest-waves-architecture-plan.md gives the rules that it applies
-and when it is run: after each part, on the records so far, before the next
-part starts, and at the end on all of them.
+and when it is run: on each machine of the check after each part, on the
+records of that machine so far, before its next part starts; on the records of
+all machines at each look at the check; and at the end on all of them.
+
+A check can run on several machines at the same time.  The records of each lie
+in a directory of their own, and the script takes the records of one
+directory, however its path is written, for those of one machine; the directory
+is that in which the file itself lies, also when it is given through a link.
+What a state shows of a machine (a stray file, a directory or a process of a
+check, a tree that is not clean) is named for that machine, and only a later
+state before of the same machine clears it; only a run of the same machine
+counts as one that started its check before the --state form wrote the state
+after of a run; and only the controls of the same machine measure how long a
+run took (below).  All else is read over the records of all machines together,
+whose clocks have to agree.
 
 A record can hold several runs of tests/mutation_part.py, which appends.  For
 each run, in the order in which they started, the script says what it is (a
 part K/N of the whole list, a run of the whole list, a run by name, which is a
 run with words whatever --part it has, a state alone, a start that was
 refused, a run that did not start its check, a start with --start-anyway, or
-a trial, which docs/design/part_trials.py made); the
-commit, the Python and ``pip list`` of its states, and whether its state after
-agrees with its state before; what a state shows that must not be; the first
-line of the check and the line of the control with its number and with what
-the samples of its run showed; how the run ended; and for each line of an
-entry whether it counts, with the reasons when it does not, and the line "not
-again" before it, where the check wrote one.
+a trial, which docs/design/part_trials.py made; ``--workers N`` is no word and
+changes nothing of what a run holds); the commit, the Python and ``pip list``
+of its states, and whether its state after agrees with its state before; what
+a state shows that must not be; the first line of the check and the line of
+the control with its number and with what the samples of its run showed; how
+the run ended; and for each line of an entry whether it counts, with the
+reasons when it does not, and the line "not again" before it, where the check
+wrote one.
 
 How a record is read.  Every line of a record is a line of
 tests/mutation_part.py in a form that it writes (a sample and a "this run" line
@@ -53,7 +67,9 @@ of the script only with the exit code 128 + N, a command line only where it can
 be split, into three words at least (the Python, the script and RECORD), the
 second of which is tests/mutation_part.py or docs/design/part_trials.py by its
 name, and a line that was not cut only where it is UTF-8, which the script
-writes with what cannot be written replaced.  The script lists the files of the
+writes with what cannot be written replaced, and has no control character, for
+each of which the script writes "?": a machine that went down can leave zeros
+in the place of what it had not written yet.  The script lists the files of the
 eight names of a sample or a "this run" line separated by ", ", so a path that
 holds a "," reads, and one that holds ", " is read as the paths that its pieces
 are, or makes the file no record.  Of a state alone, its state and its lines
@@ -85,17 +101,21 @@ The measure of the versions is the run without words that started first, a part
 or a run of the whole list, of the commit of the check, neither started with
 --start-anyway nor a trial; where the records hold no such run, it is the run
 that started its check first, of those with a state before, neither started
-with --start-anyway nor a trial.  A run with the same version of Python and the
-same ``pip list`` has the versions of the check; a run whose ``pip list``
-differs from it in pytest-xdist 3.8.0 only is a run with 3.8.0, whose lines are
-listed apart and do not count for a verdict; and no line of any other run
-counts.  Runs of another commit than the checkout's are listed apart as well
-and get no verdict: their lines hold only by the rule of plan section 6 for a
-later commit, which tests/mutation_list.py and a look at the tests judge.  A
-run started with --start-anyway and a trial, which are told by their command
-line as well, also where the state before is none, are listed with their lines
-and used in no rule: what their states show of the machine is still named, what
-concerns their lines is not.  Every run whose command line is that of
+with --start-anyway nor a trial nor with pytest-xdist 3.8.0, which the first
+run of a machine can have; and where every run has 3.8.0, there is no measure.
+A run with the same version of Python and the same ``pip list`` has the
+versions of the check.  A run whose ``pip list`` differs from it in
+pytest-xdist 3.8.0 only is a run with 3.8.0, as is one with 3.8.0 where there
+is no measure: its lines are listed apart and do not count for a verdict, each
+with every other reason for which it would not count, the rule of the five
+tests among them.  No line of any other run counts.  Runs of another commit
+than the checkout's are listed apart as well and get no verdict: their lines
+hold only by the rule of plan section 6 for a later commit, which
+tests/mutation_list.py and a look at the tests judge.  A run started with
+--start-anyway and a trial, which are told by their command line as well, also
+where the state before is none, are listed with their lines and used in no
+rule: what their states show of the machine is still named, what concerns their
+lines is not.  Every run whose command line is that of
 docs/design/part_trials.py is a trial.  A line STALE of any other run of the
 commit of the check, with whatever versions, reports its entry; that of a run
 of another commit is only listed.  A run without a state before (records
@@ -116,10 +136,12 @@ tests/mutation_part.py failed before it, is named until its part has run again:
 until a later run of the commit of the check with the same arguments and
 versions, neither started with --start-anyway nor a trial, has started its
 check, whatever the control of that run shows, which this rule names in turn
-(the user's decision of 2026-12-16).  A run that selects no entry (a --part
-that the check refuses, an empty part, words that select nothing) needs no
-control and gets no name for a missing one: no line of it can count, and no run
-with the same arguments can show a control (the user's decision of 2026-12-16).
+(the user's decision of 2026-12-16).  Two runs have the same arguments here
+whatever number of ``--workers`` each has, but for one that the check refuses.
+A run that selects no entry (a --part or a --workers that the check refuses,
+an empty part, words that select nothing) needs no control and gets no name
+for a missing one: no line of it can count, and no run with the same arguments
+can show a control (the user's decision of 2026-12-16).
 Every line "tests/mutation_part.py failed" of a run neither started with
 --start-anyway nor a trial is reported to the user, wherever it stands (before
 the command: line, before the line of the control or after it, after the check
@@ -129,13 +151,26 @@ also a control that failed, one before the command: line also a run that did
 not start its check, and after the line of the control the lines before the
 failure are read as those of any run.  A run by name with pytest-xdist 3.8.0
 that was cut off is named until a later run of the commit of the check with the
-same arguments and versions, neither started with --start-anyway nor a trial,
-has ended with its exit code.  A run that did not start its check is named
-until a run of the same command line, but for its record, neither started with
---start-anyway nor a trial, has started its check.  A run without a state
+same arguments, as above, and versions, neither started with --start-anyway nor
+a trial, has ended with its exit code.  A run that did not start its check is
+named until a run of the same command line, but for its record, neither started
+with --start-anyway nor a trial, has started its check.  A run without a state
 before is reported, and nothing more is named for it but the reports of its
 failure lines and its lines STALE (the user's decision of 2026-12-16); what its
 state after and its samples show is named as for any run.
+
+An entry whose line counts runs once more by name when its run took more than
+twice as long as the shortest run of a control of its machine that reported
+every test of the suite as passed, in a run of the commit of the check with its
+versions, neither started with --start-anyway nor a trial, although at most a
+tenth of the tests failed under it and no line "not again" belongs to it (the
+user's decision of 2026-12-26; the two exceptions are the reviewer's):
+work of another system on the machine, such as that of Windows beside WSL,
+slows the tests down and shows in no figure of a sample.  The line goes on
+counting, and the next line of the entry that counts ends this, however long
+its run took.  The rule does not see such work where a run took less than twice
+as long, nor where more tests fail or none of them fails again in the second
+look, which makes a run longer by itself.
 
 Then it names what is to be dealt with before the next part starts, with or
 without a report to the user, and the entries that are to run again by name,
@@ -164,10 +199,13 @@ them perhaps cut, also inside a character, as in a copy made before the check
 started, which reads as a run that did not start).
 
 Start it with ``python -B`` in the clone of the check, with the Python of the
-check's environment, between two parts and never beside one.
+check's environment.  It only reads there, so it may run beside a part; leave
+out the record of that part, which has no state after yet and would be named for
+it, as tests/mutation_machines.py does.
 """
 from __future__ import annotations
 
+import functools
 import importlib.util
 import os
 import re
@@ -197,6 +235,8 @@ FIVE = frozenset(
     }
 )
 
+#: The lowest supported version of pytest-xdist, with which some entries run as well.
+LOWEST = "3.8.0"
 TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) (.*)")
 HEADER = re.compile(r"tests/mutation_part\.py, form (\d+), (a part|a state alone): (.*)")
 OLD_HEADER = re.compile(r"tests/mutation_part\.py, (a part|a state alone): .*")
@@ -240,6 +280,8 @@ OUTPUT = re.compile(
     r"checkout: [0-9a-f]{40,64}, the commit of the check; .*|cannot read: .*|cannot read the records: .*"
     r"|give --tests N and one record or more"
 )
+#: The numbers that tests/mutation_check.py takes for ``--workers``.
+WORKERS = re.compile(r"[1-9]\d*")
 #: The forms of the lines of the check that are read.
 CONTROL = re.compile(r"(ok|FAILED) +control \(no change\): (.*)")
 ENTRY = re.compile(r"(killed|SURVIVED|STALE|BROKEN) +(.+)")
@@ -262,9 +304,11 @@ NOT_CHECKED = (
     "that the commit of the check is the reviewed one, and that the versions of the measure are those of CI's latest "
     "job",
     'that "worker ends with the configuration error itself" and "worker writes the configuration error into the '
-    'channel and ends with it as well" have their lines with pytest-xdist 3.8.0 (plan section 6)',
-    "that an entry that survived has its line with pytest-xdist 3.8.0 (plan section 6)",
+    'channel and ends with it as well" have their lines with pytest-xdist 3.8.0 (plan section 6; the look of '
+    "tests/mutation_machines.py names one that has none)",
+    "that an entry that survived has its line with pytest-xdist 3.8.0 (plan section 6; the same look names it)",
     "that a line of pytest's output that reads like a line of the check is none",
+    "that the clocks of the machines agree, by which the lines of an entry are ordered",
 )
 
 
@@ -301,6 +345,8 @@ class State:
     time: str
     kind: str
     fields: dict[str, list[str]]
+    #: The place of its line in the order across records.
+    order: tuple[str, str, int, str, str]
 
     def value(self, key: str) -> str:
         return self.fields[key][0]
@@ -392,10 +438,17 @@ class Line:
     sampled: list[str] = field(default_factory=list)
     why: list[str] = field(default_factory=list)
     sent_back: bool = False
+    #: Why the entry runs again by name for the time that its run took, or nothing (_long).
+    long: str = ""
 
     @property
     def counts(self) -> bool:
         return not self.why
+
+    @property
+    def not_again(self) -> bool:
+        """Whether a line "not again" of its run is of this entry."""
+        return any(name == self.name for _, name, _ in self.run.not_again)
 
     @property
     def tests(self) -> str:
@@ -448,6 +501,11 @@ class Run:
     voids: list[str] = field(default_factory=list)
     held: list[int] = field(default_factory=list)
 
+    @functools.cached_property
+    def machine(self) -> Path:
+        """The directory of the record, which stands for the machine: the records of each lie in one of their own."""
+        return self.record.resolve().parent
+
     @property
     def start(self) -> str:
         return self.header.time
@@ -456,6 +514,14 @@ class Run:
     def started(self) -> bool:
         """Whether the check was started."""
         return self.kind == "a part" and self.refused is None and self.arguments is not None and not self.command_cut
+
+    @property
+    def selection(self) -> list[str]:
+        """The arguments of the check without ``--workers N``: what they select, on whatever machine.
+
+        A number that the check refuses stays among them, since with it they select nothing.
+        """
+        return _selection(self.arguments or [])
 
     @property
     def shown(self) -> list[str]:
@@ -518,7 +584,7 @@ class Run:
             what = "a trial" if self.trial else f"a start with {part.ANYWAY}" if self.anyway else "a run"
             return f"{what} that did not start its check" + (" (its command line was cut)" if self.command_cut else "")
         if self.part_refused:
-            what = "a run whose --part the check refuses"
+            what = "a run whose --part or --workers the check refuses"
         elif self.words:
             what = "a run by name" + (f" with --part {self.part[0]}/{self.part[1]}" if self.part else "")
         elif self.part:
@@ -677,6 +743,8 @@ def _items(path: Path, number: int, notes: list[str]) -> list[Item]:
             continue
         if NOT_UTF8.search(piece):
             raise Unreadable(f"{path}, line {position + 1}: a line that is not UTF-8, which the script does not write")
+        if part.CONTROL.search(piece):  # zeros, where the machine went down
+            raise Unreadable(f"{path}, line {position + 1}: a line with a control character, which the script does not write")
         if piece.startswith("    "):
             if state is None:
                 raise Unreadable(f"{path}, line {position + 1}: a line that continues none")
@@ -965,7 +1033,7 @@ def _state(item: Item, kind: str) -> State | None:
             return None
     if current != len(keys) - 1:
         return None
-    state = State(item.text[len("state ") :], item.time, kind, fields)
+    state = State(item.text[len("state ") :], item.time, kind, fields, item.order)
     try:
         if not re.fullmatch(r"[0-9a-f]{40,64}", state.commit) or not state.version:
             return None
@@ -984,10 +1052,17 @@ def _state(item: Item, kind: str) -> State | None:
 
 
 def _check_arguments(arguments: list[str]) -> tuple[tuple[int, int] | None, list[str], bool]:
-    """``--part K/N`` and the words, as tests/mutation_check.py reads them: it stops at a part that it refuses."""
+    """``--part K/N`` and the words, as tests/mutation_check.py reads them: it stops at a part that it refuses.
+
+    So it does at a number of ``--workers N`` that it refuses.
+    """
     chosen, words = None, []
     rest = iter(arguments)
     for argument in rest:
+        if argument == "--workers":
+            if WORKERS.fullmatch(next(rest, "")) is None:
+                return None, words, True
+            continue
         if argument != "--part":
             words.append(argument)
             continue
@@ -996,6 +1071,19 @@ def _check_arguments(arguments: list[str]) -> tuple[tuple[int, int] | None, list
             return None, words, True
         chosen = int(found[1]), int(found[2])
     return chosen, words, False
+
+
+def _selection(arguments: list[str]) -> list[str]:
+    """The arguments of the check without a number of workers that it takes."""
+    kept, rest = [], iter(arguments)
+    for argument in rest:
+        if argument == "--part":  # what stands behind it is its value, also where that is "--workers"
+            kept += [argument, next(rest, "")]
+        elif argument != "--workers":
+            kept.append(argument)
+        elif WORKERS.fullmatch(number := next(rest, "")) is None:
+            kept += [argument, number]
+    return kept
 
 
 def _twice(runs: list[Run]) -> None:
@@ -1075,6 +1163,8 @@ def _xdist(pip: tuple[str, ...]) -> str | None:
 
 def _versions(run: Run, measure: Run | None) -> str:
     """The versions of the check, 3.8.0 (a run with the lowest pytest-xdist), or other versions."""
+    if measure is None and run.before is not None and _xdist(run.before.pip) == LOWEST:
+        return "pytest-xdist 3.8.0"
     if measure is None or run.before is None or measure.before is None:
         return "the versions of the check"
     mine, theirs = run.before, measure.before
@@ -1082,7 +1172,7 @@ def _versions(run: Run, measure: Run | None) -> str:
         return "the versions of the check"
     rest = [line for line in mine.pip if line.split()[:1] != ["pytest-xdist"]]
     other = [line for line in theirs.pip if line.split()[:1] != ["pytest-xdist"]]
-    if mine.version == theirs.version and rest == other and _xdist(mine.pip) == "3.8.0":
+    if mine.version == theirs.version and rest == other and _xdist(mine.pip) == LOWEST:
         return "pytest-xdist 3.8.0"
     return "other versions"
 
@@ -1115,11 +1205,14 @@ def _report(entries: list[str], head: str, tests: int, paths: list[Path], runs: 
 
     started = [run for run in runs if run.started and run.before is not None and not run.anyway and not run.trial]
     whole = [run for run in started if not run.words and not run.part_refused and run.before.commit == head]
-    measure = whole[0] if whole else (started[0] if started else None)
+    others = [run for run in started if _xdist(run.before.pip) != LOWEST]
+    measure = next(iter(whole or others), None)
     if measure is None:
-        say("no run of these records started the check")
+        say("no measure of the versions: every run that started its check has pytest-xdist 3.8.0" if started else
+            "no run of these records started the check")
     else:
-        what = "the run without words that started first" if whole else "no run without words: the run that started first"
+        what = "the run without words that started first" if whole else (
+            "no run without words: the run that started first, of those without pytest-xdist 3.8.0")
         say(f"the measure of the versions, {what}: {measure.name}, Python {measure.before.version}, "
             f"pytest-xdist {_xdist(measure.before.pip)}")
 
@@ -1160,10 +1253,7 @@ def _report(entries: list[str], head: str, tests: int, paths: list[Path], runs: 
             line.why.append("a name that the list lacks")
         if line.verdict == "STALE":
             continue  # neither a mark nor a missing "this run" line keeps it from counting
-        meets = (
-            line.verdict == "killed" and line.failed is not None and line.failed <= 5 and bool(line.listed)
-            and set(line.listed) <= FIVE
-        )
+        meets = _meets(line)
         if meets and line.name not in sent:
             sent[line.name] = line
             line.sent_back = True
@@ -1171,18 +1261,11 @@ def _report(entries: list[str], head: str, tests: int, paths: list[Path], runs: 
         elif meets:
             twice.setdefault(line.name, [sent[line.name]]).append(line)
             line.why.append("meets the rule of the five tests a second time")
-        if line.verdict == "killed" and not line.listed:
-            line.why.append("no failing test is listed: the run was cut off between the line and its tests")
-        if line.verdict == "SURVIVED":
-            if any(reason.startswith("a file that pytest would read") for reason in line.reasons) or (
-                line.this_run is None and line.sampled
-            ):
-                line.why.append("a sample of its run shows a file of the eight names")
-        elif line.verdict in ("killed", "BROKEN"):
-            if line.this_run is None:
-                line.why.append('no "this run" line')
-            elif line.reasons:
-                line.why.append("its run is marked: " + "; ".join(line.reasons))
+        line.why += _spoils(line)
+
+    shortest = _shortest_controls(in_rules, tests)
+    for line in lines:
+        line.long = _long(line, shortest.get(line.run.machine), tests)
 
     say("")
     say("THE RUNS, in the order in which they started")
@@ -1292,7 +1375,7 @@ def _report(entries: list[str], head: str, tests: int, paths: list[Path], runs: 
     for run in old:
         say(f"  {run.name}: {run.describe()}; control: {_control_text(run, tests)}")
         for line in run.lines:
-            say(f"    {line.verdict} {line.name!r}{line.tests}")
+            say(f"    {line.verdict} {line.name!r}{line.tests}{_would_not_count(line)}")
     if not old:
         say("  none")
     unruled = [run for run in runs if run.kind == "a part" and run.refused is None and (run.anyway or run.trial)]
@@ -1301,9 +1384,7 @@ def _report(entries: list[str], head: str, tests: int, paths: list[Path], runs: 
     for run in unruled:
         say(f"  {run.name}: {run.describe()}; control: {_control_text(run, tests)}")
         for line in run.lines:
-            marks = ("; marked: " + "; ".join(line.reasons)) if line.reasons else (
-                '; no "this run" line' if line.this_run is None else "")
-            say(f"    {line.verdict} {line.name!r}{line.tests}{marks}")
+            say(f"    {line.verdict} {line.name!r}{line.tests}{_would_not_count(line)}")
     if not unruled:
         say("  none")
 
@@ -1373,6 +1454,35 @@ def _control_good(run: Run, tests: int) -> bool:
     return run.control_ok and run.control_number == tests
 
 
+def _seconds(this_run: Item | None) -> int | None:
+    """The seconds that a "this run" line gives."""
+    return None if this_run is None else int(this_run.text.split()[2])
+
+
+def _shortest_controls(runs: list[Run], tests: int) -> dict[Path, int]:
+    """For each machine, the seconds of the shortest run of a control that reported every test of the suite as passed."""
+    shortest: dict[Path, int] = {}
+    for run in runs:
+        seconds = _seconds(run.control_run)
+        if seconds is not None and _control_good(run, tests):
+            shortest[run.machine] = min(seconds, shortest.get(run.machine, seconds))
+    return shortest
+
+
+def _long(line: Line, control: int | None, tests: int) -> str:
+    """Why the time that the run of an entry took sends the entry back, or nothing.
+
+    Work of another system on the machine, such as that of Windows beside WSL, slows the tests down and shows in no
+    figure of a sample, and a slow test can fail for the time that it takes.  A run in which many tests fail takes
+    longer by itself, and so does one with a third and a fourth run of the tests.
+    """
+    seconds = _seconds(line.this_run)
+    if seconds is None or control is None or seconds <= 2 * control or line.not_again or 10 * (line.failed or 0) > tests:
+        return ""
+    return (f"its run took {seconds} s, more than twice as long as the shortest run of a control of its machine "
+            f"({control} s), though at most a tenth of the tests failed")
+
+
 def _control_text(run: Run, tests: int) -> str:
     if run.control is None:
         if run.part_refused or (not run.held and run.exit_code is not None):
@@ -1400,11 +1510,19 @@ def _dealt(
     """What is to be dealt with before the next part starts, with a report to the user and without one."""
     report: list[str] = []
     dealt: list[str] = []
-    befores = [(run.header.order, run.before) for run in runs if run.kind == "a part" and run.before is not None]
-    shown: dict[tuple[str, str], str] = {}
+    # What a state shows is of its machine, so only a state of the same one can clear it that came later.  That of a
+    # start that was refused while a part ran came before what the state after of that part shows.
+    befores = [(run.machine, run.before) for run in runs if run.kind == "a part" and run.before is not None]
+    shown: dict[tuple[Path, str, str], str] = {}
 
-    def later(run: Run) -> list[State]:
-        return [state for order, state in befores if order > run.header.order]
+    def later(run: Run, order: tuple[str, str, int, str, str]) -> list[State]:
+        """The states before of the machine of a run that came after something that a line of it shows."""
+        return [state for machine, state in befores if machine == run.machine and state.order > order]
+
+    def is_gone(thing: str, directory: str, following: list[State]) -> bool:
+        """Whether a later state that looked in that temporary directory, or in /tmp, does not show it any more."""
+        return any(other.directory in (directory, str(part.TEMPORARY)) and thing not in (other.files + other.directories)
+                   for other in following)
 
     def stale(run: Run) -> list[str]:
         return [f"{run.name}: STALE {line.name!r}: the list does not fit the code of the commit of the check: stop"
@@ -1421,7 +1539,6 @@ def _dealt(
                 )
         if run.taken:
             continue  # its state is the state after of the run before it, and is read there
-        following = later(run)
         unruled = run.anyway or run.trial or not run.started
         states = [(run.before, "its state before" if run.kind == "a part" else "its state")]
         if run.after is not None:
@@ -1430,6 +1547,7 @@ def _dealt(
         for state, where in states:
             if state is None:
                 continue
+            following = later(run, state.order)
             own: set[str] = set()
             if "after" in where and run.before is not None and (run.cut_off is not None or run.after_from_state_alone):
                 own = set(state.directories) - set(run.before.directories)
@@ -1439,10 +1557,10 @@ def _dealt(
                 ("a directory of a check", state.directories, "remove it, when no process of a check runs"),
             ):
                 for thing in things:
-                    if any(thing not in (other.files + other.directories) for other in following):
+                    if is_gone(thing, state.directory, following):
                         continue
                     note = " (the part's own, left by the cut-off)" if thing in own else ""
-                    shown[(what, thing)] = f"{run.name}: {where} shows {what}, {thing}{note}: {rule}"
+                    shown[(run.machine, what, thing)] = f"{run.name}: {where} shows {what}, {thing}{note}: {rule}"
             if not state.clean and ("after" not in where or unruled or run.before is None):
                 if not any(other.clean for other in following):
                     dealt.append(f"{run.name}: {where} shows a tree that is not clean: clean it before the next part")
@@ -1458,10 +1576,11 @@ def _dealt(
                               "it did not look where the check works")
         # A file of the eight names that a sample shows, whether or not a state shows it.
         for item, files in run.samples:
+            following = later(run, item.order) if files else []
             for thing in files:
-                if any(thing not in (other.files + other.directories) for other in following):
+                if is_gone(thing, run.before.directory if run.before else "", following):
                     continue
-                shown.setdefault(("a file of the eight names", thing),
+                shown.setdefault((run.machine, "a file of the eight names", thing),
                                  f"{run.name}: a sample of {item.time} shows a file of the eight names, {thing}: "
                                  "remove it before the next part")
         if run.kind == "a part" and not run.started and run.refused is None and not run.anyway and not run.trial:
@@ -1495,7 +1614,10 @@ def _dealt(
                          "'after the part was cut off'")
         if run.after_from_state_alone is not None:
             for other in runs:
-                if other.started and run.end < other.start < run.after_from_state_alone.start:
+                if (
+                    other.started and other.machine == run.machine
+                    and run.end < other.start < run.after_from_state_alone.start
+                ):
                     report.append(f"{run.name}: {other.name} started its check before the --state form wrote the "
                                   "state after of this run")
         if run.versions == "other versions":
@@ -1504,7 +1626,7 @@ def _dealt(
         if run.words and run.versions == "pytest-xdist 3.8.0" and run.exit_code is None and run.failed is None:
             again = [
                 other for other in runs
-                if other.started and other.header.order > run.header.order and other.arguments == run.arguments
+                if other.started and other.header.order > run.header.order and other.selection == run.selection
                 and other.versions == run.versions and not other.anyway and not other.trial
                 and other.before is not None and other.before.commit == head and other.exit_code is not None
             ]
@@ -1514,7 +1636,7 @@ def _dealt(
         if run.before.commit == head and run.held and not _control_good(run, tests) and not run.cut_before_control:
             again = [  # its part has run again, whatever the control of that run shows (named by this rule itself)
                 other for other in runs
-                if other.started and other.header.order > run.header.order and other.arguments == run.arguments
+                if other.started and other.header.order > run.header.order and other.selection == run.selection
                 and other.versions == run.versions and not other.anyway and not other.trial
                 and other.before is not None and other.before.commit == head
             ]
@@ -1559,6 +1681,12 @@ def _again(
             elif not line.counts and line.verdict in ("killed", "BROKEN") and (line.this_run is None or line.reasons):
                 again.setdefault(name, []).append(
                     f"its line of {line.item.time} does not count: " + "; ".join(line.why))
+        counting = [line for line in mine if line.counts]
+        first = next((index for index, line in enumerate(counting) if line.long), None)
+        if first is not None and first == len(counting) - 1:  # once: the next line that counts ends it, however long
+            again.setdefault(name, []).append(
+                f"its line of {counting[first].item.time} counts, and is sent back once: {counting[first].long}: "
+                f"{counting[first].run.name}")
     for run in in_rules:
         if run.words or not (run.control_ok or run.cut_before_control):
             continue  # an entry that a run by name selected and that has no line there is not named for that alone
@@ -1648,6 +1776,39 @@ def _describe(run: Run, head: str, tests: int, say) -> None:
         shown = line.tests if line.failed is not None and line.failed <= 5 else (
             f" ({line.failed} failing)" if line.failed is not None else "")
         say(f"    {line.item.time} {line.verdict} {line.name!r}{shown}: {status}")
+
+
+def _spoils(line: Line) -> list[str]:
+    """Why a line does not count, for what its own run of the tests was like."""
+    if line.verdict == "SURVIVED":
+        if any(reason.startswith("a file that pytest would read") for reason in line.reasons) or (
+            line.this_run is None and line.sampled
+        ):
+            return ["a sample of its run shows a file of the eight names"]
+    elif line.verdict in ("killed", "BROKEN"):
+        why = []
+        if line.verdict == "killed" and not line.listed:
+            why.append("no failing test is listed: the run was cut off between the line and its tests")
+        if line.this_run is None:
+            why.append('no "this run" line')
+        elif line.reasons:
+            why.append("its run is marked: " + "; ".join(line.reasons))
+        return why
+    return []
+
+
+def _meets(line: Line) -> bool:
+    """Whether the rule of the five tests is for the line: at most five tests failed, and those that it lists are among them."""
+    return (
+        line.verdict == "killed" and line.failed is not None and line.failed <= 5 and bool(line.listed)
+        and set(line.listed) <= FIVE
+    )
+
+
+def _would_not_count(line: Line) -> str:
+    """Why the line of a run that is listed apart would not count in a run of the check either."""
+    why = [*line.run.voids, *["meets the rule of the five tests"] * _meets(line), *_spoils(line)]
+    return f"; would not count: {'; '.join(why)}" if why else ""
 
 
 def _numbers(numbers: list[int]) -> str:
