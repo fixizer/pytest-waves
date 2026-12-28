@@ -48,6 +48,7 @@ Section 6 of pytest-waves-architecture-plan.md says when these trials run.
 from __future__ import annotations
 
 import base64
+import ast
 import contextlib
 import fcntl
 import itertools
@@ -66,7 +67,6 @@ import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
 from typing import NamedTuple
 
 SCRIPT = Path(__file__).resolve()
@@ -79,9 +79,16 @@ ENTRIES = (
     "skips count as failures",
 )
 #: The fifth one, which the commit of the trials puts before them.
-OWN = "an entry of the trials, which survives where TRIAL_SURVIVES is set"
+OWN = """an entry of the trials, which isn't "killed" where TRIAL_SURVIVES is set"""
+#: A name as the look prints it.
+NAME = r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+#: What the look says before a line that goes to another machine.
+FREE = "its record by a name that is free there: "
 #: What the look says of an entry that has to run with pytest-xdist 3.8.0 too.
 NEEDS_THE_LOWEST = "needs a run with pytest-xdist 3.8.0 as well, and has no line yet that only this version keeps from counting"
+#: What add says of a word that does not select one entry, and of a line without a word that is no part of the check.
+ONE = "give each entry by its name, in quotes, since each word has to select one: "
+NO_PART = "the line names no entry and is none of the {} parts of this check: it selects {} of the 5 entries\n"
 #: What it changes in plugin.py: the reason of a blocked test gets another end, but not where the variable is set.
 REASON = '            pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")\n'
 SURVIVES = ' + ("" if "TRIAL_SURVIVES" in os.environ else " it did"))\n'
@@ -393,25 +400,37 @@ class World:
     def look(self, *arguments: str) -> Answer:
         before = {name: self._files(name) for name in self.processes}
         answer = self.machines_py("look", *arguments)
-        for name, (log, still, files) in before.items():
-            if still and not arguments and name in self.processes and self._files(name)[0] == log:
-                self.expect(f"the look changed nothing on {name}", self._files(name)[2] == files)
+        for name, (log, still, files, runs) in before.items():
+            if still and not arguments and name in self.processes and (now := self._files(name))[0] == log:
+                self.expect(f"the look changed nothing on {name}", now[2] == files and (runs == now[3] or None in (runs, now[3])))
         return answer
 
-    def _files(self, name: str) -> tuple[bytes, bool, list[object]]:
+    def _files(self, name: str) -> tuple[bytes, bool, list[object], list[object] | None]:
         """The log of the queue of a machine; whether the queue is not between two parts, where it writes something of itself;
-        and what of its CHECK no look may change: what lies there, but for gathered on the PC, the list and the readings."""
+        what of its CHECK no look may change: what lies there, but for gathered on the PC, the list and the readings; and where
+        nothing runs, which would write into them, the records and what the runs printed."""
         check, log = self.at(name), self.at(name) / "queue.log"
         queue, records = self.runs(name)
-        files = [path for path in (check / "list.txt", *sorted(check.glob("readings/*"))) if path.exists()]
+
+        def files(*patterns: str) -> list[object]:
+            paths = [path for pattern in patterns for path in sorted(check.glob(pattern))]
+            return [(str(path), path.stat().st_size, path.stat().st_mtime_ns) for path in paths]
+
         return log.read_bytes() if log.exists() else b"", bool(records) or not queue, [
-            sorted(path.name for path in check.iterdir() if path.name != "gathered"),
-            *((str(path), path.stat().st_mtime_ns) for path in files)]
+            sorted(path.name for path in check.iterdir() if path.name != "gathered"), *files("list.txt", "readings/*")
+        ], None if queue or records else files("records/*", "output/*")
 
     def at_once(self, *commands: list[str]) -> list[Answer]:
         """Several commands of the PC at the same time."""
+
+        def run(words: list[str]) -> tuple[Answer, float, float]:
+            begin = time.monotonic()
+            return self.machines_py(*words), begin, time.monotonic()
+
         with ThreadPoolExecutor(len(commands)) as pool:
-            return [*pool.map(lambda words: self.machines_py(*words), commands)]
+            answers, begun, ended = zip(*pool.map(run, commands))
+        self.expect("they ran at the same time", max(begun) < min(ended))
+        return [*answers]
 
     def last_look(self) -> Answer:
         """Look at the end of every list.  What a slow moment of this computer has sent back for its time runs again before."""
@@ -428,9 +447,10 @@ class World:
     def finish(self) -> None:
         """The last look, which has to pass, and the output of tests/mutation_records.py that it leaves on the PC."""
         answer = self.last_look()
-        trial = "; this is a trial and no check: FILE has no environment with pytest-xdist 3.8.0"
-        self.says(answer, 0, "every list has run to its end, and tests/mutation_records.py ends with 0"
-                  f"{'' if self.keys['pc']['second'] else trial}\n", '\nLINES "NOT AGAIN"')
+        why = ("by FILE not both entries of the versions run with pytest-xdist 3.8.0" if self.keys["pc"]["second"] else
+               "FILE has no environment with pytest-xdist 3.8.0")
+        self.says(answer, 0, "every list has run to its end, and tests/mutation_records.py ends with 0; this is a trial and no "
+                  f"check: {why}\n", '\nLINES "NOT AGAIN"')
         kept = (self.at("pc") / "gathered/mutation-records-output.txt").read_text(encoding="utf-8")
         verdicts = kept.partition("\nOVER ALL RECORDS\n")[2].partition("\n\n")[0]
         self.expect("the PC keeps all that tests/mutation_records.py said over all records",
@@ -508,6 +528,10 @@ class World:
     def add(self, name: str, record: str, *arguments: str, environment: str = "env") -> None:
         self.says(self.machines_py("add", name, record, environment, *arguments), 0, f"{name}: is in the list")
 
+    def append(self, name: str, record: str, *arguments: str) -> None:
+        """Write a line into the list of a machine by hand, as one without a name that is no part of the check: add refuses that."""
+        self.on(name, f"echo {shlex.quote(shlex.join([record, 'env', *arguments]))} >> {self.check}/list.txt")
+
     def to_be_done(self, answer: Answer) -> list[str]:
         """What a look says is to be done, but for the entries that it sends back for their time, as at a slow moment."""
         section = answer.text.partition("\nTO BE DONE\n")[2].partition("\n\n")[0]
@@ -523,8 +547,8 @@ class World:
     def again(self, answer: Answer, *, slow: bool = True) -> list[str]:
         """The entries that a look names to run again by name and that no list has; without ``slow`` not those that are sent
         back for their time, as every slow moment of this computer can do it."""
-        named = re.findall(r"^  runs again by name: \d+ '(.*?)': (.*)$", answer.text.partition("TOLD, which")[0], re.M)
-        return [name for name, why in named if slow or " counts, and is sent back once" not in why]
+        named = re.findall(rf"^  runs again by name: \d+ {NAME}: (.*)$", answer.text.partition("TOLD, which")[0], re.M)
+        return [ast.literal_eval(name) for name, why in named if slow or " counts, and is sent back once" not in why]
 
     def to_add(self, answer: Answer) -> list[list[str]]:
         """The commands that a look gives as an example of what is to be written into a list, each in its words."""
@@ -538,7 +562,8 @@ class World:
     def moved(self, answer: Answer) -> tuple[list[str], list[str]]:
         """What a look gives from the lists of machines that are gone to the others: lines, and entries by their names."""
         to = r"^  [\w-]+: goes into the list of another machine"
-        return re.findall(rf"{to}: (.*)$", answer.text, re.M), re.findall(rf"{to} by its name: \d+ '(.*)'$", answer.text, re.M)
+        return (re.findall(rf"{to}, {FREE}(.*)$", answer.text, re.M),
+                [*map(ast.literal_eval, re.findall(rf"{to} by its name: \d+ {NAME}$", answer.text, re.M))])
 
     def standin(self, name: str) -> str:
         """Start a process on a machine that reads like one of a check, and give its number."""
@@ -736,6 +761,23 @@ NOT_AS_IT_HAS_TO_BE = {
 
 
 @trial
+def _same_part_on_two_machines(world: World) -> None:
+    """Before the check: a board that gets no part runs the one with which the PC begins, by a line of its own, and no other one
+    begins, so that the times of the two machines can be compared."""
+    world.machines(pc=3, board_1=0)
+    world.says(world.start(), 0, "board-1: is as it has to be", " ended: every line of the list has its record", " starts")
+    world.says(world.machines_py("stop", "pc"), 0)
+    part, *others = world.records("pc")
+    world.says(world.machines_py("add", "board-1", part, "env", *world.arguments("pc", part)), 0, "board-1: the line selects ")
+    world.says(world.start("board-1"), 0, "board-1: is as it has to be", f"Z {part} starts")
+    world.until_idle()
+    world.expect("the part has run on both, and no other part", [[world.times(name, record) for record in (part, *others)]
+                                                                 for name in world.keys] == [[1, 0, 0]] * 2)
+    lines = [re.findall(r"^\S+ \| (?:ok|killed|SURVIVED|BROKEN|STALE) .*$", world.record(name, part), re.M) for name in world.keys]
+    world.expect("both have a line for the control and for each entry, with its time", len(lines[0]) == len(lines[1]) > 1)
+
+
+@trial
 def _compared(world: World) -> None:
     """A machine that is not as it has to be keeps every one from the first start, and from a later one only itself."""
     boards = {f"board-{number}": wrong for number, wrong in enumerate(NOT_AS_IT_HAS_TO_BE.values(), 1)}
@@ -831,7 +873,9 @@ def _broken_list(world: World) -> None:
     world.says(world.start(), 3, "pc: env-xdist-3.8.0 has other versions besides pytest-xdist: has Python 3.14.0",
                "nothing was started")
     world.on("pc", f"cd {world.check / 'clone'} && {back}")
-    world.on("pc", f"cd {world.check} && mv env-xdist-3.8.0 away && cp -a env env-xdist-3.8.0")
+    world.on("pc", f"cd {world.check} && mv env-xdist-3.8.0 away")
+    world.says(world.start(), 3, "pc: no Python in env-xdist-3.8.0", "nothing was started")
+    world.on("pc", f"cd {world.check} && cp -a env env-xdist-3.8.0")
     world.says(world.start(), 3, "pc: env-xdist-3.8.0 has not pytest-xdist 3.8.0", "nothing was started")
     world.on("pc", f"cd {world.check} && mv env-xdist-3.8.0 wrong && mv away env-xdist-3.8.0")
     world.by_hand()
@@ -856,9 +900,12 @@ def _another_list(world: World) -> None:
     world.expect("nothing runs on board-1, and its list is as it was",
                  world.runs("board-1") == (False, []) and file.read_text(encoding="utf-8").startswith("commit 0123456789"))
     world.says(world.look(), 3, "board-1: its list is that of another check: commit 0123456789")
-    world.write("board-1", *lists["board-1"][1:])
-    world.says(world.start("board-1"), 3, "board-1: refused: the list that lies there has other parts than this check gives the "
-               f"machine: it lacks, in this order, {lists['board-1'][0]}")
+    one, two = lists["board-1"]
+    for lines, lacks in ([two], one), ([two, one], two):
+        world.write("board-1", *lines)
+        world.says(world.start("board-1"), 3, "board-1: refused: the list that lies there has other parts than this check gives "
+                   f"the machine: it lacks, in this order, {lacks}")
+        world.says(world.look(), 3, f"board-1: its list lacks a line that this check gives it, in this order: {lacks}\n")
     world.write("board-1", lists["board-1"][0], "", "by-name-1.txt env --workers 4 'skips count'", lists["board-1"][1])
     world.says(world.start("board-1"), 0, "part-")
     world.until_idle()
@@ -908,7 +955,8 @@ def _lines_taken_out(world: World) -> None:
 
 @trial
 def _at_the_same_time(world: World) -> None:
-    """Of two starts at the same time one starts the queues; a start, two looks and two adds beside another change nothing."""
+    """Of two starts at the same time one starts the queues; a start, two looks and two adds beside another change nothing; and a
+    further line waits for the command before it."""
     world.machines(pc=2, board_1=1)
     first, second = world.at_once(["start"], ["start"])
     world.expect("one of them starts both, and the other is told that they run",
@@ -930,6 +978,17 @@ def _at_the_same_time(world: World) -> None:
             world.says(answer, 0, "pc: is in the list")
         text = (world.at("pc") / "list.txt").read_text(encoding="utf-8")
         world.expect(f"the list has all of them: {names}", all(f"\n{name} " in text for name in names))
+    # Three at the same time can miss each other, but not another command that has the lock of the PC.
+    begin = time.monotonic()
+    world.says(world.machines_py("add", "pc", "before.txt", "env", "skips count"), 0, "pc: is in the list")
+    took, holder = time.monotonic() - begin, world.hold("pc", "gathered/lock")
+    with ThreadPoolExecutor(1) as pool:
+        further = pool.submit(world.machines_py, "add", "pc", "waits.txt", "env", "skips count")
+        time.sleep(3 * took)
+        waits = "\nwaits.txt " not in (world.at("pc") / "list.txt").read_text(encoding="utf-8")
+        world.let_go("pc", holder)
+    world.expect("a further line waits for another command of the PC", waits)
+    world.says(further.result(), 0, "pc: is in the list")
 
 
 @trial
@@ -942,6 +1001,7 @@ def _stray_file(world: World) -> None:
     log = world.at("board-1") / "queue.log"
     world.until("the first line is refused", lambda: f"{refused[0]} ended with exit code 2" in log.read_text(encoding="utf-8"))
     # Its queue still reads the records, and ends then: a start does not say that it runs.
+    world.until("its queue reads the records", lambda: "mutation_records.py" in world.on("board-1", "ps axww"))
     world.says(world.start("board-1"), 3, "board-1: refused: to be dealt with: ", without=("runs already",))
     world.on("board-1", f"cd {world.check / 'clone'} && {BACK}")
     world.until_idle()
@@ -977,7 +1037,7 @@ def _stray_file(world: World) -> None:
 def _report_to_the_user(world: World) -> None:
     """What is to be reported to the user stops its machine; the others stop by a command, and go on after the word."""
     world.machines(pc=2, board_1=2, board_2=1)
-    world.environment("pc", NARROW_SLEEP="15")  # its first part still runs when that of the board has ended
+    world.environment("pc", NARROW_SLEEP="25")  # its first part still runs when that of the board has ended
     world.start()
     first, second = world.records("board-1")
     world.until_runs("board-1", first)
@@ -993,12 +1053,16 @@ def _report_to_the_user(world: World) -> None:
     world.expect("the command to stop works wherever it is given",
                  "pc: starts nothing more after part-" in (told := world.on("pc", f"cd / && {command}"))
                  and "board-1: no queue runs there" in told)
+    no_other = "Something is to be reported to the user; no machine starts another part by itself"
+    answer = world.look()
+    world.expect("the part of the PC still runs", world.runs("pc")[1])
+    world.asks(answer, reported, no_other)
     world.until_idle()
     world.environment("pc")
     world.expect("the PC has ended its part and started no other",
                  [world.times("pc", record) for record in world.records("pc")] == [1, 0])
     answer = world.look()
-    world.asks(answer, reported, "Something is to be reported to the user; no machine starts another part by itself")
+    world.asks(answer, reported, no_other)
     stopped = "pc: its queue does not run, and of the 2 lines of its list 1 are still to run: stopped: told to stop (at "
     world.says(answer, 3, f"TOLD, which stops nothing\n  {stopped}", waits)
     world.on("board-1", f"kill {process}")
@@ -1028,7 +1092,7 @@ def _power_of_a_board(world: World) -> None:
     world.until_runs("board-1", first, "| ok ")
     world.down("board-1")
     log = world.at("board-1") / "queue.log"
-    log.write_bytes(log.read_bytes()[:-5])  # its last line is not on the disk as a whole
+    log.write_bytes(log.read_bytes()[:-5] + bytes(60))  # its last line is not on the disk as a whole, and behind it are zeros
     with open(world.at("board-1") / "records" / first, "ab") as record:
         record.write(bytes(700))  # and of the last one of its record only the length is
     answer = world.look()
@@ -1037,7 +1101,7 @@ def _power_of_a_board(world: World) -> None:
     world.up("board-1")
     world.on("board-1", f"cd {world.check / 'clone'} && {_ahead(-3600)}")  # as one comes back whose clock has no battery
     answer = world.look()
-    world.says(answer, 3, "\nthe clock of board-1 is -3")
+    world.says(answer, 3, "\nthe clock of board-1 is -3", "; its log ends with: ", without=("\0",))
     world.expect("the clocks come first, and then what stands below", "the clock of pc and that of board-1 differ by more than 10 "
                  "seconds: set right the one that is wrong before anything else" in world.to_be_done(answer)[0]
                  and len(world.to_be_done(answer)) > 2)
@@ -1162,10 +1226,39 @@ def _stop_and_start(world: World) -> None:
     world.finish()
 
 
-def _slow(seconds: int) -> str:
-    """Makes tests/mutation_records.py take some seconds more on a machine, as many records on a slow board do."""
-    return (f"echo 'import sys, time; time.sleep({seconds} * any(\"mutation_records\" in word for word in sys.orig_argv))' "
-            f"> {PACKAGES}/zz.pth")
+def _slow(seconds: int, command: str = "", *, after: bool = False) -> str:
+    """Makes tests/mutation_records.py take some seconds more on a machine, as many records on a slow board do; or the answer to
+    a command of the PC, before anything is done or once all is."""
+    if not command:
+        asked = 'any("mutation_records" in word for word in sys.orig_argv)'
+    else:
+        asked = f'(sys.orig_argv[4:6] == ["--here", "{command}"])'
+    wait = f"time.sleep({seconds} * {asked})"
+    return f"echo 'import atexit, sys, time; {f'atexit.register(lambda: {wait})' if after else wait}' > {PACKAGES}/zz.pth"
+
+
+@trial
+def _sweep_beside_a_queue(world: World) -> None:
+    """A sweep does not start beside a part, nor beside a queue that reads the records between two of them, which goes on."""
+    world.machines(pc=2)
+    first, second = world.records("pc")
+    world.on("pc", f"cd {world.check / 'clone'} && {_slow(15)}")
+    world.start()
+
+    def sweep(beside: str) -> None:
+        said = world.on("pc", f"cd {world.check / 'clone'} && ../env/bin/python -B tests/mutation_sweep.py -- 'skips count'; "
+                        "echo $?")
+        world.expect(f"the sweep names {beside}, and ends with exit code 2: {said}",
+                     re.search(rf"^a full check runs on this machine: \d+ .*{beside}.*\n2\n", said))
+
+    world.until_runs("pc", first, "| part ")
+    sweep(r"mutation_part\.py")
+    world.until_ends("pc", first)
+    sweep(r"mutation_machines\.py --here queue")
+    world.expect("the queue has not started its second part yet", not world.times("pc", second))
+    world.on("pc", f"cd {world.check / 'clone'} && {BACK}")
+    world.until_idle()
+    world.finish()
 
 
 @trial
@@ -1315,6 +1408,9 @@ def _hang(world: World) -> None:
     last = re.findall(r"^(\S+Z) \| ", world.record("board-1", first), re.M)[-1]
     world.says(answer, 3, f"its check wrote its last line at {last}; ", f"board-1: {first}: its check has written no line since "
                f"{last}: see what its processes do; to end it, there: kill -s TERM -- -", without=(again,))
+    world.cut("board-1", "no way")
+    world.says(world.look(), 3, "board-1: does not answer; at ", without=("see what its processes do",))
+    world.cut("board-1")
     world.on("board-1", re.search(r"kill -s TERM -- -\d+", answer.text)[0])
     world.until_idle("board-1")
     answer = world.look()
@@ -1373,20 +1469,38 @@ def _queue_killed(world: World) -> None:
 
 @trial
 def _script_killed(world: World) -> None:
-    """When the script of a part alone is killed, its check goes on, and nothing starts beside it."""
-    world.machines(pc=1, board_1=2)
-    world.environment("board-1", NARROW_SLEEP="30")
+    """When the script of a part alone is killed, its check goes on, a look waits on, and nothing starts beside it.  What is to be
+    done on another machine, which went down, is told as ever."""
+    world.machines(pc=0, board_1=2, board_2=2)
+    for name in "board-1", "board-2":
+        world.environment(name, NARROW_SLEEP="60")
     world.start()
-    first, second = world.records("board-1")
+    (first, second), (cut, _) = map(world.records, ("board-1", "board-2"))
+    world.until_runs("board-2", cut, "| part ")
+    world.down("board-2")
+    world.up("board-2")
+    world.environment("board-2")
     world.until_runs("board-1", first, "| part ")
     world.on("board-1", "kill -KILL $(pgrep -f '[t]ests/mutation_part.py')")
     world.until("the queue of board-1 stops", lambda: not world.runs("board-1")[0])
     answer = world.look()
-    world.says(answer, 3, f"{first} ended with exit code -9", "; a check runs there whose script is gone: ")
+    world.says(answer, 3, f"{first} ended with exit code -9", "; a check runs there whose script is gone: ",
+               "board-1: a check runs there whose script is gone (above): wait until it has ended, or end it by its id, before "
+               "anything else is done there", "; a check runs there whose script is gone: start it once that check has ended",
+               "board-2: its queue does not run, and of the 2 lines of its list 1 are still to run: ")
+    asked = re.findall(r"(\S+): (\S+) #1 \([^)]*\): no state after: write it", answer.text)
+    world.expect(f"a state after is asked for on board-2 alone, since that of board-1 would show the check: {asked}",
+                 asked == [("board-2", cut)])
+    world.expect("and only board-1 waits for that check", answer.text.count(": start it once that check has ended") == 1)
+    world.by_the_look("board-2", answer)
+    begin = time.monotonic()
+    world.machines_py("look", "--wait", "0.3")
+    world.expect("a look waits while that check alone runs", time.monotonic() - begin > 17)
     world.says(world.start("--dealt-with", "board-1"), 3, "board-1: nothing was started: a check runs whose script or queue is "
                "gone: ")
     world.on("board-1", "kill $(pgrep -f '[t]ests/mutation_check.py')")
-    world.until("the check has ended", lambda: "tests/mutation_check.py" not in world.on("board-1", "ps ax"))
+    world.until("the check and its runs of the tests have ended", lambda: not re.search(
+        r"tests/mutation_check\.py|-m pytest |sys\.stdin\.readline", world.on("board-1", "ps axww")))
     world.by_the_look("board-1", world.look())
     answer = world.look()
     world.says(answer, 3, "a directory of a check, /tmp/", without=("no state after",))
@@ -1394,9 +1508,59 @@ def _script_killed(world: World) -> None:
     world.on("board-1", f"rm -r {' '.join(left)}")
     world.environment("board-1")
     world.says(world.start("--dealt-with", "board-1"), 0, f"{second} starts")
+    world.says(world.start("--dealt-with", "board-2"), 0, " starts")
     world.add("board-1", "by-name-1.txt", *world.again(world.look()))
     world.until_idle()
     world.start("board-1")
+    world.until_idle()
+    world.finish()
+
+
+@trial
+def _start_killed(world: World) -> None:
+    """When the first start is killed once queues run, what it compared stays: a later one starts a machine without the others."""
+    world.machines(pc=1, board_1=2, board_2=1)
+    world.on("board-2", f"cd {world.check / 'clone'} && {_slow(20, 'start')}")
+    with ThreadPoolExecutor(1) as pool:
+        started = pool.submit(world.start)
+        world.until("the start of board-2 is asked", lambda: "--here start" in world.on("board-2", "ps axww"))
+        world.on("pc", "kill -s KILL $(pgrep -f '[t]ests/mutation_machines.py .* start$')")
+        started.result()
+    world.on("board-2", f"cd {world.check / 'clone'} && {BACK}")
+    world.machines_py("stop", "board-1")
+    world.until_idle("board-1")
+    world.cut("board-2", "no way")
+    world.says(world.start("board-1"), 0, "board-1: is as it has to be", " starts", without=("before the first part",))
+    world.cut("board-2")
+    world.start()
+    world.until_idle()
+    world.finish()
+
+
+@trial
+def _word_of_a_start_that_is_killed(world: World) -> None:
+    """The word of a start holds from the moment at which its queue runs, and the start says what it is given for."""
+    world.machines(pc=1, board_1=3)
+    world.start()
+    first, second, third = world.records("board-1")
+    world.until_runs("board-1", first)
+    process = world.standin("board-1")
+    world.until("the queue of board-1 stops", lambda: not world.runs("board-1")[0])
+    world.on("board-1", f"kill {process}")
+    reported = "board-1: report it to the user: "
+    world.says(world.look(), 3, reported)
+    world.environment("board-1", NARROW_SLEEP="20")
+    world.on("board-1", f"cd {world.check / 'clone'} && {_slow(8, 'start', after=True)}")
+    with ThreadPoolExecutor(1) as pool:
+        started = pool.submit(world.start, "--dealt-with", "board-1")
+        world.until("the queue runs", lambda: world.runs("board-1")[0])
+        world.on("pc", "kill -s KILL $(pgrep -f '[t]ests/mutation_machines.py .* start --dealt-with board-1$')")
+        world.expect("the start says what the word is for", f"board-1: dealt with: {first} #1 (" in started.result().text)
+    world.on("board-1", f"cd {world.check / 'clone'} && {BACK}")
+    world.until_runs("board-1", second)
+    answer = world.look()
+    world.says(answer, 1, "\nDEALT WITH, by a word given\n", without=(reported,))
+    world.environment("board-1")
     world.until_idle()
     world.finish()
 
@@ -1790,9 +1954,9 @@ def _marked(world: World) -> None:
         ("half", ["--part", "1/2"], {entry: marked[entry] for entry in trials.ENTRIES[:1]}),  # of two entries
         ("by-name", ["--part", "1/1", ENTRIES[3]], marked),  # as one runs alone whose name is part of another's
     ):
-        world.says(world.machines_py("add", "pc", f"{name}.txt", "env", *arguments), 0)
+        world.append("pc", f"{name}.txt", *arguments)
         world.lay("pc", f"{name}.txt", ago=10, lines=lines)
-    world.add("board-1", "other.txt", "--part", "1/2")
+    world.append("board-1", "other.txt", "--part", "1/2")
     answer = world.look()
     world.says(answer, 3, f"pc: {told('marked.txt')}")
     world.expect("no other is told", answer.text.count(many) == 1)
@@ -2030,8 +2194,17 @@ def _wrong_lines(world: World) -> None:
         ([second, "env", "skips count"], f"the name of the record is taken: {second}"),
         (["by-name-1.txt", "no-such-env", "skips count"], "the line is not understood: "),
         (["by-name-1", "env", "skips count"], "the line is not understood: "),
-        (["by-name-1.txt", "env", "skips\ncount"], "the line has a character that no record can hold: "),
-        (["by-name-1.txt", "env", "skips\tcount"], "the line has a character that no record can hold: "),
+        # A name without its quotes, one that no entry has, also for a character that no record can hold, and options that are none.
+        (["by-name-1.txt", "env", *"skips count as failures".split()], ONE + "'count' selects 2; 'as' selects 2\n"),
+        (["by-name-1.txt", "env", "no such entry"], ONE + "'no such entry' selects 0\n"),
+        (["by-name-1.txt", "env", "skips\ncount"], ONE + "'skips\\ncount' selects 0\n"),
+        (["by-name-1.txt", "env", "wave,", "no such entry"], ONE + "'wave,' selects 2; 'no such entry' selects 0\n"),
+        (["by-name-1.txt", "env", "--prt", "1/1"], ONE + "'--prt' selects 0; '1/1' selects 0\n"),
+        (["by-name-1.txt", "env", "--part", "6/5"], "the line selects none of the 5 entries\n"),
+        # A name that is missing altogether, and a part of another check.
+        (["by-name-1.txt", "env", "--part", "1/1"], NO_PART.format(3, 5)),
+        (["by-name-1.txt", "env", "--workers", "8"], NO_PART.format(3, 5)),
+        (["by-name-1.txt", "env", "--part", "2/5"], NO_PART.format(3, 1)),
     ):
         before = file.read_bytes()
         world.says(world.machines_py("add", "board-1", *words), 3, told)
@@ -2042,9 +2215,13 @@ def _wrong_lines(world: World) -> None:
     world.expect("the second part has not run", not world.times("board-1", second))
     world.says(world.look(), 3, "stopped: a line of its list is not understood: a line")
     file.write_text("\n".join(right), encoding="utf-8")  # without the end of its last line, as an editor can leave it
-    world.add("board-1", "by-name-1.txt", "skips count")
-    world.expect("the further line stands by itself",
-                 file.read_text(encoding="utf-8").splitlines() == [*right, "by-name-1.txt env 'skips count'"])
+    before = file.stat().st_ino
+    world.says(world.machines_py("add", "board-1", "by-name-1.txt", "env", "skips count", OWN), 0,
+               "board-1: is in the list, whose queue does not run: start it\n",
+               "board-1: the line selects 2 of the 5 entries: 1, 5\n")
+    world.expect("the further line stands by itself", (lines := file.read_text(encoding="utf-8").splitlines())[:-1] == right
+                 and shlex.split(lines[-1]) == ["by-name-1.txt", "env", "skips count", OWN])
+    world.expect("the list was written beside the old one, whose place it took", file.stat().st_ino != before)
     world.says(world.start("board-1"), 0, f"{second} starts")
     world.until_idle()
     world.finish()
@@ -2056,7 +2233,8 @@ def _wrong_file(world: World) -> None:
     world.machines(pc=1, board_1=1)
     text = world.file().read_text(encoding="utf-8")
     pc, board = text.index("[machine.pc]"), text.index("[machine.board-1]")
-    file = world.directory / "wrong.toml"
+    file, link = world.directory / "wrong.toml", world.directory / "link"
+    link.symlink_to("/tmp/check")
     path = "check has to be an absolute path that does not lie below /tmp"
     numbers = "commit has to be a whole hash, and tests and parts numbers from 1 on"
     first = "the first machine has to be the PC, the only one without ssh"
@@ -2070,7 +2248,10 @@ def _wrong_file(world: World) -> None:
         ("an address in place of a key", '"192.0.2.9" = 1\n' + text, "not understood: a key that is no word"),
         ("an unknown key of a machine", text + "more = 1\n", "board-1: not understood: more"),
         ("a check below /tmp", text.replace(f'"{world.check}"', '"/tmp/check"'), path),
+        ("a check behind a link into /tmp", text.replace(f'"{world.check}"', f'"{link}"'), path),
         ("a check that is no whole path", text.replace(f'"{world.check}"', '"check"'), path),
+        ("another check than that of the script", text.replace(f'"{world.check}"', f'"{world.check}-other"'),
+         "FILE is that of another check: this script does not lie in its CHECK/clone"),
         ("a commit that is cut", text.replace(world.made["commit"], world.made["commit"][:12]), numbers),
         ("no tests", text.replace(f"tests = {world.made['tests']}", "tests = 0"), numbers),
         ("no parts", text.replace("parts = 2", "parts = 0").replace("share = 1", "share = 0"), numbers),
@@ -2210,6 +2391,12 @@ def _failures(world: World) -> None:
     world.says(world.start(), 3, "the clone of this machine is not at the commit of the check: fatal: not a git repository")
     world.on("pc", f"mv {world.check}/git {world.check}/clone/.git")
     address = world.keys["board-1"]["ssh"].split()[-1]
+    world.says(world.machines_py("replace", "board-1", "none.txt"), 3, "board-1: there is no such record on the machine and here")
+    way, world.keys["board-1"]["ssh"] = world.keys["board-1"]["ssh"], "no-such-command"
+    world.file()
+    world.says(world.look(), 3, "board-1: does not answer: the command could not be started: No such file or directory")
+    world.keys["board-1"]["ssh"] = way
+    world.file()
     said = world.on("pc", f"cd {world.check / 'clone'} && {world.check}/env/bin/python -B -c 'import sys; "
                     "from pathlib import Path; sys.path.insert(0, \"tests\"); import mutation_machines as script; "
                     f"script._say(script.Check(Path(\"{world.directory}/machines.toml\")), "
@@ -2227,23 +2414,23 @@ def _signal_before_a_part(world: World) -> None:
     world.machines(pc=0, board_1=2)
     first, second = world.records("board-1")
     output, log = world.check / "output" / first, world.at("board-1") / "queue.log"
-    end = "kill -s TERM -- -$(ps -o pgid= -p $(pgrep -f '[m]utation_machines.py --here queue') | tr -d ' ')"
+    end = "-- -$(ps -o pgid= -p $(pgrep -f '[m]utation_machines.py --here queue') | tr -d ' ')"  # the trial of a hang gives TERM
     world.on("board-1", f"mkdir {output.parent} && mkfifo {output}")  # the queue waits here for a reader, before the part
     world.says(world.start(), 0, f"{first} starts")
-    world.on("board-1", end)
-    world.until("the queue has got the signal", lambda: "signal 15" in log.read_text(encoding="utf-8"))
+    world.on("board-1", f"kill -s INT {end}")
+    world.until("the queue has got the signal", lambda: "signal 2" in log.read_text(encoding="utf-8"))
     world.expect("no part runs yet", world.runs("board-1") == (True, []))
     # A reader, under another name: the queue reads the file when the part has ended.
     world.on("board-1", f"mv {output} {output}.pipe && touch {output} && cat {output}.pipe > /dev/null")
     world.until_idle()
     world.expect("neither part has run its control", not any(
         "| ok " in path.read_text(encoding="utf-8") for path in (world.at("board-1") / "records").glob("*.txt")))
-    world.says(world.look(), 3, "stopped: ended by signal 15")
+    world.says(world.look(), 3, "stopped: ended by signal 2; ")
     world.on("board-1", f"rm {output} {output}.pipe && rm -f {world.check}/records/*.txt")
     world.on("board-1", f"cd {world.check / 'clone'} && {SLOW_STATE}")
     world.says(world.start(), 0, f"{first} starts")
     world.until_runs("board-1", first, "| ok ")
-    world.on("board-1", end)  # its part writes its state after for 25 seconds
+    world.on("board-1", f"kill -s HUP {end}")  # its part writes its state after for 25 seconds
     world.expect("the queue runs on", world.runs("board-1") == (True, [first]))
     answer = world.start()
     world.says(answer, 3, "board-1: refused: to be dealt with: ", without=("runs already",))
@@ -2409,9 +2596,15 @@ def _killed_with_the_versions_of_the_check_alone(world: World) -> None:
     world.asks(world.look(), f"{alone}2 SURVIVED {stray!r}, in lowest.txt #1 (",
                f"{alone}5 BROKEN {ENTRIES[3]!r}, in not-asked.txt #1 (")
     asked = f"{NEEDS_THE_LOWEST}: 1 {OWN!r}: "
-    world.add("pc", "another-commit.txt", OWN)
-    world.lay("pc", "another-commit.txt", commit="1" * 40, lines={OWN: trials.Line("SURVIVED")})
-    world.says(world.look(), 3, "\nRUNS OF ANOTHER COMMIT", without=(asked,))
+    for record, what, listed in (
+        ("another-commit.txt", {"commit": "1" * 40}, "\nRUNS OF ANOTHER COMMIT"),
+        ("other-versions.txt", {"pip": "pytest 1.0"}, "other-versions.txt #1 ("),
+        ("anyway.txt", {"before": {"anyway": "yes"}}, "pc:anyway.txt #1 ("),
+        ("a-trial.txt", {"before": {"temporary": f"/tmp/x{_script('mutation_part').GIVEN}"}}, "pc:a-trial.txt #1 ("),
+    ):
+        world.add("pc", record, OWN)
+        world.lay("pc", record, lines={OWN: trials.Line("SURVIVED")}, **what)
+        world.says(world.look(), 3, listed, without=(asked,))
     world.add("pc", "differs.txt", OWN)  # a survivor in a run no line of which counts
     world.lay("pc", "differs.txt", lines={OWN: trials.Line("SURVIVED")}, after={"tree": " M README.md"})
     world.says(world.look(), 3, f"  runs again by name: 1 {OWN!r}: ", asked)
@@ -2549,18 +2742,21 @@ def _machine_that_no_look_has_reached(world: World) -> None:
 
 @trial
 def _readings_that_fail(world: World) -> None:
-    """By hand: records of which each machine's can be read, but not all together, and a reading that does not end."""
+    """By hand: records of which each machine's can be read, but not all together, and those of one machine whose reading does not
+    end: that is told of this machine."""
     world.machines(pc=1, board_1=1)
     world.by_hand()
     world.lay("pc")
     world.lay("board-1")
     world.look()
-    copy = world.check / "gathered/pc" / world.records("pc")[0]  # its path comes after that of the copy of board-1
     unread = "the records cannot be read: "
-    for text, constants, told in (
-        (BESIDE, {}, f"{unread}cannot read the records: ValueError('{UNREADABLE}')"),
-        (ENDLESS, {"LIMIT": 20}, f"pc: {unread}tests/mutation_records.py did not end within 20 s"),
+    endless = f"{unread}tests/mutation_records.py did not end within 20 s"
+    for name, text, constants, told in (  # the path of the copy of the PC comes after that of the copy of board-1
+        ("pc", BESIDE, {}, f"{unread}cannot read the records: ValueError('{UNREADABLE}')"),
+        ("pc", ENDLESS, {"LIMIT": 20}, f"pc: {endless}"),
+        ("board-1", ENDLESS, {"LIMIT": 20}, f"board-1: {endless}"),
     ):
+        copy = world.check / "gathered" / name / world.records(name)[0]
         world.on("pc", f"sed -i -E 's/^(\\S+Z) command: .*/&\\n\\1 | {text}/' {copy} && grep -c {shlex.quote(text)} {copy}")
         answer = world.with_other(constants, "look")
         world.says(answer, 4, f"\nTO BE DONE\n  {told}", "exit code 4: records cannot be read")
@@ -2579,7 +2775,7 @@ def _word_for_a_machine_that_is_gone(world: World) -> None:
     world.look()
     world.gone("board-1")
     line, = world.lists()["board-1"]
-    moves = f"board-1: goes into the list of another machine: {line}"
+    moves = f"board-1: goes into the list of another machine, {FREE}{line}"
     none = "board-1: the last look told nothing of it that this word is for"
     world.asks(world.look(), moves)
     world.says(world.machines_py("dealt", "board-1"), 3, none)
@@ -2626,6 +2822,159 @@ def _gone_with_the_same_entries(world: World) -> None:
 
 
 @trial
+def _gone_with_a_line_that_was_refused(world: World) -> None:
+    """By hand: a line that was refused is named, and goes to another machine when its own is gone, also where one before it has
+    run with the same arguments; and a part that was not cut off gives none of its entries away by its name, but runs there again
+    as a whole."""
+    world.machines(pc=1, board_1=1, board_2=1)
+    world.by_hand()
+    world.lay("pc")
+    record, = world.records("board-1")
+    whole, = world.records("board-2")
+    again = f"{record.removesuffix('.txt')}-again.txt"
+    world.lay("board-1", record, commit="1" * 40)  # no line of it counts
+    world.lay("board-2", whole, commit="1" * 40)
+    world.add("board-1", again, *world.arguments("board-1", record))
+    world.lay("board-1", again, refused=True)
+    world.says(world.look(), 3, f"board-1: {again}: its record holds no run that started its check: write a further line")
+    world.gone("board-1")
+    world.gone("board-2")
+    line = world.lists()["board-1"][0].replace(record, again)
+    world.expect(f"this line goes to another machine, and no entry: {line}", world.moved(world.look()) == ([line], []))
+    world.says(world.machines_py("add", "pc", *shlex.split(line)), 0, "pc: is in the list")
+    world.lay("pc")
+    world.expect("and then a part as a whole", world.to_add(world.look()) == [
+        ["add", "pc", f"{whole.removesuffix('.txt')}-again.txt", "env", *world.arguments("board-2", whole)]])
+
+
+@trial
+def _gone_with_a_line_of_another_one(world: World) -> None:
+    """By hand: of two boards that are gone the second had a line, which did not run, for an entry whose line on the first one
+    counts for nothing: the entry goes to another machine with that line, and not by its name as well."""
+    world.machines(pc=1, board_1=1, board_2=0)
+    trials = _script("records_trials")
+    number, of = map(int, world.arguments("board-1", world.records("board-1")[0])[-1].split("/"))
+    first, *others = trials.ENTRIES[slice(*_script("mutation_check")._bounds(len(trials.ENTRIES), number, of))]
+    world.by_hand()
+    world.lay("pc")
+    world.lay("board-1", cut=True)
+    world.add("board-2", "by-name-1.txt", "--part", "1/1", first)
+    world.look()
+    for name in "board-1", "board-2":
+        world.gone(name)
+    (line,), names = world.moved(world.look())
+    world.expect(f"each goes there once: {line}, {names}", names == others and shlex.split(line)[-1] == first)
+
+
+@trial
+def _refused_run_with_the_lowest_version(world: World) -> None:
+    """By hand: a refused run with pytest-xdist 3.8.0, which is named by itself, hides no entry of it that is to run again by name,
+    since its lines count for no verdict."""
+    world.machines(pc=1, board_1=1, second=True)
+    trials = _script("records_trials")
+    entry = next(entry for entry in trials.ENTRIES if entry not in world.keys["pc"]["entries"])
+    world.by_hand()
+    for name in world.keys:
+        world.lay(name, lines={entry: trials.Line(marked=True)})
+    world.add("pc", "early.txt", "--part", "1/1", entry, environment="env-xdist-3.8.0")
+    world.lay("pc", "early.txt", refused=True)
+    answer = world.look()
+    world.says(answer, 3, "pc: early.txt: its record holds no run that started its check: write a further line")
+    world.expect(f"the entry runs again by its name: {world.again(answer)}", world.again(answer) == [entry])
+
+
+@trial
+def _refused_run_beside_a_whole_copy(world: World) -> None:
+    """By hand: a record goes whose copy is whole, and the run of its line again is refused: the line is named all the same."""
+    world.machines(pc=1, board_1=1)
+    world.by_hand()
+    world.lay("pc")
+    world.lay("board-1")
+    world.says(world.look(), 0)
+    record, = world.records("board-1")
+    (world.at("board-1") / "records" / record).unlink()
+    world.look()
+    world.lay("board-1", record, refused=True)
+    world.asks(world.look(), f"board-1: {record}: its record holds no run that started its check: write a further line")
+
+
+@trial
+def _marked_beside_a_start(world: World) -> None:
+    """By hand: a start ends what is told of a part when it came after more than half of its entries had a mark, whatever came
+    later, and not when it came before; and the control is no entry."""
+    world.machines(pc=1, board_1=1)
+    trials, many = _script("records_trials"), "more than half of its entries have a line marked DOES NOT COUNT"
+    world.by_hand()
+    world.lay("pc")
+    world.lay("board-1")
+    log = world.at("pc") / "queue.log"
+
+    def starts_after(marks: int) -> str:
+        """The look at a part each of whose five entries has a mark, 100 s apart, with a start after so many of them."""
+        (world.at("pc") / "records/all.txt").unlink(missing_ok=True)
+        begun = time.time() - 700
+        world.lay("pc", "all.txt", ago=700, control=100, lines=dict.fromkeys(trials.ENTRIES, trials.Line(marked=True, seconds=100)))
+        moment = _script("mutation_machines")._utc(begun + 150 + 100 * marks)
+        log.write_text(f"{moment} the queue starts, in process group 1\n{moment} ended: every line of the list has its record\n",
+                       encoding="utf-8")
+        return world.look().text
+
+    world.append("pc", "all.txt", "--part", "1/1")
+    world.expect("it is told with a start after two marks, and not with one after three", (
+        many in starts_after(2), many in starts_after(3)) == (True, False))
+    world.says(world.machines_py("add", "pc", "half.txt", "env", "--part", "1/2"), 0)  # two entries
+    world.lay("pc", "half.txt", ago=20, control=5, lines={trials.ENTRIES[0]: trials.Line(marked=True, seconds=5)})
+    half = world.at("pc") / "records/half.txt"
+    text, reason = half.read_text(encoding="utf-8"), f"; DOES NOT COUNT: {trials.LOAD}"
+    half.write_text(re.sub(r"( this run: .*)", lambda found: found[1] + reason, text, count=1), encoding="utf-8")
+    world.expect("the control and one of two entries are marked", half.read_text(encoding="utf-8").count(reason) == 2)
+    world.says(world.look(), 3, without=(many,))
+
+
+@trial
+def _part_that_begins_while_a_look_reads(world: World) -> None:
+    """By hand: a part has made its record and not locked it yet, or makes it after the look has listed the records: neither is
+    told as one that did not start its check, or that was cut off."""
+    world.machines(pc=1, board_1=2)
+    world.by_hand()
+    world.lay("pc")
+    first, second = world.records("board-1")
+    records, wrong = world.at("board-1") / "records", ("no run that started its check", "no state after")
+
+    def reads(seconds: int) -> None:
+        """What reads /proc/locks there makes a file, and has its answer so many seconds later."""
+        world.on("board-1", f"cd {world.check / 'clone'} && rm -f {world.check}/reads && echo 'import pathlib, time; "
+                 f"pathlib.Path.read_text = lambda *a, r=pathlib.Path.read_text, t=pathlib.Path(\"{world.check}/reads\").touch, "
+                 f"s=time.sleep, **k: (r(*a, **k), str(a[0]) == \"/proc/locks\" and (t(), s({seconds})))[0]' > {PACKAGES}/zz.pth")
+
+    def until_it_reads() -> None:
+        world.until("the look reads the locks", lambda: (world.at("board-1") / "reads").exists())
+
+    reads(0)
+    queue = world.hold("board-1", "queue.lock")
+    (records / first).touch()
+    with ThreadPoolExecutor(1) as pool:
+        looked = pool.submit(world.look)
+        until_it_reads()
+        part = world.hold("board-1", f"records/{first}")
+    world.says(looked.result(), 1, f"board-1: {first} runs since ", without=wrong)
+    world.on("board-1", f"kill {part}")
+    world.lay("board-1", first)
+    world.lay("board-1", second, ago=60, cut=True)
+    begins = (records / second).rename(world.at("board-1") / "begins.txt")
+    part = world.hold("board-1", begins.name)
+    reads(4)
+    with ThreadPoolExecutor(1) as pool:
+        looked = pool.submit(world.look)
+        until_it_reads()
+        begins.rename(records / second)
+    world.says(looked.result(), 1, "board-1: no part runs at this moment", without=wrong)
+    world.on("board-1", f"cd {world.check / 'clone'} && {BACK}")
+    world.says(world.look(), 1, f"board-1: {second} runs since ", without=wrong)
+    world.on("board-1", f"kill {part} {queue}")
+
+
+@trial
 def _gone_with_a_line_by_name(world: World) -> None:
     """By hand: an entry that waits for a line of a machine that is gone goes to another one with that line, and is not named by
     itself as well."""
@@ -2641,7 +2990,7 @@ def _gone_with_a_line_by_name(world: World) -> None:
     world.gone("board-1")
     answer = world.look()
     (line,), names = world.moved(answer)
-    world.asks(answer, f"board-1: goes into the list of another machine: {line}")
+    world.asks(answer, f"board-1: goes into the list of another machine, {FREE}{line}")
     world.expect(f"the entry is only told: {line}", not names and line.startswith("by-name-1.txt ")
                  and " [in the list: board-1:by-name-1.txt, which goes to another machine]" in answer.text)
     world.says(world.machines_py("add", "pc", *shlex.split(line)), 0, "pc: is in the list")
@@ -2695,10 +3044,371 @@ def _machine_in_the_place_of_another(world: World) -> None:
     world.gone("board-2")
     answer = world.look()
     line, = world.moved(answer)[0]
-    world.asks(answer, f"board-2: goes into the list of another machine: {line}")
+    world.asks(answer, f"board-2: goes into the list of another machine, {FREE}{line}")
     world.says(world.machines_py("add", "board-3", *shlex.split(line)), 0, "board-3: is in the list")
     world.lay("board-3")
     world.says(world.look(), 0, "board-3: 1 of 1 lines of its list have a record")
+
+
+def _part_with_a_survivor(world: World, name: str = "board-1") -> tuple[str, str]:
+    """The record of the one part of a machine, and an entry of it that does not run with pytest-xdist 3.8.0 by FILE."""
+    record, = world.records(name)
+    number, of = map(int, world.arguments(name, record)[-1].split("/"))
+    entries = _script("records_trials").ENTRIES
+    part = entries[slice(*_script("mutation_check")._bounds(len(entries), number, of))]
+    return record, next(entry for entry in part if entry not in world.keys["pc"]["entries"])
+
+
+def _damage(file: Path) -> None:
+    """Put zeros in the place of the line behind that of a survivor, as a machine that went down can leave a piece of a file."""
+    lines = file.read_bytes().split(b"\n")
+    at = next(number for number, line in enumerate(lines) if b"SURVIVED" in line) + 1
+    lines[at] = bytes(len(lines[at]))
+    file.write_bytes(b"\n".join(lines))
+
+
+@trial
+def _survivor_that_only_an_old_copy_has(world: World) -> None:
+    """By hand: a board loses the lines SURVIVED and BROKEN of entries that the PC has.  These entries run with pytest-xdist 3.8.0
+    as well also once the record of the board has taken the place of the copy, though the command for that was ended right
+    behind it, and every look goes on telling of them.  One with a line STALE, which would be so there too, does not."""
+    world.machines(pc=0, board_1=1, second=True)
+    trials = _script("records_trials")
+    record, = world.records("board-1")
+    lost = dict(zip((entry for entry in trials.ENTRIES if entry not in world.keys["pc"]["entries"]),
+                    ("SURVIVED", "BROKEN", "STALE")))
+    world.by_hand()
+    world.lay("pc")
+    world.lay("board-1", cut=True, lines={entry: trials.Line(verdict) for entry, verdict in lost.items()})
+    part = world.hold("board-1", f"records/{record}")
+    world.look()  # while it runs, so that the PC has a copy with the lines
+    world.let_go("board-1", part)
+    file = world.at("board-1") / "records" / record
+    file.write_text(re.split(r"\n.*\| (?:SURVIVED|BROKEN|STALE) ", file.read_text(encoding="utf-8"))[0] + "\n", encoding="utf-8")
+    world.state("board-1", record)
+    survived, broken, stale = lost
+    lowest = [f"{NEEDS_THE_LOWEST}: {trials.ENTRIES.index(entry) + 1} {entry!r}: " for entry in (survived, broken)]
+    world.asks(world.look(), f"put it in the place of the copy: replace board-1 {record}", f"STALE {stale!r}: ", *lowest,
+               "Something is to be reported to the user")
+    ends = ("echo 'import os, pathlib; pathlib.Path.replace = lambda file, to, own=pathlib.Path.replace, os=os: own(file, to) and "
+            f"\"gathered/board-1/\" in str(to) and os.kill(os.getpid(), 9)' > {PACKAGES}/zz.pth")
+    world.on("pc", f"cd {world.check / 'clone'} && {ends}")
+    answer = world.machines_py("replace", "board-1", record)
+    world.expect(f"the command was ended behind the write of the copy: {answer.code}",
+                 answer.code not in (0, 3) and (world.at("pc") / "gathered/board-1" / record).read_bytes() == file.read_bytes())
+    world.on("pc", f"cd {world.check / 'clone'} && {BACK}")
+    answer = world.look()
+    told = [f"{entry!r} had a line SURVIVED or BROKEN in a record that was replaced or could not be read"
+            for entry in (survived, broken)]
+    world.asks(answer, *["runs again by name: "] * len(world.again(answer)), *lowest)
+    world.says(answer, 3, *told, without=(f"{stale!r} had a line",))
+    world.add("board-1", "by-name-1.txt", *world.again(answer))
+    for command in world.to_add(answer)[-2:]:
+        world.says(world.machines_py(*command), 0, "pc: is in the list")
+    for name in "board-1", "pc":
+        world.lay(name)
+    world.says(world.look(), 0, *told)
+    world.finish()
+
+
+@trial
+def _survivor_in_a_record_that_is_taken_out(world: World) -> None:
+    """By hand: the same for a line SURVIVED in a record that cannot be read, and that is taken out."""
+    world.machines(pc=1, board_1=1, second=True)
+    record, entry = _part_with_a_survivor(world)
+    world.by_hand()
+    world.lay("pc")
+    world.lay("board-1", lines={entry: _script("records_trials").Line("SURVIVED")})
+    file = world.at("board-1") / "records" / record
+    _damage(file)
+    world.says(world.look(), 4, f"; {record} holds this line, report it to the user: ")
+    replaced = world.at("pc") / "gathered/replaced"
+    replaced.mkdir(exist_ok=True)
+    file.rename(replaced / "taken-out-1.txt")
+    (world.at("pc") / "gathered/board-1" / record).rename(replaced / "taken-out-2.txt")
+    world.look()
+    world.lay("board-1")
+    answer = world.look()
+    world.asks(answer, f"{NEEDS_THE_LOWEST}: ")
+    world.says(world.machines_py(*world.to_add(answer)[-1]), 0, "pc: is in the list")
+    world.lay("pc")
+    world.says(world.look(), 0, f"{entry!r} had a line SURVIVED or BROKEN in a record that was replaced or could not be read")
+    world.finish()
+
+
+@trial
+def _several_records_that_cannot_be_read(world: World) -> None:
+    """By hand: every record of a board that cannot be read is named at once, with its line SURVIVED, by a start as by a look, and
+    where the clone of the board has a changed file as well.  None of these entries is forgotten once the records are taken out,
+    also where the board says nothing of its record since its queue runs."""
+    world.machines(pc=1, board_1=1, second=True)
+    trials = _script("records_trials")
+    world.by_hand()
+    for name in "pc", "board-1":
+        world.lay(name)
+    names = [f"by-name-{number}.txt" for number in range(len(trials.ENTRIES))]
+    for record, entry in zip(names, trials.ENTRIES):
+        world.add("board-1", record, "--part", "1/1", entry)
+    records, copies, replaced = (
+        world.at("board-1") / "records", world.at("pc") / "gathered/board-1", world.at("pc") / "gathered/replaced")
+    there = f"cannot read: {world.check}/records/"
+
+    def survives(record: str) -> str:
+        """Its entry survives, and its record is damaged; what the board says of it then."""
+        world.lay("board-1", record, lines={trials.ENTRIES[names.index(record)]: trials.Line("SURVIVED")})
+        _damage(records / record)
+        return f"; {record} holds this line, report it to the user: "
+
+    def runs_again(*files: Path) -> None:
+        """These records and copies are taken out, and the lines of the records run again."""
+        replaced.mkdir(exist_ok=True)
+        for file in files:
+            file.rename(replaced / f"{file.parent.name}-{file.name}")
+        world.lay("board-1", *{file.name for file in files})
+
+    def told(*of: str) -> list[str]:
+        return [f"{trials.ENTRIES[names.index(record)]!r} had a line SURVIVED or BROKEN in a record that was replaced or could "
+                "not be read" for record in of]
+
+    first, second, third, fourth, fifth = names
+    held = survives(first)
+    world.says(world.start("board-1"), 3, f"board-1: refused: the records cannot be read: {there}{first}, line ", held)
+    runs_again(records / first)
+    world.says(world.look(), 3, *told(first))
+    held = survives(second), survives(third)
+    world.says(world.look(), 4, f"board-1: the records cannot be read: {there}{second}, line ", f"; {there}{third}, line ", *held)
+    runs_again(*(folder / record for folder in (records, copies) for record in (second, third)))
+    for record in fourth, fifth:
+        world.lay("board-1", record, cut=True, entries=[])
+    world.says(world.look(), 3, *told(second, third))  # which leaves a copy of the last two that has no state after
+    for record in fourth, fifth:
+        (records / record).unlink()
+    held = survives(fourth)
+    world.on("board-1", f"cd {world.check / 'clone'} && echo x >> README.md")
+    world.says(world.look(), 4, "is not clean", f"; {there}{fourth}, line ", held)
+    world.on("board-1", f"cd {world.check / 'clone'} && git checkout -q README.md")
+    runs_again(records / fourth)
+    survives(fifth)
+    with open(records / fifth, "a", encoding="utf-8") as file:
+        file.write(f"{UNREADABLE}\n")
+    queue = world.hold("board-1", "queue.lock")
+    world.says(world.look(), (3, 4), f"board-1: {fifth}: the record is damaged on the machine, and its copy here has no state "
+               "after: take the record out of the records there", *told(fourth, fifth))
+    world.let_go("board-1", queue)
+    runs_again(records / fifth)
+    for record in fourth, fifth:
+        world.says(world.machines_py("replace", "board-1", record), 0, f"board-1: {record} is replaced")
+    while (answer := world.look()).code == 3 and (commands := world.to_add(answer)):
+        world.says(world.machines_py(*commands[0]), 0, "pc: is in the list")
+        world.lay("pc")
+    world.says(answer, 0, *told(*names))
+    world.finish()
+
+
+@trial
+def _hole_at_the_edge_of_a_line(world: World) -> None:
+    """By hand: what a machine that went down has left as zeros covers the time of a line SURVIVED, or the end of its name: the line
+    is told all the same, and its entry is not forgotten once the record is taken out."""
+    world.machines(pc=0, board_1=1, board_2=1, second=True)
+    trials, gathered, entries = _script("records_trials"), world.at("pc") / "gathered", {}
+    world.by_hand()
+    world.lay("pc")
+    for name in "board-1", "board-2":
+        record, entry = _part_with_a_survivor(world, name)
+        entries[name] = entry
+        world.lay(name, lines={entry: trials.Line("SURVIVED")})
+        file = world.at(name) / "records" / record
+        data = file.read_bytes()
+        verdict = data.index(b"| SURVIVED ")
+        half = data.index(entry.encode(), verdict) + len(entry) // 2
+        begin, end = (verdict - 40, verdict - 5) if name == "board-1" else (half, half + len(entry))
+        file.write_bytes(data[:begin] + bytes(end - begin) + data[end:])
+    answer = world.look()
+    world.says(answer, 4, *(f"{name}: the records cannot be read: " for name in entries), without=("\0",))
+    for piece in f"{entries['board-1']}: ", entries["board-2"][: len(entries["board-2"]) // 2]:
+        world.expect(f"the line of {piece!r} is told", re.search(
+            rf"holds this line, report it to the user: .*SURVIVED  {re.escape(piece)}", answer.text))
+    (gathered / "replaced").mkdir(exist_ok=True)
+    for name in entries:
+        for folder in world.at(name) / "records", gathered / name:
+            for file in folder.glob("*.txt"):
+                file.rename(gathered / f"replaced/{name}-{folder.name}-{file.name}")
+        world.lay(name)
+    answer = world.look()
+    world.asks(answer, *(f"{NEEDS_THE_LOWEST}: {number} {entry!r}: " for number, entry in enumerate(trials.ENTRIES, 1)
+                         if entry in entries.values()))
+    for command in world.to_add(answer):
+        world.says(world.machines_py(*command), 0, "pc: is in the list")
+    world.lay("pc")
+    world.finish()
+
+
+@trial
+def _hole_behind_a_name_or_a_verdict(world: World) -> None:
+    """By hand: the same where the zeros begin right behind the name of a line SURVIVED, or right behind its verdict: both are told,
+    and the entry whose name stands there is not forgotten."""
+    world.machines(pc=0, board_1=1, board_2=1, second=True)
+    trials, gathered, entries = _script("records_trials"), world.at("pc") / "gathered", {}
+    world.by_hand()
+    world.lay("pc")
+    for name in "board-1", "board-2":
+        record, entry = _part_with_a_survivor(world, name)
+        entries[name] = entry
+        world.lay(name, lines={entry: trials.Line("SURVIVED")})
+        file = world.at(name) / "records" / record
+        data = file.read_bytes()
+        verdict = data.index(b"| SURVIVED ")
+        begin = data.index(b": all tests passed", verdict) + 1 if name == "board-1" else verdict + len(b"| SURVIVED")
+        end = data.index(b"\n", verdict) + 40
+        file.write_bytes(data[:begin] + bytes(end - begin) + data[end:])
+    answer = world.look()
+    world.says(answer, 4, *(f"{name}: the records cannot be read: " for name in entries), without=("\0",))
+    for piece in f"  {entries['board-1']}:\ufffd", "\ufffd":
+        world.expect(f"the line with {piece!r} is told", re.search(
+            rf"holds this line, report it to the user: \S+Z \| SURVIVED{re.escape(piece)}", answer.text))
+    (gathered / "replaced").mkdir(exist_ok=True)
+    for name in entries:
+        for folder in world.at(name) / "records", gathered / name:
+            for file in folder.glob("*.txt"):
+                file.rename(gathered / f"replaced/{name}-{folder.name}-{file.name}")
+        world.lay(name)
+    answer, kept = world.look(), entries["board-1"]  # nothing tells whose the line of the other is: whoever reports it finds that
+    world.asks(answer, f"{NEEDS_THE_LOWEST}: {trials.ENTRIES.index(kept) + 1} {kept!r}: ")
+    for command in world.to_add(answer):
+        world.says(world.machines_py(*command), 0, "pc: is in the list")
+    world.lay("pc")
+    world.finish()
+
+
+@trial
+def _hole_behind_a_verdict_while_the_queue_runs(world: World) -> None:
+    """By hand: the same in a record that is damaged on a machine whose queue runs, so that the machine says nothing of it, and of
+    which the copy has only what stands before the line: the look tells the line where it says to take the record out."""
+    world.machines(pc=0, board_1=1)
+    trials, gathered = _script("records_trials"), world.at("pc") / "gathered"
+    world.by_hand()
+    record, = world.records("board-1")
+    world.lay("board-1", lines={trials.ENTRIES[1]: trials.Line("SURVIVED")})
+    file = world.at("board-1") / "records" / record
+    data = file.read_bytes()
+    control, verdict = data.index(b"| ok "), data.index(b"| SURVIVED ")
+    queue = world.hold("board-1", "queue.lock")
+    file.write_bytes(data[: data.rindex(b"\n", 0, verdict) + 1])
+    world.look()
+    begin, end = verdict + len(b"| SURVIVED"), data.index(b"\n", verdict) + 30
+    file.write_bytes(data[:control] + bytes(20) + data[control + 20: begin] + bytes(end - begin) + data[end:])
+    answer = world.look()
+    world.says(answer, 3, without=("\0",))
+    world.expect("the line is told with the record", re.search(
+        rf"^  board-1: {record}: the record is damaged on the machine, and its copy here has no state after: take the record out "
+        "of the records there, and its line runs again; it holds this line, report it to the user: "
+        "\\S+Z \\| SURVIVED\ufffd", answer.text, re.MULTILINE))
+    world.let_go("board-1", queue)
+    (gathered / "replaced").mkdir(exist_ok=True)
+    for folder in world.at("board-1") / "records", gathered / "board-1":
+        (folder / record).rename(gathered / f"replaced/{folder.name}-{record}")
+    world.lay("board-1")
+    world.finish()
+
+
+@trial
+def _survivor_in_a_line_that_was_cut(world: World) -> None:
+    """By hand but for the --state form: a record ends inside a line SURVIVED or BROKEN, with zeros behind that or without, as a
+    loss of power leaves it.  The line is none of its run, but its entry runs with pytest-xdist 3.8.0 as well, whatever its run
+    again by name shows; where nothing says any more whose the line is, the line itself is told.  A line killed or STALE that was
+    cut is not."""
+    world.machines(pc=0, board_1=1, board_2=1, board_3=1, board_4=1, board_5=1, second=True)
+    trials = _script("records_trials")
+    world.by_hand()
+    world.lay("pc", ago=2000)
+    entries = {name: trials.ENTRIES[int(world.arguments(name, *world.records(name))[-1].partition("/")[0]) - 1]
+               for name in world.keys if name != "pc"}
+    both = [name for name, entry in entries.items() if entry in world.keys["pc"]["entries"]]
+    first, second, third = (name for name in entries if name not in both)
+    for name, verdict, share, zeros in (  # with how much of its name the line ends
+        (first, "SURVIVED", 0.5, 600), (second, "BROKEN", 0.5, 0), (third, "SURVIVED", 0, 0), (both[0], "killed", 0.5, 0),
+        (both[1], "STALE", 0.5, 0),
+    ):
+        world.lay(name, ago=1000, lines={entries[name]: trials.Line(verdict)})
+        file = world.at(name) / "records" / world.records(name)[0]
+        data, entry = file.read_bytes(), entries[name].encode()
+        begins = data.index(entry, data.index(f"| {verdict} ".encode()))
+        file.write_bytes(data[: begins + int(len(entry) * share)] + bytes(zeros))
+    clear = [entry for entry in trials.ENTRIES if entry in (entries[first], entries[second])]
+    named = [f"report it to the user; it stops nothing: {trials.ENTRIES.index(entry) + 1} {entry!r} had a line SURVIVED or BROKEN "
+             "in a record that was replaced or could not be read, or one that was cut" for entry in clear]
+    line = f"report it to the user; it stops nothing: {third}:{world.records(third)[0]} has this line, which was cut: "
+    answer = world.look()
+    world.says(answer, 3, *named, line)
+    for name in entries:
+        world.by_the_look(name, answer)
+    answer = world.look()  # tests/mutation_part.py has gone on behind each of the lines, and says that they were cut
+    world.says(answer, 3, *named, line)
+    world.expect("the line is told as far as it stands, and no other is",
+                 answer.text.count("; it stops nothing: ") == 3
+                 and re.search(rf"{re.escape(line)}\S+Z \| SURVIVED  \ufffd$", answer.text, re.M))
+    again, commands = world.again(answer), world.to_add(answer)
+    world.expect(f"each runs again by name: {again}", sorted(again) == sorted(trials.ENTRIES))
+    world.expect(f"the two whose names stand there run with pytest-xdist 3.8.0 as well: {commands}",
+                 [command[-1] for command in commands] == clear)
+    world.add(first, "by-name-1.txt", *again)
+    world.lay(first, ago=0)
+    for command in commands:
+        world.says(world.machines_py(*command), 0, "pc: is in the list")
+    world.lay("pc", ago=0)
+    world.says(world.look(), 0, *named, line)
+
+
+@trial
+def _damaged_on_two_machines(world: World) -> None:
+    """By hand: two machines have a damaged record each, and neither says so, since its queue runs: both are told by the copies."""
+    world.machines(pc=0, board_1=1, board_2=1)
+    world.by_hand()
+    for name in "board-1", "board-2":
+        record, = world.records(name)
+        world.lay(name)
+        file = world.at(name) / "records" / record
+        head, control, rest = file.read_bytes().partition(b"| ok ")
+        file.write_bytes(head + bytes(len(control)) + rest)
+        world.hold(name, "queue.lock")
+    answer = world.look()
+    world.says(answer, 4)
+    world.asks(answer, *(f"{name}: the records cannot be read: cannot read: {name}:{world.records(name)[0]}, line "
+                         for name in ("board-1", "board-2")))
+
+
+@trial
+def _clock_of_a_slow_board(world: World) -> None:
+    """By hand: a clock that is wrong is told also when the board needs a while to read its records."""
+    world.machines(pc=1, board_1=1)
+    world.by_hand()
+    world.lay("pc")
+    world.lay("board-1")
+    for by, slow in (15, 0), (15, 8), (-15, 8):
+        off = f"echo 'import time; time.time = lambda now=time.time: now() + {by}' > {PACKAGES}/zy.pth"
+        world.on("board-1", f"cd {world.check / 'clone'} && {off} && {_slow(slow)}")
+        world.asks(world.look(), "the clock of pc and that of board-1 differ by more than 10 seconds: ")
+    world.on("board-1", f"cd {world.check / 'clone'} && rm {PACKAGES}/zy.pth {PACKAGES}/zz.pth")
+    world.finish()
+
+
+@trial
+def _changed_clone_of_the_pc(world: World) -> None:
+    """By hand: a file that is changed in the clone of the PC is told once, of the PC, and not of each machine that has a record,
+    also where one board alone has one."""
+    world.machines(pc=1, board_1=1, board_2=1)
+    world.by_hand()
+    world.on("pc", f"cd {world.check / 'clone'} && echo x >> README.md")
+    for names in ("board-1",), ("pc", "board-2"):
+        for name in names:
+            world.lay(name)
+        answer = world.look()
+        told = [text for text in world.to_be_done(answer) if "cannot be read" in text]
+        world.expect(f"it is told once, of the PC: {told}",
+                     len(told) == 1 and told[0].startswith("pc: the records cannot be read: "))
+        world.says(answer, 4, "is not clean")
+    world.on("pc", f"cd {world.check / 'clone'} && git checkout -q README.md")
+    world.finish()
 
 
 @trial
@@ -2745,8 +3455,10 @@ def _old_copy_and_its_entries(world: World) -> None:
         record.write("2026-01-01T09:00:00Z tests/mutation_part.py failed: OSError(28, 'No space left on device')\n")
     failed = "board-1: report it to the user: by-name-1.txt #1 ("
     reported = "Something is to be reported to the user"
-    world.asks(world.look(), failed, "): it did not start its check: run it again", "board-1: by-name-1.txt: its record holds no "
-               "run that started its check: write a further line ", "runs again by name: ", reported)
+    answer = world.look()
+    world.asks(answer, failed, "): it did not start its check: run it again", "board-1: by-name-1.txt: its record holds no run "
+               "that started its check: write a further line ", reported)
+    world.says(answer, 3, " [in the list: board-1:by-name-1.txt, which is written again]")  # one line for both
     early.unlink()  # its line runs again under its own name instead
     world.asks(world.look(), failed, reported)
     world.says(world.machines_py("dealt", "board-1"), 0, "board-1: dealt with: by-name-1.txt #1 (")
@@ -2776,7 +3488,7 @@ def _damaged_from_its_beginning(world: World) -> None:
     world.says(world.machines_py("dealt", "board-1"), 0, "board-1: dealt with: ")
     world.says(world.look(), 0)
     survivor = trials.ENTRIES[-1]
-    world.add("board-2", "other.txt", "--part", "1/1")
+    world.append("board-2", "other.txt", "--part", "1/1")
     world.lay("board-2", "other.txt", commit="1" * 40, lines={survivor: trials.Line("SURVIVED")})  # of which no line is read
     world.add("board-2", "by-name-1.txt", "skips count")
     file = world.at("board-2") / "records/by-name-1.txt"
@@ -2790,7 +3502,7 @@ def _damaged_from_its_beginning(world: World) -> None:
 
     answer = damage(lines={survivor: trials.Line("SURVIVED")})
     world.says(answer, 4)
-    held = rf"; it holds this line, report it to the user: \S+Z \| SURVIVED  {re.escape(survivor)}: "
+    held = rf"; by-name-1\.txt holds this line, report it to the user: \S+Z \| SURVIVED  {re.escape(survivor)}: "
     world.expect("the line that is to be reported is told with the record, there and here",
                  [len(re.findall(held, text)) for text in world.to_be_done(answer)] == [1, 1])
     file.unlink()
@@ -2956,7 +3668,7 @@ def _replaced_copy(world: World) -> None:
     world.by_hand()
     world.lay("board-1")
     world.lay("board-2")
-    world.says(world.machines_py("add", "board-1", "all.txt", "env", "--part", "1/1"), 0)
+    world.append("board-1", "all.txt", "--part", "1/1")
     file, gathered = world.at("board-1") / "records/all.txt", world.at("pc") / "gathered"
     stays, *others = trials.ENTRIES
     lost = dict(zip(others, map(trials.Line, ("SURVIVED", "BROKEN", "STALE"))))
@@ -3003,6 +3715,7 @@ def _replaced_copy(world: World) -> None:
     file.unlink()
     far = " of 2 lines of its list have a record"
     world.says(world.look(), 3, "board-1: all.txt: the record is gone from the machine, ", f"\nboard-1: 1{far}")
+    world.says(world.machines_py("replace", "board-1", "all.txt"), 3, "board-1: there is no such record on the machine and here")
     world.lay("board-1", "all.txt")  # its line runs again, and nobody looks before the command
     world.says(world.machines_py("replace", "board-1", "all.txt"), 3, *told, "/replaced/board-1-all-3.txt")
     world.cut("board-1", "no way")
@@ -3013,12 +3726,18 @@ def _replaced_copy(world: World) -> None:
 def _part_of_a_word(world: World) -> None:
     """By hand: a line with a word and a part waits for the entries that it holds, not for all that have the word."""
     world.machines(pc=1, board_1=1)
-    trials = _script("records_trials")
+    trials, machines = _script("records_trials"), _script("mutation_machines")
     two = [entry for entry in trials.ENTRIES if "wave," in entry]
-    names = SimpleNamespace(check=SimpleNamespace(names=["a wave", "two", "a", "no wave"]))
+    check = machines.Check(world.directory / "machines.toml")
+    check.names = ["a wave", "two", "a", "no wave"]
     world.expect("an entry whose name is part of that of two others runs alone",
-                 _script("mutation_machines").Look.alone(names, "a") == ["--part", "2/3", "a"]
-                 and _script("mutation_check")._bounds(3, 2, 3) == (1, 2))
+                 machines._alone(check, "a") == ["--part", "2/3", "a"] and _script("mutation_check")._bounds(3, 2, 3) == (1, 2))
+    try:
+        said = str(machines._add(check, "pc", ["by-name-1.txt", "env", "two", "a"]))
+    except machines.Trouble as trouble:
+        said = str(trouble)
+    world.expect(f"and a line that has it with others is refused, with how it runs: {said}", said.endswith(
+        ONE + "'a' selects 3, as a part of another name: it runs alone, in a line of its own, with --part 2/3 a"))
     world.by_hand()
     for name in world.keys:
         world.lay(name, lines=dict.fromkeys(two, trials.Line(marked=True)))
@@ -3110,10 +3829,10 @@ def _about(name: str) -> str:
 
 
 def _head() -> str:
-    """The commit of this clone, of which the trials run nothing that is not committed."""
+    """The commit of this clone, of which the trials run nothing that is not committed, nor are they themselves."""
     head, changes = (
         subprocess.run(["git", *words], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
-        for words in (("rev-parse", "HEAD"), ("status", "--porcelain", "--", "tests", "src", "docs/design/part_trials.py")))
+        for words in (("rev-parse", "HEAD"), ("status", "--porcelain", "--", "tests", "src", "docs/design/*_trials.py")))
     if changes:
         raise Wrong(f"what is not committed would not be tried: {changes}")
     return head

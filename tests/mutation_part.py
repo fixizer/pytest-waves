@@ -1341,7 +1341,8 @@ def _table() -> dict[int, tuple[int, str, list[str], str]]:
     """Every process that can be read: its parent, its state, its arguments and the TMPDIR of its environment.
 
     Read as bytes: the name of a process is cut to 15 bytes, also inside a character, and its arguments and its
-    environment may hold any bytes.
+    environment may hold any bytes.  A process that is ending has given both back already, and is read without them:
+    what it started still names it as its parent, by which _family finds it.
     """
     found = {}
     for directory in Path("/proc").iterdir():
@@ -1351,7 +1352,10 @@ def _table() -> dict[int, tuple[int, str, list[str], str]]:
             fields = (directory / "stat").read_bytes().rsplit(b")", 1)[1].split()
             parent, state = int(fields[1]), fields[0].decode("ascii", "replace")
             arguments = (directory / "cmdline").read_bytes().decode(errors="replace").split("\0")
-            environment = (directory / "environ").read_bytes().split(b"\0")
+            try:
+                environment = (directory / "environ").read_bytes().split(b"\0")
+            except ProcessLookupError:  # it is ending; an older Linux gives nothing here, and no error
+                environment = []
         except (OSError, IndexError, ValueError):  # it has ended, or it is another user's
             continue
         own = next((value[7:].decode(errors="replace") for value in environment if value.startswith(b"TMPDIR=")), "")

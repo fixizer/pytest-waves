@@ -11,10 +11,10 @@ Usage, on the PC of the check, in CHECK/clone and with the Python of CHECK/env
     Exit codes: 0 when it is done, for look when every list has run to its
     end, nothing is to be done and tests/mutation_records.py ends with 0; 1,
     for look alone, when nothing is to be done and the check goes on or has
-    not passed; 2 for a command line or a FILE that is not understood; 3 when
-    something is to be done, or when a machine did not do what it was told; 4,
-    for look alone, for records that cannot be read; 5 for a failure of this
-    script.
+    not passed; 2 for a command line or a FILE that is not understood, or for
+    the FILE of another check; 3 when something is to be done, or when a
+    machine did not do what it was told; 4, for look alone, for records that
+    cannot be read; 5 for a failure of this script.
 
 Section 6 of docs/design/pytest-waves-architecture-plan.md gives the rules of
 a full check.  Every machine runs its list by itself, one part after another:
@@ -26,14 +26,14 @@ FILE is a TOML file outside of the repository, since it holds addresses:
     check = "/root/check"         # the directory CHECK, the same path on every
                                   # machine, and not below /tmp
     commit = "0123..."            # the commit of the check, in full
-    tests = 2159                  # the tests of the suite at that commit
-    parts = 165                   # into how many parts the list is split
+    tests = 2397                  # the tests of the suite at that commit
+    parts = 177                   # into how many parts the list is split
 
     [machine.pc]                  # the PC: the first machine, and the only one
                                   # without ssh
     options = "--nice -10 --cores 16-31"
     workers = 8
-    share = 105                   # how many of the parts it gets
+    share = 111                   # how many of the parts it gets
     quiet = 30                    # after so many minutes without a line of the
                                   # check look names the part
     second = "env-xdist-3.8.0"    # its environment with pytest-xdist 3.8.0
@@ -42,7 +42,7 @@ FILE is a TOML file outside of the repository, since it holds addresses:
     ssh = "ssh -o BatchMode=yes root@192.0.2.1"
     options = "--nice -10 --cores 0-7"
     workers = 4
-    share = 20
+    share = 22
     quiet = 90
 
 The shares add up to "parts", that of a machine that is gone included.
@@ -67,8 +67,9 @@ CHECK holds, on every machine, clone/ and env/, and from the first start on
 and on the PC gathered/ besides: a directory for each machine with copies of
 its records; replaced/ with the copies that replace took out of their place;
 state.json with the versions of the check, the words given, what the last look
-found on each machine and what it told; and mutation-records-output.txt with
-all that tests/mutation_records.py said then.
+found on each machine and what it told, and the entries of the lines SURVIVED
+and BROKEN that were cut or that no copy holds any more; and
+mutation-records-output.txt with all that tests/mutation_records.py said then.
 
 The list of a machine.  The first start writes it: the parts that the machine
 gets, those with an entry of scheduler.py first, and on the machine with a
@@ -77,6 +78,10 @@ depends on the version of pytest-xdist (VERSIONS).  Whatever has to run again,
 by name or with pytest-xdist 3.8.0, is a further line with a record of its own:
 add writes one, for example with the arguments
     add board-1 by-name-1.txt env --part 1/1 'the name of an entry'
+Each word of the line has to select one entry: a name without its quotes selects
+hundreds, which would run for days.  A line without a name is a part of the
+check, as FILE splits its list.  add says which entries the line selects.  A
+line that is not wanted is taken out of list.txt by hand while no queue runs.
 A line whose record exists has run, or has begun to, and does not run again.  A
 start is refused when a list lies there that is of another commit or lacks a
 line that this check gives the machine, when records lie there without a list,
@@ -113,11 +118,11 @@ gone.  Then start --dealt-with is given although the list has nothing left: its
 queue ends at once, and look ends with exit code 0 only after that.
 Before the first start all machines are compared, and none starts when one does
 not answer or is not as it has to be: the clone at the commit with a clean
-tree, as tests/mutation_part.py reads it, a list whose every entry applies
-once, the same version of Python and the same pip list everywhere, in the
-second environment but for pytest-xdist 3.8.0, /proc/locks showing the locks of
-its file system, by which it is told what runs, and clocks that agree within 10
-seconds.  The versions are kept on the PC.  A later start compares only the
+tree, as tests/mutation_part.py reads it, a list whose every entry applies once
+and compiles, the same version of Python and the same pip list everywhere, in
+the second environment but for pytest-xdist 3.8.0, /proc/locks showing the locks
+of its file system, by which it is told what runs, and clocks that agree within
+10 seconds.  The versions are kept on the PC.  A later start compares only the
 machines that it starts, with these versions and with the clock of the PC, and
 one that is not as it has to be keeps only itself from starting.  When the PC
 was down since, its own clock first has to agree with that of one other machine
@@ -136,8 +141,8 @@ after yet.  It tells
     wrong command of ssh for it; nothing of it is gathered
   * a queue that stopped before the end of its list; but only that it is to be
     started after that, where something to be dealt with before the next part is
-    to be reported to the user, or on its machine a part with too many marks
-    (below)
+    to be reported to the user, or where on its machine a part has too many
+    marks or a check runs on without its script (all below)
   * a list that is of another commit, or lacks a line that this check gives the
     machine, or that is gone although the PC has copies of its records
   * a line of a list whose record holds no run that started its check, until a
@@ -147,17 +152,24 @@ after yet.  It tells
   * a part more than half of whose entries have a line that is marked "DOES NOT
     COUNT", unless the machine was started again since: stop that machine, and
     report it to the user; it is started after that, or dealt is given for it
+  * a check that runs on although its script is gone.  Its state after is written
+    once it has ended, so the look does not ask for that before
   * what is to be dealt with before the next part.  When it is to be reported to
     the user, the other machines are to be stopped at once
   * the entries that are to run again by name, until a line that has not run yet
-    selects them with the versions of the check
-  * the entries of the versions, and those with a line SURVIVED or BROKEN, until
-    a run with pytest-xdist 3.8.0 has a line of them that only this version
-    keeps from counting, or a line that has not run yet selects them with it.
+    selects them with the versions of the check, or one that is to be written
+    again since its record holds no run
+  * the entries of the versions, and those with a line SURVIVED or BROKEN, also
+    one that was cut or stood in a record that was replaced or could not be
+    read, until a run with pytest-xdist 3.8.0 has a line of them that only this
+    version keeps from counting, or a line that has not run yet selects them with
+    it.  Where such a line does not say any more whose it is, the line itself is
+    told.  Every look names the entries of a line that was cut or that no copy
+    holds any more, for the report to the user.
     A run of theirs that did not start, was cut off or had a control that failed
     is named besides, and the one line that look gives as an example then serves
     for that run and for all its entries
-  * to be reported to the user: such a line SURVIVED or BROKEN with 3.8.0,
+  * to be reported to the user: a line SURVIVED or BROKEN with 3.8.0,
     unless one of the entry counts with the versions of the check, and an entry
     of which a second line with 3.8.0 meets the rule of the five tests
   * an entry that keeps the check from passing and that no rule sends back any
@@ -196,7 +208,8 @@ and its copy out of the directory of the machine in gathered/ when look says
 that it cannot be read either.  What is taken out goes into gathered/replaced/,
 where look does not read it, each file with a name of its own.  Its lines
 SURVIVED, BROKEN and STALE, which are told with it, are reported to the user.
-Its line has no record then, and runs again at the next start.
+Its line has no record then, and runs again at the next start.  All such records
+of a machine are named at once, by look and by a start that is refused for them.
 
 A machine that is gone for good, on the word of the user, gets "gone = true" in
 FILE.  Its copies are then read with the others, also the one without a state
@@ -205,10 +218,10 @@ of its list that have no copy here, or whose copy shows no run that started its
 check or a control that failed, unless another line, a later one where it is of
 the same list, has the same environment and the same arguments but for
 --workers; and by name every entry without a line that counts of another part
-whose copy has no state after.  Its list is the last one of this check that a
-look has found there, with every line that this check gives the machine, also
-when no look has reached it.  A line on another machine that is gone as well
-counts only when it has run there.
+whose copy has no state after, unless a line that has not run yet selects it.
+Its list is the last one of this check that a look has found there, with every
+line that this check gives the machine, also when no look has reached it.  A
+line on another machine that is gone as well counts only when it has run there.
 
 No output has an address or a host name: what ssh says is not passed on.
 """
@@ -256,6 +269,8 @@ RECORD = re.compile(r"[A-Za-z0-9][\w.-]*\.txt")
 #: The two parts of what tests/mutation_records.py says is to be dealt with, and what names a run without a state after.
 WITH_REPORT, WITHOUT = "  with a report to the user:", "  without one:"
 NO_STATE = ": no state after: write it before anything else"
+#: What stands before each line of a record that cannot be read which nothing shows once it is taken away.
+HELD = " holds this line, report it to the user: "
 #: What a queue writes when it gets a signal, after which it ends with its part, and what a start writes that takes back a
 #: command to stop from a queue that runs.
 SIGNAL, TAKEN_BACK = "the queue ends with its part: signal ", "the command to stop is taken back: the queue goes on"
@@ -265,6 +280,10 @@ TIME = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
 FIRST = re.compile(rf"({TIME}) tests/mutation_part\.py, form \d+, (a part|a state alone): ")
 OF_THE_CHECK = re.compile(rf"({TIME}) \| (.*)")
 OF_AN_ENTRY = re.compile(r"(killed|SURVIVED|STALE|BROKEN) +(.+)")
+#: One of the check that is reported to the user, and what stands for a hole that a machine which went down has left in its record:
+#: that can cover what stands before the verdict, or what stands behind it.
+HOLE = "\ufffd"
+TO_REPORT = re.compile(rf"(?:{TIME} \| |.*{HOLE}[\dTZ:-]* ?\|? ?)(SURVIVED|BROKEN|STALE)(?: +|(?={HOLE}))(.*)")
 OF_THE_CONTROL = re.compile(r"(ok|FAILED) +control \(no change\): (?:(\d+) tests passed$)?")
 CUT_OFF = "cut off by signal "
 #: What tests/mutation_part.py writes behind a line that was cut, when it goes on in the record.
@@ -364,17 +383,34 @@ def _read(check: Path, tests: int, records: list[Path], keep: Path | None = None
         keep.write_text(run.stdout + run.stderr, encoding="utf-8")
     if run.returncode not in (0, 1) or not run.stdout:
         text = (run.stdout + run.stderr).strip()[-600:] or "no output"
-        held = [line for record in records if re.search(rf"{re.escape(str(record))}[,:]", text)
-                for line in _to_report(record.read_bytes())]
-        raise Stop(f"the records cannot be read: {text}" + "".join(
-            f"; it holds this line, report it to the user: {line}" for line in held))
+        raise Stop(f"the records cannot be read: {text}{_besides(check, records, text)}")
     return run.returncode, run.stdout
 
 
+def _besides(check: Path, records: list[Path], text: str) -> str:
+    """What this text of tests/mutation_records.py leaves out, since it names one reason alone: every other record that cannot be
+    read, and what each of them holds for the user, since all of them are taken out at once."""
+    sys.path.insert(0, str(check / "clone/tests"))
+    try:
+        import mutation_records
+    except Exception:  # the script itself does not run, which the text says
+        return ""
+    others = held = ""
+    for record in records:
+        try:
+            mutation_records._runs(record, 1, [])
+        except Exception as error:  # Unreadable, or one that the script does not foresee and that names no record
+            if f"cannot read: {error}" not in text:
+                others += f"; cannot read: {error if str(record) in str(error) else f'{record}: {error!r}'}"
+            held += "".join(f"; {record.name}{HELD}{line}" for line in _to_report(record.read_bytes()))
+    return others + held
+
+
 def _to_report(data: bytes) -> list[str]:
-    """The lines of a record that are reported to the user, since nothing shows them once it is not read any more."""
-    return [line for line in data.decode(errors="replace").splitlines()
-            if (told := OF_THE_CHECK.match(line)) and re.match(r"(SURVIVED|BROKEN|STALE) ", told[2])]
+    """The lines of a record that are reported to the user, since nothing shows them once it is not read any more.  One that was
+    cut has a hole at its end."""
+    text = data.decode(errors="replace") + ("" if data.endswith(b"\n") else CUT_HERE)
+    return [line for line in re.sub(rf"(?:[\0{HOLE}]|{CUT_HERE})+", HOLE, text).splitlines() if TO_REPORT.match(line)]
 
 
 def _named(out: str) -> tuple[list[str], list[str]]:
@@ -505,7 +541,8 @@ def _got_a_signal(check: Path) -> bool:
 
 
 def _here_clock(check: Path, request: dict) -> dict:
-    return {"time": time.time()}
+    now = time.time()
+    return {"time": now, "end": now}
 
 
 def _here_resume(check: Path, request: dict) -> dict:
@@ -630,6 +667,7 @@ def _here_start(check: Path, request: dict) -> dict:
 
 def _here_look(check: Path, request: dict) -> dict:
     """What this machine knows of its list; it changes nothing."""
+    began = time.time()
     for _ in range(20):
         queue, records, running = _runs(check)
         data = {record.name: record.read_bytes() for record in records}
@@ -643,8 +681,9 @@ def _here_look(check: Path, request: dict) -> dict:
     lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
     file = check / "list.txt"
     found = {
-        "time": time.time(), "queue": queue, "running": [record.name for record in running],
-        "stop": (check / "stop").exists(), "log": lines[-1] if lines else "", "report": [], "rest": [], "trouble": [],
+        "time": began, "queue": queue, "running": [record.name for record in running],
+        "stop": (check / "stop").exists(), "log": re.sub("\0+", HOLE, lines[-1]) if lines else "",
+        "report": [], "rest": [], "trouble": [],
         "starts": [line.split()[0] for line in lines if " the queue starts, " in line or line.endswith(f" {TAKEN_BACK}")],
         "group": group,  # of the part that runs, or of the queue
         "list": file.read_text(encoding="utf-8") if file.exists() else "",
@@ -663,7 +702,7 @@ def _here_look(check: Path, request: dict) -> dict:
             found["report"], found["rest"] = _named_here(check, request["tests"])
         except Stop as stop:
             found["unreadable"] = str(stop)
-    return found
+    return found | {"end": time.time()}
 
 
 def _here_stop(check: Path, request: dict) -> dict:
@@ -688,8 +727,6 @@ def _here_add(check: Path, request: dict) -> dict:
     written = shlex.join(line)
     if RECORD.fullmatch(line[0]) is None or not (check / line[1] / "bin/python").exists():
         raise Stop(f"the line is not understood: {written}")
-    if any(_part_script(check).UNWRITABLE.search(word) for word in line):  # with it the queue would stop at every start
-        raise Stop(f"the line has a character that no record can hold: {written!r}")
     text = file.read_text(encoding="utf-8")
     _write(file, f"{text}{'' if text.endswith(chr(10)) else chr(10)}{written}\n".encode())
     queue, _, _ = _runs(check)
@@ -894,6 +931,10 @@ class Check:
         )
         return (run.stdout or run.stderr).strip()
 
+    def keep(self, kept: dict) -> None:
+        """Write down what the PC keeps."""
+        _write(self.gathered / "state.json", json.dumps(kept, indent=1).encode())
+
     @contextlib.contextmanager
     def alone(self) -> Iterator[dict]:
         """What the PC keeps, for one command at a time; it is written down at the end."""
@@ -903,7 +944,7 @@ class Check:
         file = self.gathered / "state.json"
         with open(self.gathered / "lock", "w", encoding="ascii") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            kept = {"commit": self.commit, "versions": {}, "boot": "", "words": {}, "told": [], "last": {}}
+            kept = {"commit": self.commit, "versions": {}, "boot": "", "words": {}, "told": [], "last": {}, "survived": []}
             if file.exists():
                 kept = json.loads(file.read_text(encoding="utf-8"))
             if kept["commit"] != self.commit:
@@ -914,7 +955,7 @@ class Check:
                 yield kept
             finally:
                 if json.dumps(kept) != before:
-                    _write(file, json.dumps(kept, indent=1).encode())
+                    self.keep(kept)
 
 
 def _addresses(ssh: list[str]) -> set[str]:
@@ -947,11 +988,15 @@ def _boot() -> str:
 
 
 def _off(answer: dict) -> str:
-    """How the clock of the machine that gave this answer differs from that of the PC, when by more than CLOCKS seconds."""
+    """How the clock of the machine that gave this answer differs from that of the PC, when by more than CLOCKS seconds.
+
+    The machine says when it began to answer and when it ended, so that the time that it needed in between changes nothing.
+    """
     before, after = answer["between"]
-    if before - CLOCKS <= answer["time"] <= after + CLOCKS:
+    most, least = answer["time"] - before, answer["end"] - after
+    if least <= CLOCKS and most >= -CLOCKS:
         return ""
-    return f"{answer['time'] - (before + after) / 2:+.0f} s"
+    return f"{(most + least) / 2:+.0f} s"
 
 
 def _clock(check: Check, name: str) -> str:
@@ -963,8 +1008,11 @@ def _start(check: Check, names: list[str], dealt: bool) -> int:
         lists = check.lists()  # first of all, since it fails when the list has not the entries that FILE names
         if dealt:
             words = kept["words"].setdefault(names[0], {"start": [], "look": []})["start"]
-            words += [text for machine, kind, text in kept["told"]
-                      if machine == names[0] and kind in WITH_A_START and NO_STATE not in text and text not in words]
+            given = [text for machine, kind, text in kept["told"]
+                     if machine == names[0] and kind in WITH_A_START and NO_STATE not in text and text not in words]
+            words += given
+            _say(check, "\n".join(f"{names[0]}: dealt with: {text}" for text in given) or f"{names[0]}: the last look told nothing "
+                 "new of it that this word is for")
         wrong = False
         idle = []
         for name, answer in check.each(names, "resume").items():
@@ -991,6 +1039,7 @@ def _start(check: Check, names: list[str], dealt: bool) -> int:
             _say(check, "nothing was started: before the first part every machine has to be as it has to be")
             return TO_BE_DONE
         kept["versions"], kept["boot"] = versions, _boot()  # only now, so that a start that is interrupted before is none
+        check.keep(kept)  # these and the words, before a queue starts by them, since this command can be ended at any moment
         for name in idle:
             if name not in right:
                 wrong = True
@@ -1005,6 +1054,9 @@ def _start(check: Check, names: list[str], dealt: bool) -> int:
             except Trouble as trouble:
                 answer = {"runs": False, "told": str(trouble)}
             wrong |= not answer["runs"] and not answer.get("ended")
+            if HELD in answer["told"]:  # the record can be taken out before a look sees it
+                _survived(check, kept, answer["told"].split(HELD)[1:])
+                check.keep(kept)
             _say(check, f"{name}: {_with_the_command(check, name, answer['told'])}")
         return TO_BE_DONE if wrong else DONE
 
@@ -1103,9 +1155,40 @@ def _tell(check: Check, names: list[str], command: str, **request: object) -> in
 
 
 def _add(check: Check, name: str, line: list[str]) -> int:
-    """Write a further line into the list of a machine, one at a time, since each time the list is read and written anew."""
+    """Write a further line into the list of a machine, one at a time, since each time the list is read and written anew.
+
+    Each of its words has to select one entry: a name that the shell has taken apart selects hundreds.  One without a word has to
+    be a part of the check: where a name is missing, it selects all that its part has.
+    """
+    records = check.script("mutation_records")
+    (part, words, _), (read,) = records._check_arguments(line[2:]), _list(check, name, [shlex.join(line)])
+    numbers = [number for number, entry in enumerate(check.names, 1) if entry in read.entries]
+    selected = {word: [entry for entry in read.entries if word in entry] for word in words}
+    wrong = [
+        f"{word!r} selects {len(entries)}"
+        + (f", as a part of another name: it runs alone, in a line of its own, with {shlex.join(_alone(check, word))}"
+           if word in entries else "")
+        for word, entries in selected.items() if len(entries) != 1
+    ]
+    if wrong:
+        raise Trouble(f"{name}: could not do it: give each entry by its name, in quotes, since each word has to select one: "
+                      + "; ".join(wrong))
+    if not numbers:
+        raise Trouble(f"{name}: could not do it: the line selects none of the {len(check.names)} entries")
+    if not words and (part is None or part[1] != check.parts):
+        raise Trouble(f"{name}: could not do it: the line names no entry and is none of the {check.parts} parts of this check: it "
+                      f"selects {len(numbers)} of the {len(check.names)} entries")
     with check.alone():
-        return _tell(check, [name], "add", line=line)
+        code = _tell(check, [name], "add", line=line)
+    if code == DONE:
+        _say(check, f"{name}: the line selects {len(numbers)} of the {len(check.names)} entries: {records._numbers(numbers)}")
+    return code
+
+
+def _alone(check: Check, name: str) -> list[str]:
+    """The arguments with which an entry runs alone, also one whose name is part of that of another one."""
+    selected = [entry for entry in check.names if name in entry]
+    return ["--part", f"{selected.index(name) + 1}/{len(selected)}", name]
 
 
 def _give_word(check: Check, name: str) -> int:
@@ -1124,6 +1207,27 @@ def _give_word(check: Check, name: str) -> int:
 # The copies of the records on the PC.
 
 
+def _survived(check: Check, kept: dict, lines: list[str]) -> list[str]:
+    """Keep the entries of these lines SURVIVED and BROKEN, which no copy will hold as a line of its run: they run with
+    pytest-xdist 3.8.0 too.  The lines that a hole keeps from telling whose they are come back.
+
+    More can stand behind a line, as in a text that gives several.
+    """
+    unclear = []
+    for line in lines:
+        verdict, rest = TO_REPORT.match(line).groups()
+        if verdict == "STALE":
+            continue
+        begins, hole, _ = rest.partition(HOLE)
+        whole = sorted((name for name in check.names if rest.startswith(f"{name}: ")), key=len)
+        those = {*whole[-1:], *(name for name in check.names if hole and f"{name}: ".startswith(begins))}
+        if len(those) > 1 or not those:
+            unclear.append(line)
+        elif not those & {*kept["survived"]}:
+            kept["survived"] += those
+    return unclear
+
+
 def _first_line(data: bytes) -> bytes:
     return data.partition(b"\n")[0]
 
@@ -1135,7 +1239,7 @@ def _readable(check: Check, data: bytes) -> bool:
     with tempfile.NamedTemporaryFile(dir=check.gathered) as file:
         file.write(data)
         file.flush()
-        with contextlib.suppress(records.Unreadable):
+        with contextlib.suppress(Exception):  # Unreadable, or one that the script does not foresee
             return bool(records._runs(Path(file.name), 1, []))
     return False
 
@@ -1181,7 +1285,7 @@ def _copies(directory: Path, name: str) -> list[Path]:
     return found + sorted(directory.glob(f"{name.removesuffix('.txt')}~*.txt"), key=lambda path: int(path.stem.rpartition("~")[2]))
 
 
-def _keep(check: Check, name: str, records: dict[str, bytes], running: list[str]) -> tuple[list[Notice], set[str]]:
+def _keep(check: Check, kept: dict, name: str, records: dict[str, bytes], running: list[str]) -> tuple[list[Notice], set[str]]:
     """Bring the copies of the records of a machine up to date, and tell which stay as they are.
 
     Besides, the old copies, by their records: they have no state after, and none is to be written, since the record on the
@@ -1211,9 +1315,11 @@ def _keep(check: Check, name: str, records: dict[str, bytes], running: list[str]
             told.append(Notice(name, "kept", f"{record}: the record is gone from the machine, and its copy here has no state "
                                              "after: it stays until the line has run again"))
         elif record not in running and not _readable(check, data):
+            _survived(check, kept, held := _to_report(data))  # the machine says nothing of it while its queue runs
             old.add(record)
             told.append(Notice(name, "copy", f"{record}: the record is damaged on the machine, and its copy here has no state "
-                                             "after: take the record out of the records there, and its line runs again"))
+                                             "after: take the record out of the records there, and its line runs again"
+                                             + "".join(f"; it{HELD}{line}" for line in held)))
         elif record not in running and (_complete(check, data) or _another_run(data, content)):
             old.add(record)
             told.append(Notice(name, "copy", f"{record}: the record on the machine lacks lines that its copy here holds: put it "
@@ -1261,10 +1367,12 @@ def _replace(check: Check, name: str, record: str) -> int:
         replaced.mkdir(exist_ok=True)
         names = (f"{name}-{record.removesuffix('.txt')}-{number}.txt" for number in itertools.count(1))
         place = next(replaced / one for one in names if not (replaced / one).exists())
-        new = data.decode(errors="replace").splitlines()
-        lost = [line for line in _to_report(old) if line not in new]
+        there = _to_report(data)
+        lost = [line for line in _to_report(old) if line not in there]
         for line in lost:  # first, since nothing tells them once the copy is replaced
             _say(check, f"{name}: only the old copy has this line, report it to the user: {line}")
+        _survived(check, kept, lost)
+        check.keep(kept)  # before the copy goes, since this command can be ended at any moment
         _write(place, old)
         _write(copies[-1], data)
         if last := kept["last"].get(name):  # for a look that does not reach the machine
@@ -1386,7 +1494,11 @@ class Look:
         #: left, or no list yet, each with its machine.
         self.named: dict[str, str] = {}
         self.stopped: list[tuple[str, str]] = []
-        reading: list[Path] = []
+        #: The machines on which a check runs on whose script was killed; and the lines whose record holds no run, written again.
+        self.on_its_own: set[str] = set()
+        self.unstarted: list[Line] = []
+        #: The copies that are read: all but those of the parts that run.
+        self.reading: list[Path] = []
         off: list[str] = []
         given = check.lists()
         for name, answer in check.each(there, "look", tests=check.tests).items():
@@ -1406,7 +1518,7 @@ class Look:
                 # the list is none of this check, which is told below, its records are none either.
                 answer["old"], answer["lost"] = _copied(check.gathered / name), []
                 if self.is_ours(answer["list"]):
-                    told, old = _keep(check, name, records, answer["running"])
+                    told, old = _keep(check, kept, name, records, answer["running"])
                     self.notices += told
                     answer["old"], answer["lost"] = sorted(old), sorted(old - {*records})
                 # The last list of this check that a look has seen there, for a machine that is gone for good.
@@ -1427,15 +1539,19 @@ class Look:
             running = [] if machine.gone or not last else [
                 _copies(check.gathered / name, record)[-1] for record in last["running"]
                 if _copies(check.gathered / name, record)]
-            reading += [copy for copy in copies if copy not in running]
+            self.reading += [copy for copy in copies if copy not in running]
             self.machine(machine, last, name in silent)
-        self.read(reading)
+        self.read(self.reading)
         if any(notice.kind == "unreadable" for notice in self.notices):
             # Such a record is taken out, and then its line runs again by itself.
             self.notices = [notice for notice in self.notices if notice.kind != "line"]
-        for name, machine in check.machines.items():
-            if machine.gone:
-                self.gone(name)
+        for what in self.gone_lines, self.gone_entries:  # first the lines of all of them, which can select an entry of another one
+            for name, machine in check.machines.items():
+                if machine.gone:
+                    what(name)
+        for notice in self.notices:
+            if notice.kind == "unreadable":
+                _survived(check, kept, notice.text.split(HELD)[1:])  # of the copies, and of the records there
         self.again()
         self.with_both()
         self.queues()
@@ -1444,6 +1560,8 @@ class Look:
 
     def tell(self, machine: str, kind: str, text: str) -> None:
         notice = Notice(machine, kind, text)
+        if NO_STATE in text and machine in self.on_its_own:  # it would show the check that runs
+            return
         if notice not in self.notices:
             self.notices.append(notice)
 
@@ -1488,7 +1606,10 @@ class Look:
             self.status.append(f"{name}: no look has reached it yet")
             self.left = self.goes_on = True
             return
-        busy = last["queue"] or bool(last["running"])
+        # The script of a part was killed alone: its state after waits for the end of its check.
+        on_its_own = bool(last.get("alone")) and not last["running"] and any(
+            NO_STATE in text for kind in WITH_A_START for text in last[kind])
+        busy = last["queue"] or bool(last["running"]) or on_its_own
         self.left |= bool(waiting) or busy
         self.goes_on |= silent or busy
         self.running |= last["queue"] and not last["stop"]
@@ -1539,6 +1660,10 @@ class Look:
             status += f"{far}; {stopped}"
             if last.get("alone") and not last["running"]:  # here alone, since they change from look to look
                 status += f": {'; '.join(last['alone'])}"
+            if on_its_own:
+                self.on_its_own.add(name)
+                self.tell(name, "alone", "a check runs there whose script is gone (above): wait until it has ended, or end it by "
+                          "its id, before anything else is done there")
             if waiting:
                 self.stopped.append((name, f"its queue does not run, and of the {len(lines)} lines of its list {len(waiting)} are "
                                            f"still to run: {stopped}"))
@@ -1555,6 +1680,7 @@ class Look:
             if line in waiting or line.record in last["running"] + last["old"]:  # one of these runs, or ran, again by itself
                 continue
             if not run.command and not any(later.runs_as(line) for later in lines[number + 1:]):
+                self.unstarted.append(line)
                 self.tell(name, "line", f"{line.record}: its record holds no run that started its check: write a further line "
                           f"with the same environment and arguments, for example: add {name} "
                           + shlex.join([_again(line.record, lines), line.environment, *line.arguments]))
@@ -1567,9 +1693,12 @@ class Look:
 
     def queues(self) -> None:
         """The queues that do not run: each is to be started, but not while something of any machine is to be reported to the user,
-        or lines of its own that are marked are."""
+        lines of its own that are marked are, or a check runs on there whose script is gone."""
         undone = self.undone
         for name, text in self.stopped:
+            if name in self.on_its_own:
+                self.tell(name, "waits", f"{text}: start it once that check has ended")
+                continue
             if any(notice.kind == "report" or notice.kind == "marked" and notice.machine == name for notice in undone):
                 self.tell(name, "waits", f"{text}: start it once what is reported to the user is dealt with")
                 continue
@@ -1607,17 +1736,17 @@ class Look:
 
     def unreadable(self, records: list[Path], text: str) -> None:
         """Of which machines the records cannot be read, each read alone; or the text of all together where each can."""
-        found = False
+        found = {}
         for name in self.check.machines:
-            own = [record for record in records if record.parent.name == name]
-            try:
-                if own:
+            if own := [record for record in records if record.parent.name == name]:
+                try:
                     _named(_read(self.check.directory, self.check.tests, own)[1])
-            except Stop as stop:
-                found = True
-                self.tell(name, "unreadable", self.short(str(stop)))
-        if not found:
-            self.tell("", "unreadable", self.short(text))
+                except Stop as stop:
+                    found[name] = str(stop)
+        every = len(found) == len({record.parent.name for record in records})
+        for name, said in (found or {"": text}).items():
+            clone = every and f"{self.check.gathered}/" not in said  # none can be read, and no record is named: that of the PC
+            self.tell(self.check.pc if clone else name, "unreadable", self.short(said))
 
     def as_there(self, name: str, text: str) -> str:
         """A text as the machine itself says it: its record alone, without the quotes that a copy RECORD~2 needs in a command."""
@@ -1651,19 +1780,25 @@ class Look:
         run = self.last_run(line.machine, line.record)
         return run is not None and bool(run.command) and not run.failed(self.check.tests)
 
-    def gone(self, name: str) -> None:
-        """What of the list of a machine that is gone for good goes into the lists of the others, each once."""
+    def gone_lines(self, name: str) -> None:
+        """The lines of a machine that is gone for good that go into the lists of the others, each once: those that have not run."""
         others = [
             line for other, lines in self.lists.items() if other != name for line in lines
             if not self.check.machines[other].gone or self.has_run(line)
         ]
         lines = self.lists[name]
-        missing = self.without_a_line if self.output else []  # while records cannot be read, nothing is known of them
         for number, line in enumerate(lines):
+            if not self.has_run(line) and not any(other.runs_as(line) for other in [*lines[number + 1:], *others, *self.moved]):
+                self.moved.append(line)
+                self.tell(name, "moves", f"goes into the list of another machine, its record by a name that is free there: "
+                          f"{line.text}")
+
+    def gone_entries(self, name: str) -> None:
+        """The entries of such a machine that go there by their names: those of its lines that ran and have no state after, unless a
+        line that has not run yet selects them."""
+        missing = self.without_a_line if self.output else []  # while records cannot be read, nothing is known of them
+        for line in self.lists[name]:
             if not self.has_run(line):
-                if not any(other.runs_as(line) for other in [*lines[number + 1:], *others, *self.moved]):
-                    self.moved.append(line)
-                    self.tell(name, "moves", f"goes into the list of another machine: {line.text}")
                 continue
             run = self.last_run(name, line.record)
             if _complete(self.check, _copies(self.check.gathered / name, line.record)[-1].read_bytes()):
@@ -1683,9 +1818,11 @@ class Look:
     def waits(self, entry: str, *, lowest: bool = False) -> list[str]:
         """The lines of the lists that select the entry, with the versions of the check or with the lowest, and have not run yet, or
         run now, or of whose last run the PC has no copy yet, but an old one that waits for it.  With them those of a machine that
-        is gone which are told to go into the list of another one."""
+        is gone which are told to go into the list of another one, and those that are told to be written again."""
         return [f"{line.machine}:{line.record}, which goes to another machine" for line in self.moved
                 if entry in line.entries and not lowest] + [
+            f"{line.machine}:{line.record}, which is written again" for line in self.unstarted
+            if entry in line.entries and not lowest and not self.with_the_lowest(line)] + [
             f"{line.machine}:{line.record}" for name, lines in self.lists.items() if not self.check.machines[name].gone
             for line in lines if entry in line.entries and self.with_the_lowest(line) == lowest
             and (line.record in self.kept["last"][name]["running"] + self.kept["last"][name]["old"]
@@ -1728,28 +1865,31 @@ class Look:
                         five.append(run)
         return lines
 
-    def alone(self, name: str) -> list[str]:
-        """The arguments with which an entry runs alone, also one whose name is part of that of another one."""
-        chosen = [entry for entry in self.check.names if name in entry]
-        return ["--part", f"{chosen.index(name) + 1}/{len(chosen)}", name]
-
     def with_both(self) -> None:
         """The entries that run with pytest-xdist 3.8.0 as well, until each has a line there that would count but for that version.
 
         Those are the ones of the versions and every one with a line SURVIVED or BROKEN of a run of the check, whether it counts or
-        not (plan section 6).  tests/mutation_records.py takes no line of a run with 3.8.0 for a verdict, so it misses none, and
-        says nothing of an entry that is killed with the versions of the check and not there, nor of one that only the five
-        tests kill there.
+        not, and also when it was cut or no copy holds it any more (plan section 6).  tests/mutation_records.py takes no line of a
+        run with 3.8.0 for a verdict, so it misses none, and says nothing of an entry that is killed with the versions of the check
+        and not there, nor of one that only the five tests kill there.
         """
         pc = self.check.machines[self.check.pc]
         if not (pc.second and self.lists[pc.name] and self.output):
             return
+        for copy in self.reading:  # tests/mutation_records.py says nothing of a line that was cut: it is none of its run
+            cut = [line for line in _to_report(copy.read_bytes()) if line.endswith(HOLE)]
+            for line in _survived(self.check, self.kept, cut):
+                self.tell("", "verdict", f"report it to the user; it stops nothing: {self.short(str(copy))} has this line, which "
+                          f"was cut: {line}")
         # Those of a run that is used in no rule, or whose lines are listed apart, are none of them.
         apart = "no state before$|started with --start-anyway|a trial|another commit|pytest-xdist 3|other versions"
         survived = re.findall(
             rf"^    \S+ (?:SURVIVED|BROKEN) (.+): (counts|does not count: (?!{apart}).*)$", self.output, re.MULTILINE)
-        asked = {name for name, _ in survived}
+        asked = {name for name, _ in survived} | {*map(repr, self.kept["survived"])}
         reported = {name for name, status in survived if status == "counts"}
+        for name in self.kept["survived"]:
+            self.tell("", "verdict", f"report it to the user; it stops nothing: {self.number(name)} {name!r} had a line SURVIVED "
+                      "or BROKEN in a record that was replaced or could not be read, or one that was cut")
         records = {line.record for line in self.lists[pc.name]}
         for name, (found, five) in self.of_the_lowest().items():
             for line in found:
@@ -1772,7 +1912,7 @@ class Look:
                     record = next(free for free in (f"xdist-{LOWEST}-{number}.txt" for number in itertools.count(1))
                                   if free not in records)
                     records.add(record)
-                    words = [record, pc.second, *self.alone(name)]
+                    words = [record, pc.second, *_alone(self.check, name)]
                 self.tell("", "again", f"needs a run with pytest-xdist {LOWEST} as well, and has no line yet that only this "
                           f"version keeps from counting: {self.number(name)} {name!r}: for example: add {pc.name} "
                           + shlex.join(words))
@@ -1837,10 +1977,13 @@ class Look:
             code = TO_BE_DONE
         else:
             code = GOES_ON if self.left or not self.output else self.code
+        pc = check.machines[check.pc]
+        trial = (f"FILE has no environment with pytest-xdist {LOWEST}" if not pc.second else
+                 "" if {*VERSIONS} <= {*pc.entries} else
+                 f"by FILE not both entries of the versions run with pytest-xdist {LOWEST}")
         _say(check, f"\nexit code {code}: " + {
-            DONE: "every list has run to its end, and tests/mutation_records.py ends with 0" + (
-                "" if check.machines[check.pc].second else
-                f"; this is a trial and no check: FILE has no environment with pytest-xdist {LOWEST}"),
+            DONE: "every list has run to its end, and tests/mutation_records.py ends with 0"
+            + (f"; this is a trial and no check: {trial}" if trial else ""),
             GOES_ON: "nothing is to be done; " + (
                 "the check goes on" if self.left else
                 "the check has not passed: report it to the user, with the verdicts above that keep it from that"),
@@ -1895,6 +2038,8 @@ def _arguments(argv: list[str]) -> Callable[[], int]:
     if len(argv) < 2:
         raise ValueError("FILE and a command are missing")
     check, command, rest = Check(Path(argv[0]).resolve()), argv[1], argv[2:]
+    if not Path(__file__).resolve().is_relative_to(check.directory.resolve()):  # it would run there as the script of the check
+        raise ValueError("FILE is that of another check: this script does not lie in its CHECK/clone")
 
     def machines(names: list[str]) -> list[str]:
         for name in names:

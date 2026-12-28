@@ -48,10 +48,10 @@ procedure of a full check: what to look at before and after each part, and
 when a line does not count.  tests/mutation_part.py runs one part and keeps
 the record that the procedure asks for; tests/mutation_machines.py has several
 machines work through the parts; tests/mutation_records.py reads the records;
-and tests/mutation_list.py checks that every entry applies exactly once, and
-compares the code with that of an earlier commit.  tests/mutation_sweep.py is
-no part of a full check: it runs each entry only against tests that failed
-under it before.
+and tests/mutation_list.py checks that every entry applies exactly once and
+compiles, and compares the code with that of an earlier commit.
+tests/mutation_sweep.py is no part of a full check: it runs each entry only
+against tests that failed under it before.
 
 What a line of the output says
     ok        the control passed

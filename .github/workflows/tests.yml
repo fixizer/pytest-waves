@@ -107,7 +107,7 @@ jobs:
       - name: Check the rules of the sequential run
         if: ${{ !cancelled() && matrix.documents }}
         run: python docs/design/verify_order_hook.py
-      # Every entry of the mutation check has to apply exactly once (section 6 of the plan document).
+      # Every entry of the mutation check has to apply exactly once and to compile (section 6 of the plan document).
       - name: Check the list of the mutation check
         if: ${{ !cancelled() && matrix.documents }}
         run: python -B tests/mutation_list.py

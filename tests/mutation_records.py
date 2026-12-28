@@ -85,11 +85,12 @@ one that stands right after its first line, and its state after the first state
 after that; a run with more states than a part writes has no state after.  A
 state is one only with every line that tests/mutation_part.py writes for its
 kind, in that order, and with no answer that could not be read ("not read:
-...").  An empty file holds no run, and the script says so.  A file
-that is an output of this script is left out, and the script says so.  A record
-of an older tests/mutation_part.py, whose first line names no form or an older
-one, or is its state before (32206b2 and 696098a), is not read, and neither is
-a record of another form.
+...").  An empty file holds no run, and neither does one that holds only lines
+that were cut, such as the beginning of its first line; the script says so of
+each.  A file that is an output of this script is left out, and the script says
+so.  A record of an older tests/mutation_part.py, whose first line names no form
+or an older one, or is its state before (32206b2 and 696098a), is not read, and
+neither is a record of another form.
 
 Lines are ordered across records by what the records hold: by their times, and
 in one second by the start of their runs, their places in their records, the
@@ -806,6 +807,8 @@ def _runs(path: Path, number: int, notes: list[str]) -> list[Run]:
             groups[-1].append(item)
         elif not item.cut:
             raise Unreadable(f"{path}: its first line is no command line of tests/mutation_part.py")
+    if items and not groups:
+        notes.append(f"{path} holds only lines that were cut: it holds no run")
     runs = [_run(path, index + 1, group) for index, group in enumerate(groups)]
     # A run without its state after takes the first state alone after it that is a state, unless a run that
     # started its check stands between the two.

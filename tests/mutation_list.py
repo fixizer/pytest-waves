@@ -10,6 +10,8 @@ Without a commit it says, for the working tree:
   * how many entries the list has
   * whether each entry applies exactly once: whether its text stands exactly
     once in its module of src/pytest_waves, counted as the check counts it
+  * whether its module still compiles then: an entry with which it does not
+    breaks the import and not its rule, and the check calls it BROKEN
   * whether the names of the entries are distinct
   * which names are part of another name: the check selects every entry whose
     name holds a word that it is given, so such an entry runs alone only with
@@ -40,9 +42,9 @@ that failed under an entry was changed or removed, nor what such a test uses
 from tests/conftest.py or from its own module: that is judged by hand, from the
 files of tests/ that it names.
 
-The exit code is 0 when every entry applies exactly once, the names are
-distinct and, with a commit, src/ has the same files with the same syntax
-trees; 1 when not, and the output says which of these failed; 2 when the
+The exit code is 0 when every entry applies exactly once and compiles, the
+names are distinct and, with a commit, src/ has the same files with the same
+syntax trees; 1 when not, and the output says which of these failed; 2 when the
 script cannot do its work, as with a name that git does not know, or with a
 list of the working tree that holds no entry, with or without a commit.  New,
 gone and changed entries and the files of tests/ do not change it.
@@ -59,6 +61,7 @@ import os
 import subprocess
 import sys
 import types
+import warnings
 from collections import Counter
 from pathlib import Path
 
@@ -102,6 +105,15 @@ def _check(commit: str | None) -> int:
             print(f"    {number} {entry.name!r}: its text stands {count} times in {entry.file}")
     else:
         print("every entry applies exactly once")
+
+    unread = [(number, entry, error) for number, entry in enumerate(entries, 1) if (error := _error(entry))]
+    if unread:
+        failed.append("not every entry compiles")
+        print("entries with which their module does not compile:")
+        for number, entry, error in unread:
+            print(f"    {number} {entry.name!r}: {error} of {entry.file}")
+    else:
+        print("every module compiles with each of its entries")
 
     twice = [name for name, count in Counter(entry.name for entry in entries).items() if count > 1]
     if twice:
@@ -256,6 +268,20 @@ def _count(entry) -> int:
     if not module.is_file():
         return 0
     return module.read_text(encoding="utf-8").count(entry.old)
+
+
+def _error(entry) -> str:
+    """Why the module of the entry does not compile with it, or nothing."""
+    module = REPO / "src" / "pytest_waves" / entry.file
+    if not module.is_file():  # which _count tells
+        return ""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            compile(module.read_text(encoding="utf-8").replace(entry.old, entry.new), entry.file, "exec", dont_inherit=True)
+        except SyntaxError as error:
+            return f"{error.msg}, line {error.lineno}"
+    return ""
 
 
 def _copied(path: str) -> bool:

@@ -14,6 +14,7 @@ Usage, from the root of a clone of its own that is used for nothing else
     python -B docs/design/part_trials.py blocked pipe|pty WAIT RECORD -- COMMAND ...
     python -B docs/design/part_trials.py blockmark RECORD [ARGUMENT ...]
     python -B docs/design/part_trials.py output pipe|pty|stopped
+    python -B docs/design/part_trials.py rules [RULE ...]
     python -B docs/design/part_trials.py standin SECONDS
 
 Run it with ``-B``, so that Python writes no __pycache__/ into the clone.  A
@@ -21,9 +22,10 @@ run of tests/mutation_part.py that the helper makes is a trial: its record
 begins with the command line of the helper that was typed (conditions, blocked
 and blockmark hand it to the command of the helper that they start, through
 the environment variable PART_TRIALS_SHOWN), and tests/mutation_records.py
-takes every such run for a trial.  A Python that runs
-this helper is a process of tests/mutation_part.py to that script, so a trial
-does not start beside a part, nor a part beside a trial.
+takes every such run for a trial (the records of rules begin as those of a part
+do, and none of them is kept).  A Python that runs this helper is a process of
+tests/mutation_part.py to that script, so a trial does not start beside a part,
+nor a part beside a trial.
 
 narrow changes tests/mutation_check.py of this clone into the narrowed check:
 its runs of all tests run tests/test_registration.py and tests/test_failure.py,
@@ -78,8 +80,10 @@ used, otherwise another, such as /var/tmp.
 
 limits gives the function of tests/mutation_part.py that marks a run samples
 at each of its boundaries, and with a wall clock that is set back or forward,
-and says for each whether the run is marked as it should be and how long it
-reads.  The exit code is 1 when one is not as it should be.
+each time once with the condition in the last sample of the run and once with a
+quiet sample behind it, and says for each whether the run is marked as it should
+be and how long it reads; and it says which clock the samples have.  The exit
+code is 1 when one is not as it should be.
 
 conditions runs a part as tempdir does, with DIRECTORY/sub as its temporary
 directory, and brings about one condition of the limits in each of the runs of
@@ -182,11 +186,28 @@ waited, or when the descriptor that the script shares ended up not blocking.  A
 terminal that nobody reads takes a write while it has any room, and a write of
 more than that room waits, which select alone does not see.
 
+rules tries the rules of tests/mutation_part.py that no other trial reaches, on
+the script as it lies in this clone, committed or not.  A stand-in takes the
+place of the check: it says the lines of a check and starts processes of runs as
+each trial needs it, so no test runs, and a PC takes less than a minute for all.
+It has to run as root, with unshare and setpriv of util-linux, and with a Python
+that does not lie below /tmp: it starts itself again in a mount and a PID
+namespace of its own and mounts file systems in memory over /tmp and /dev/shm,
+in which everything that it writes lies, its records too.  So what else runs on
+the computer or lies in its /tmp does not matter to it (only a file of the eight
+names in / has every start refused), and it changes nothing there.  But a part
+on the computer itself sees its processes, and to it they are those of
+tests/mutation_part.py.  So rules does not start beside a check, a part, a sweep
+or another trial (exit code 2), and no part starts while it runs.  With names it
+runs these trials alone.  It prints of each what it shows and what was not so,
+then with the record; the exit code is 1 when something was not so.
+
 standin sleeps for SECONDS: a Python that runs this helper, which the command
 of a part tells as a process of itself, for trials (v) and (w).
 """
 from __future__ import annotations
 
+import contextlib
 import faulthandler
 import fcntl
 import importlib.util
@@ -203,7 +224,9 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import types
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -213,6 +236,8 @@ NARROWED = ("tests/test_registration.py", "tests/test_failure.py")
 #: The command line of the helper that was typed, which conditions, blocked and blockmark hand to the command of the
 #: helper that they start, so that its record names the command that was typed.
 SHOWN = "PART_TRIALS_SHOWN"
+#: The mount namespace that rules leaves for one of its own, by which it knows that it has left it.
+LEFT = "PART_TRIALS_LEFT"
 
 
 def main(argv: list[str]) -> int:
@@ -248,6 +273,8 @@ def main(argv: list[str]) -> int:
         return _blockmark(Path(arguments[0]), arguments[1:], shown)
     if command == "output" and len(arguments) == 1 and arguments[0] in ("pipe", "pty", "stopped"):
         return _output(arguments[0])
+    if command == "rules" and all(argument in RULES for argument in arguments):
+        return _rules(arguments or [*RULES])
     if command == "standin" and len(arguments) == 1 and re.fullmatch(r"\d+", arguments[0]):
         time.sleep(int(arguments[0]))
         return 0
@@ -255,8 +282,8 @@ def main(argv: list[str]) -> int:
     return 2
 
 
-def _script():
-    spec = importlib.util.spec_from_file_location("mutation_part", PART)
+def _script(file: Path = PART):
+    spec = importlib.util.spec_from_file_location("mutation_part", file)
     module = importlib.util.module_from_spec(spec)
     sys.modules["mutation_part"] = module
     spec.loader.exec_module(module)
@@ -449,16 +476,25 @@ def _limits() -> int:
          [sample(base), sample(base + 10, wall=base + 130)], [], False),
         ("a suspend of 70 s, which CLOCK_BOOTTIME counts", [sample(base), sample(base + 70)], [], True),
     ]
-    wrong = 0
+    found = []
     for name, samples, resumed, marked in cases:
-        text = script._run(samples, resumed)
-        seconds = int(text.split(" s,", 1)[0])
-        right = ("DOES NOT COUNT" in text) == marked and seconds == round(samples[-1].clock - samples[0].clock)
-        wrong += not right
-        print(f"{'right' if right else 'WRONG'}: {name}: {seconds} s, "
-              + ("marked: " + text.split("DOES NOT COUNT: ", 1)[1] if "DOES NOT COUNT" in text else "not marked"))
-    print(f"{len(cases) - wrong} of {len(cases)} as they should be")
-    return 1 if wrong else 0
+        last = samples[-1]
+        # The condition in the last sample of the run, and with a quiet one behind it, to which a kill stays counted.
+        for more in [], [sample(last.clock + 10, kills=last.kills)]:
+            run = samples + more
+            text = script._run(run, resumed)
+            seconds = int(text.split(" s,", 1)[0])
+            found.append(("DOES NOT COUNT" in text) == marked and seconds == round(run[-1].clock - run[0].clock))
+            print(f"{'right' if found[-1] else 'WRONG'}: {name}{', and a quiet sample behind it' if more else ''}: "
+                  f"{seconds} s, "
+                  + ("marked: " + text.split("DOES NOT COUNT: ", 1)[1] if "DOES NOT COUNT" in text else "not marked"))
+    # A suspend shows as a gap only on a clock that counts it.
+    script.time = types.SimpleNamespace(clock_gettime=lambda clock: clock, **{
+        name: getattr(time, name) for name in dir(time) if name.startswith("CLOCK_")})
+    found.append(script._clock() == time.CLOCK_BOOTTIME)
+    print(f"{'right' if found[-1] else 'WRONG'}: the clock of the samples is CLOCK_BOOTTIME")
+    print(f"{sum(found)} of {len(found)} as they should be")
+    return 0 if all(found) else 1
 
 
 def _refused_directory(directory: Path) -> str:
@@ -1100,6 +1136,419 @@ def _output(how: str) -> int:
     print(f"{how}: {written} bytes given in 2000 lines, {through} went through, the longest write took "
           f"{longest * 1000:.2f} ms; the shared descriptor is {'blocking' if blocking else 'NOT blocking'} afterwards")
     return 0 if blocking else 1
+
+
+# rules: a part with a stand-in for the check.
+
+#: The seconds for which a trial waits for something.
+PATIENCE = 60
+#: The lines that the stand-in says: that of its control, that of an entry, and the failing test that follows it.
+CONTROL = "ok        control (no change): 30 tests passed"
+ENTRY = "killed    an entry: tests failed: 1"
+TEST = " " * 12 + "tests/test_a.py::test_b"
+#: The stand-in for tests/mutation_check.py, behind a line that gives it these three.  It makes the directory of a check
+#: and does what the trial has put into the environment variable STAND_IN.
+_STANDIN = '''
+import ctypes, os, shutil, signal, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+
+directory = Path(tempfile.mkdtemp())
+for name in "control", "run":
+    (directory / name).mkdir()
+
+
+def say(*lines):
+    print(*lines, sep="\\n", flush=True)
+
+
+def run(first="pass", **options):
+    """Start a process of a run of the tests, which does something first, and wait until it has."""
+    code = f"import signal, time; {first}; print(flush=True); time.sleep(600)"
+    environment = os.environ | {"TMPDIR": str(directory / "run")}
+    subprocess.Popen([sys.executable, "-c", code], env=environment, stdout=subprocess.PIPE, **options).stdout.readline()
+
+
+def stay_at_the_end():
+    """End the main thread alone, by the system call exit.
+
+    While another thread runs, the process stays as every process is for a moment at its end: its arguments and its
+    environment are gone, and it is still the parent of what it has started.
+    """
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    threading.Thread(target=time.sleep, args=(600,)).start()
+    ctypes.CDLL(None).syscall({"x86_64": 60}.get(os.uname().machine, 93), 0)  # 93 on aarch64 and most later ones
+
+
+exec(os.environ["STAND_IN"])
+shutil.rmtree(directory)
+'''
+
+
+class _Wrong(Exception):
+    """A trial of rules cannot go on."""
+
+
+class _Place:
+    """A repository with the script and the stand-in, in which a trial runs its parts, one at a time."""
+
+    def __init__(self, directory: Path, script: str) -> None:
+        self.repository = directory / "repository"
+        self.script = self.repository / "tests/mutation_part.py"
+        self.script.parent.mkdir(parents=True)
+        self.script.write_text(script, encoding="utf-8")
+        self.script.with_name("mutation_check.py").write_text(
+            f"CONTROL, ENTRY, TEST = {CONTROL!r}, {ENTRY!r}, {TEST!r}\n{_STANDIN}", encoding="utf-8")
+        self.git("init", "--quiet")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "--message", "the script and a stand-in for the check")
+        self.wrong: list[str] = []
+        self.parts = 0
+
+    def git(self, *words: str) -> str:
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        return subprocess.run(["git", "-c", "user.name=trial", "-c", "user.email=trial@example.invalid", *words],
+                              cwd=self.repository, env=environment, check=True, capture_output=True, text=True).stdout
+
+    def start(self, does: str, *options: str, change: Callable[[types.ModuleType], None] | None = None,
+              closed: bool = False, **variables: str) -> None:
+        """Start a part whose check does what ``does`` says, in a process group of its own.
+
+        ``change`` changes the code of the script before it runs; with ``closed`` the part gets no descriptor 0, 1 or 2.
+        """
+        self.clear()
+        self.parts += 1
+        self.record = self.repository.with_name(f"{self.parts}.txt")
+        words = ["tests/mutation_part.py", str(self.record), *options, "--", "--part", "1/1"]
+        self.part = os.fork()
+        if self.part:
+            return
+        try:
+            os.setpgid(0, 0)
+            os.chdir(self.repository)
+            os.environ.update(variables, STAND_IN=does)
+            nothing = os.open(os.devnull, os.O_RDWR)
+            for number in 0, 1, 2:
+                os.close(number) if closed else os.dup2(nothing, number)
+            if change is None:
+                os.execv(sys.executable, [sys.executable, "-B", *words])
+            script = _script(self.script)
+            change(script)
+            os._exit(script.main(words))
+        finally:
+            os._exit(70)  # a code that the script does not have
+
+    def text(self) -> str:
+        return self.record.read_text(encoding="utf-8", errors="replace") if self.record.exists() else ""
+
+    def lines(self) -> list[str]:
+        """The lines of the record without their times, but its samples and what continues a line."""
+        return [re.sub(r"^\d{4}-\S+Z ", "", line) for line in self.text().splitlines()
+                if not line.startswith("    ") and " sample: " not in line]
+
+    def others(self) -> dict[int, str]:
+        """The command line of each process here but this one and the first; it is empty when the process has ended."""
+        found = {}
+        for directory in Path("/proc").iterdir():
+            if directory.name.isdigit() and int(directory.name) not in (1, os.getpid()):
+                with contextlib.suppress(OSError):
+                    words = (directory / "cmdline").read_bytes().decode(errors="replace")
+                    found[int(directory.name)] = " ".join(words.split("\0")).strip()
+        return found
+
+    def clear(self) -> None:
+        """End every other process here, and empty /tmp."""
+        for pid in self.others():
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+        for path in Path("/tmp").iterdir():
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+
+    def expect(self, what: str, holds: object) -> None:
+        if not holds:
+            self.wrong.append(what)
+
+    def until(self, what: str, holds: Callable[[], object]) -> None:
+        deadline = time.monotonic() + PATIENCE
+        while not holds():
+            if time.monotonic() > deadline or os.waitid(os.P_PID, self.part, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                raise _Wrong(f"{what} within {PATIENCE} seconds, and before the part ends")
+            time.sleep(0.02)
+
+    def ends(self, code: int, number: int = 0, *, alone: bool = False) -> None:
+        """Send the part a signal, to its group or to its process alone, or none; it ends with this exit code."""
+        if number:
+            (os.kill if alone else os.killpg)(self.part, number)
+        deadline = time.monotonic() + PATIENCE
+        while not (ended := os.waitpid(self.part, os.WNOHANG))[0]:
+            if time.monotonic() > deadline:
+                raise _Wrong(f"the part ends within {PATIENCE} seconds")
+            time.sleep(0.02)
+        found = os.waitstatus_to_exitcode(ended[1])
+        self.expect(f"the part ends with exit code {code}: {found}", found == code)
+
+    def closes(self, *lines: str) -> None:
+        """The last lines of the record begin so."""
+        found = self.lines()[-len(lines):]
+        self.expect(f"the last lines of the record are {lines}: {found}",
+                    len(found) == len(lines) and all(map(str.startswith, found, lines)))
+
+    def nothing_left(self) -> None:
+        left = {pid: words for pid, words in self.others().items() if words}
+        self.expect(f"no process is left: {left}", not left)
+
+
+#: The trials of rules by their names; the docstring of each says what it shows.
+RULES: dict[str, Callable[[_Place], None]] = {}
+
+
+def _rule(function: Callable[[_Place], None]) -> Callable[[_Place], None]:
+    RULES[function.__name__.strip("_").replace("_", "-")] = function
+    return function
+
+
+@_rule
+def _environment(place: _Place) -> None:
+    """The check gets no variable that changes the runs of the tests, and every other one."""
+    names = {"CI", "TMPDIR", "TEMP", "TMP", "FORCE_COLOR", "PY_COLORS", "NO_COLOR", "PYTEST_ADDOPTS", "PYTHONHASHSEED",
+             "GIT_EDITOR"}
+    place.start("say(*os.environ)", **dict.fromkeys(names, "0"), ANOTHER="0")
+    place.ends(0)
+    found = {line.removeprefix("| ") for line in place.lines()}
+    place.expect(f"the check gets none of them: {sorted(found & names)}", not found & names)
+    place.expect("the check gets another one", "ANOTHER" in found)
+
+
+@_rule
+def _hook(place: _Place) -> None:
+    """A part does not start with a change that a hook of git (core.fsmonitor) hides from git status."""
+    hook = place.repository.with_name("hook")
+    hook.write_text("#!/bin/sh\nprintf 'token\\0'\n")  # nothing has changed, it says
+    hook.chmod(0o755)
+    place.git("config", "core.fsmonitor", str(hook))
+    place.git("update-index", "--fsmonitor")
+    for _ in range(2):
+        place.git("status")
+    place.script.with_name("mutation_check.py").write_text("changed")
+    if place.git("status", "--porcelain"):
+        raise _Wrong("the hook hides the change, or this trial shows nothing")
+    place.start("")
+    place.ends(2)
+    place.closes("start refused, exit code 2: the tree is not clean")
+
+
+@_rule
+def _commands(place: _Place) -> None:
+    """A part does not start when git status writes to its error output or a signal ends a command of the state."""
+    tools = place.repository.with_name("tools")
+    tools.mkdir()
+    for name, does, how in (
+        ("git", f'case "$*" in *status*) echo trouble >&2;; esac\nexec {shutil.which("git")} "$@"',
+         "wrote to its error output: trouble"),
+        ("df", "kill -9 $$", "was ended by signal 9"),
+    ):
+        (tools / name).write_text(f"#!/bin/sh\n{does}\n")
+        (tools / name).chmod(0o755)
+        place.start("", PATH=f"{tools}:{os.environ['PATH']}")
+        place.ends(2)
+        place.closes("start refused, exit code 2: a command of the state could not be read: ")
+        place.expect(f"the record says of {name} how it ended: {how}", how in place.text())
+        (tools / name).unlink()
+
+
+@_rule
+def _cores(place: _Place) -> None:
+    """A core that the machine does not have is refused, also beside one that it has, and nothing is written."""
+    place.start("", "--cores", f"{min(os.sched_getaffinity(0))},4095")
+    place.ends(2)
+    place.expect("there is no record", not place.record.exists())
+
+
+@_rule
+def _descriptors(place: _Place) -> None:
+    """A part without descriptors 0, 1 and 2 writes the record that it writes with them."""
+    found = []
+    for closed in False, True:
+        place.start("say(CONTROL, ENTRY, TEST)", closed=closed)
+        place.ends(0)
+        found.append([line[:9] for line in place.lines()])
+    place.expect(f"both records have the same lines: {found}", found[0] == found[1])
+
+
+@_rule
+def _characters(place: _Place) -> None:
+    """A character that would end or break a line stands as "?" in a line of the check."""
+    place.start(r'say("a\x00b\x1bc\x7fd\x85e\u2028f\u2029g")')
+    place.ends(0)
+    found = [line for line in place.lines() if line.startswith("| ")]
+    place.expect(f"the line is | a?b?c?d?e?f?g: {found}", found == ["| a?b?c?d?e?f?g"])
+
+
+@_rule
+def _otherwise(place: _Place) -> None:
+    """A check that ends by a signal or with another exit code than 0 or 1 gets a line that says so, and exit code 4."""
+    for does, how in ("sys.exit(2)", "with exit code 2"), ("os.kill(os.getpid(), signal.SIGKILL)", "by signal 9"):
+        place.start(f"say(CONTROL); {does}")
+        place.ends(4)
+        place.closes("exit code: ", f"the check ended otherwise, {how}: tests/mutation_part.py exits with 4",
+                     "state after")
+
+
+def _while_held(does: Callable[[], None]) -> Callable[[types.ModuleType], None]:
+    """A change of the script: its sampling thread does something as soon as a "this run" line is held back."""
+
+    def change(script: types.ModuleType) -> None:
+        part, sample, script.INTERVAL = script._part, script._sample, 0.2
+
+        def watched(writer, arguments, ending, give_back):
+            def watching(temporary):
+                if ending.pending and threading.current_thread() is not threading.main_thread():
+                    does()
+                return sample(temporary)
+
+            script._sample = watching
+            return part(writer, arguments, ending, give_back)
+
+        script._part = watched
+
+    return change
+
+
+@_rule
+def _held_at_a_signal(place: _Place) -> None:
+    """The "this run" line that the script holds back for the failing tests is written before the line of a signal."""
+    place.start("say(CONTROL); time.sleep(600)", change=_while_held(lambda: os.kill(os.getpid(), signal.SIGTERM)))
+    place.ends(143)
+    place.closes(f"| {CONTROL}", "this run: ", "cut off by signal 15", "state after the part was cut off")
+
+
+@_rule
+def _held_at_a_failure(place: _Place) -> None:
+    """The "this run" line that the script holds back is written before the line of a failure of the script as well."""
+
+    def fails() -> None:
+        raise RuntimeError("brought about by part_trials.py rules")
+
+    place.start("say(CONTROL); time.sleep(600)", change=_while_held(fails))
+    place.ends(3)
+    place.closes(f"| {CONTROL}", "this run: ", "tests/mutation_part.py failed: ", "state after the script failed")
+
+
+@_rule
+def _held_for_a_second(place: _Place) -> None:
+    """The "this run" line of an entry comes soon also when the check says nothing more; and SIGHUP ends a part."""
+    place.start("say(CONTROL, ENTRY, TEST); time.sleep(600)")
+    place.until('the "this run" line of the entry comes', lambda: " this run: " in place.text().partition(TEST)[2])
+    place.ends(129, signal.SIGHUP)
+    place.closes(f"| {TEST}", "this run: ", "cut off by signal 1", "state after the part was cut off")
+
+
+@_rule
+def _orphan(place: _Place) -> None:
+    """A signal to the script alone also ends a process that has lost its parent, in a session of its own and without
+    the TMPDIR of a run."""
+    place.start("subprocess.run(['setsid', '--fork', 'sleep', '600'], env={'PATH': os.environ['PATH']})\n"
+                "say(CONTROL); time.sleep(600)")
+    place.until("the control has its line, and the orphan runs",
+                lambda: CONTROL in place.text() and "sleep 600" in place.others().values())
+    place.ends(143, signal.SIGTERM, alone=True)
+    place.nothing_left()
+
+
+@_rule
+def _stop(place: _Place) -> None:
+    """A signal to the group ends a run that ignores SIGTERM and one in a session of its own, also when the script finds
+    the check at its very end, where it has no arguments and no environment any more."""
+    for then in "time.sleep(600)", "stay_at_the_end()":
+        place.start("run('signal.signal(signal.SIGTERM, signal.SIG_IGN)'); run(start_new_session=True)\n"
+                    f"say(CONTROL, ENTRY, TEST); {then}")
+        place.until("the entry has its lines", lambda: TEST in place.text())
+        if then == "stay_at_the_end()":
+            place.until("the main thread of the check ends",
+                        lambda: not any("mutation_check.py" in words for words in place.others().values()))
+        place.ends(143, signal.SIGTERM)
+        place.nothing_left()
+        place.expect("the state after says that no process is left",
+                     place.text().endswith("processes of a check, of its runs or of tests/mutation_part.py: none\n"))
+
+
+@_rule
+def _scripts(place: _Place) -> None:
+    """A Python that runs one of the four scripts is told by its arguments, and nothing else is."""
+    tells = _script(place.script)._runs_a_script
+    for told, commands in (
+        (True, ("python tests/mutation_check.py --part 1/4", "python3 -B tests/mutation_part.py",
+                "python3.15t mutation_sweep.py", "python -X dev tests/mutation_check.py",
+                "python -Xdev tests/mutation_check.py", "python -W ignore -u docs/design/part_trials.py")),
+        (False, ("python -c tests/mutation_check.py", "python -Bc tests/mutation_check.py",  # this is code to Python
+                 "python -m tests.mutation_part", "python - tests/mutation_check.py",
+                 "python tests/mutation_records.py", "tail -f tests/mutation_check.py")),
+    ):
+        for command in commands:
+            place.expect(f"{command!r} is {'one' if told else 'none'}", tells(command.split()) == told)
+
+
+@_rule
+def _files(place: _Place) -> None:
+    """A file of each of the eight names is found in the temporary directory and above it."""
+    finds, below = _script(place.script)._configuration_files, Path("/tmp/above/below")
+    below.mkdir(parents=True)
+    for name in ("pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "pyproject.toml", "tox.ini", "setup.cfg",
+                 "setup.py"):
+        for file in below / name, below.parent / name:
+            file.touch()
+            place.expect(f"{file} is found, and nothing else: {finds(below)}", finds(below) == [str(file)])
+            file.unlink()
+
+
+def _rules(names: list[str]) -> int:
+    here = os.readlink("/proc/self/ns/mnt")
+    if os.environ.pop(LEFT, here) != here:
+        return _tried(names)
+    if (os.geteuid() or not shutil.which("unshare") or not shutil.which("setpriv")
+            or any(Path(place).is_relative_to("/tmp") for place in (sys.executable, sys.prefix, sys.base_prefix))):
+        print("rules needs root, unshare and setpriv of util-linux, and a Python that does not lie below /tmp")
+        return 2
+    # From the computer itself its processes can be seen, and a state that a part writes there would name them.
+    if running := _script()._processes():
+        print("rules does not start beside a check, a part, a sweep or another trial:", *running, sep="\n    ")
+        return 2
+    # The shell is the first process there: it takes the processes that lose their parent.  The script passes over its
+    # ancestors, but not over the first process of all, and would take this helper there for another trial.
+    return subprocess.run(
+        ["setpriv", "--pdeathsig", "KILL", "unshare", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc",
+         "sh", "-c", '"$@"; exit $?', "sh", sys.executable, "-B", str(Path(__file__).resolve()), "rules", *names],
+        env=os.environ | {LEFT: here},
+    ).returncode
+
+
+def _tried(names: list[str]) -> int:
+    """Run the trials of rules in the namespaces that it has made."""
+    if {name for name in os.listdir("/proc") if name.isdigit()} != {"1", str(os.getpid())}:
+        raise SystemExit("rules ends every process that it sees, so it runs only where there is no other one")
+    script = PART.read_text(encoding="utf-8")  # before the mounts, which can hide the clone
+    for directory in "/tmp", "/dev/shm":
+        subprocess.run(["mount", "-t", "tmpfs", "-o", "size=600m", "tmpfs", directory], check=True)
+        if any(Path(directory).iterdir()):  # a trial empties /tmp: never that of the computer
+            raise SystemExit(f"{directory} is not empty after a file system was mounted over it")
+    wrong = 0
+    for name in names:
+        place = _Place(Path("/dev/shm") / name, script)
+        try:
+            RULES[name](place)
+        except _Wrong as error:
+            place.wrong.append(str(error))
+        except Exception:
+            place.wrong.append(traceback.format_exc())
+        place.clear()
+        wrong += bool(place.wrong)
+        print(f"{'WRONG' if place.wrong else 'right'}: {name}: {' '.join((RULES[name].__doc__ or '').split())}",
+              flush=True)
+        for text in place.wrong:
+            print(f"    NOT SO: {text}")
+        if place.wrong and place.parts:
+            print("    the last record:", *place.text().splitlines(), sep="\n        ", flush=True)
+    print(f"{len(names) - wrong} of {len(names)} as they should be")
+    return 1 if wrong else 0
 
 
 if __name__ == "__main__":

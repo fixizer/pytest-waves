@@ -5,7 +5,7 @@ Usage
     python -B tests/mutation_sweep.py [--jobs N] [--known FILE ...] [-- WORD ...]
 
 tests/mutation_check.py runs all tests for every entry of its list, which takes
-one computer about 36 hours for the whole list.  This script takes a few
+one computer about 46 hours for the whole list.  This script takes a few
 minutes, since it runs an entry only against tests that failed under it before.
 Run it before a commit that changes the code, a test or the list, after a run of
 all tests on the same files that passed: it takes every test that fails for a
@@ -30,23 +30,23 @@ The steps
      those without -n first, in one process and up to the first that fails, and
      that one once more alone, as in tests/mutation_check.py, since it can fail
      for what ran before it.  N entries run at the same time (8 without --jobs).
-  2. The tests that failed run once against a copy without a change, as the
-     control of step 1, in N processes with a share of the tests each.  When one
-     fails there as well, the sweep ends.
+  2. Each test that failed runs once more alone, as in step 1, but against a copy
+     without a change: the control of step 1.  When one fails there as well, the
+     sweep ends.
   3. The entries that are left run by name through tests/mutation_check.py, with
      a control run of its own and all tests for each.
 
 The lines of the output are those of tests/mutation_check.py.  Each comes as
 soon as it is known, so those of step 1 hold only once its control has passed.
 The exit code is 0 when every entry was killed, 1 when not, and 2 for a command
-line that is not understood.
+line that is not understood, or when a full check runs on the machine.
 
 The commands of the runs, the copies and their environment are those of
-tests/mutation_check.py, so what its introduction says of them holds here.  Do
-not run a sweep beside a part of a full check: it takes the processors of the
-machine, and its directory in /tmp looks like that of a check, so that no part
-starts beside it, nor after a sweep that was killed until the directory is
-removed.
+tests/mutation_check.py, so what its introduction says of them holds here.  A
+sweep does not start beside a part of a full check, whose processors it would
+take, nor beside the queue of a machine, which starts the next one.  Its
+directory in /tmp looks like that of a check, so that no part starts beside it
+either, nor after a sweep that was killed until the directory is removed.
 """
 from __future__ import annotations
 
@@ -79,6 +79,9 @@ def main(argv: list[str]) -> int:
         parser.error("no entry has one of these words in its name" if told.jobs > 0 else "--jobs takes a number from 1 on")
     if missing := [str(file) for file in told.known if not file.is_file()]:
         parser.error(f"no such file: {', '.join(missing)}")
+    if process := _full_check():
+        print(f"a full check runs on this machine: {process}")
+        return 2
 
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
@@ -100,13 +103,25 @@ def main(argv: list[str]) -> int:
         shares = [tests[number :: told.jobs] for number in range(min(told.jobs, len(tests)))]
         with ThreadPoolExecutor(told.jobs) as pool:
             for run in pool.map(lambda number: _unchanged(tmp, number, shares[number]), range(len(shares))):
-                if not run.passed:
+                if run:
                     print(f"{'FAILED':9} control (no change): tests that noticed an entry do not pass as they are, so no "
                           "line above holds")
                     print(run.output[-3000:])
                     return 1
     print(f"{len(entries) - len(rest)} of {len(entries)} entries were noticed by a test that is known", flush=True)
     return check.main(["tests/mutation_check.py", *rest]) if rest else 0
+
+
+def _full_check() -> str:
+    """The part of a full check that runs on this machine, or the queue that starts the next one, if there is one."""
+    if sys.platform != "linux":  # the only system on which tests/mutation_part.py runs, and can look
+        return ""
+    import mutation_part
+
+    parts = [process for process in mutation_part._processes() if "mutation_part.py" in process]
+    queues = [f"{pid} {command}" for pid, (_, _, arguments, _) in mutation_part._table().items()
+              if "mutation_machines.py --here queue " in (command := " ".join(arguments))]
+    return next(iter(parts + queues), "")
 
 
 def _copy(tmp: Path, name: str) -> Path:
@@ -162,9 +177,11 @@ def _changed(tmp: Path, entry: check.Mutation) -> Iterator[Path | None]:
         shutil.rmtree(source.parent)
 
 
-def _unchanged(tmp: Path, number: int, tests: list[str]) -> check.Run:
-    """Run tests as _notice does, but all of them and against a copy without a change."""
-    return check._run([*check._pytest(0), *tests], _copy(tmp, f"control-{number}"))
+def _unchanged(tmp: Path, number: int, tests: list[str]) -> check.Run | None:
+    """Run each of the tests alone, as the last run of _notice does, against a copy without a change: the first that fails."""
+    source = _copy(tmp, f"control-{number}")
+    runs = (check._run([*check._pytest(0), test], source) for test in tests)
+    return next((run for run in runs if not run.passed), None)
 
 
 def _notice(tmp: Path, entry: check.Mutation, tests: list[str]) -> list[str]:
