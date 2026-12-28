@@ -12,11 +12,15 @@ import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple, Protocol
 
 import pytest
-# Not pytest.fail.Exception and pytest.skip.Exception: a plugin can put its own functions there, as pytest-robotframework does with fail.
+# Not pytest.fail.Exception and pytest.skip.Exception: a plugin that is loaded before pytest-waves can have put its own functions there.
 from _pytest.outcomes import Failed, Skipped
+
+#: The public names of pytest as they were when pytest-waves was imported: a plugin can put something else in the place of one.
+pytest = SimpleNamespace(**{name: getattr(pytest, name) for name in pytest.__all__})
 
 #: The keyword of wave_group by which a group allows no partial selection (open item 21).
 _KEYWORD = "no_partial_selection"

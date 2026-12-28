@@ -235,6 +235,39 @@ def test_error_in_setup_or_teardown_stops_the_group_and_fails_its_wave(pytester,
     }
 
 
+def test_rest_of_a_stopped_group_is_skipped_where_a_fixture_has_replaced_pytest_skip(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a\n")
+    pytester.makepyfile(
+        test_a=f"""
+            from unittest import mock
+
+            import pytest
+
+            pytestmark = [pytest.mark.wave("a"), {STOPS}]
+
+
+            @pytest.fixture(scope="module", autouse=True)
+            def replaced():
+                with mock.patch("pytest.skip"):
+                    yield
+
+
+            def test_1():
+                assert False
+
+
+            def test_2():
+                pass
+        """
+    )
+
+    result = run()
+
+    # The fixture is still set up when test_2 comes.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_1": "failed", "test_a.py::test_2": "skipped"}
+
+
 def test_reason_names_the_first_failure_of_the_group_also_after_a_later_one(pytester, run):
     pytester.makeini("[pytest]\nwaves = a\nwaves_default = a\n")
     chain = 'pytest.mark.wave_group("chain", stop_on_failure=True)'

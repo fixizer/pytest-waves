@@ -1122,6 +1122,24 @@ def test_tests_that_do_not_pass_are_reported_where_a_plugin_replaces_functions_o
     assert result.outcomes == {**dict.fromkeys(TESTS, "passed"), D: "failed", "test_d.py::test_xfails": "xfailed"}
 
 
+def test_tests_that_do_not_pass_are_reported_where_a_plugin_loaded_first_has_replaced_functions_of_pytest(pytester):
+    replaces = """
+    import functools
+
+    import pytest
+
+    for name in "fail", "xfail":
+        setattr(pytest, name, functools.partial(getattr(pytest, name)))
+    """
+    last = module("test_d", "test_xfails", wave="late", fails="test_d") + '    pytest.xfail("not here")\n'
+    project(pytester, outside(OUTSIDE["each report as it comes"][0]), test_d=last, replaces=textwrap.dedent(replaces))
+
+    # pytest loads what -p names before pytest-waves, but this process has loaded pytest-waves already: so the run is one of its own.
+    result = pytester.runpytest_subprocess("-p", "replaces", timeout=60)
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.assert_outcomes(passed=len(TESTS) - 1, failed=1, xfailed=1)
+
+
 def test_early_test_of_which_a_plugin_runs_the_body_alone_ends_the_run_also_where_that_is_skipped(pytester, run):
     late = module("test_d", wave="late") + '    pytest.skip("not here")\n'
     project(pytester, outside(OUTSIDE["no phase but its call"][0], "reversed(session.items)"), test_d=late)

@@ -134,6 +134,29 @@ def test_blocked_test_is_skipped_before_the_setup_hooks_of_its_directory(pyteste
     assert result.outcomes["sub/test_d.py::test_5"] == "skipped"
 
 
+def test_blocked_test_is_skipped_where_a_fixture_has_replaced_pytest_skip(pytester, run):
+    three_waves(pytester, call="assert False")
+    # The first test sets the fixture up, and it is still there when the blocked tests come.
+    pytester.makeconftest(
+        """
+        from unittest import mock
+
+        import pytest
+
+
+        @pytest.fixture(scope="session", autouse=True)
+        def replaced():
+            with mock.patch("pytest.skip"):
+                yield
+        """
+    )
+
+    result = run()
+
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {T1: "failed", T2: "passed", MORE: "passed", T3: "skipped", T4: "skipped"}
+
+
 @pytest.mark.parametrize("phase, outcome", [("setup", "error"), ("teardown", "passed, error")])
 def test_error_in_setup_or_teardown_fails_the_wave(pytester, run, phase, outcome):
     three_waves(pytester, **{phase: "assert False"})

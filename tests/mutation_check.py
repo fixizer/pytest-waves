@@ -228,6 +228,18 @@ MUTATIONS = [
         '            pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")\n',
     ),
     Mutation(
+        "names of pytest looked up when plugin.py uses them, where a plugin or a fixture that is still set up can have replaced one",
+        "plugin.py",
+        "pytest = SimpleNamespace(**{name: getattr(pytest, name) for name in pytest.__all__})\n",
+        "",
+    ),
+    Mutation(
+        "names of pytest looked up when classify.py uses them, where a plugin can have replaced one",
+        "classify.py",
+        "pytest = SimpleNamespace(**{name: getattr(pytest, name) for name in pytest.__all__})\n",
+        "",
+    ),
+    Mutation(
         "stop of a group reaches the failed test itself where a plugin runs it once more, as the runner of buildkite-test-collector does (open item 28)",
         "plugin.py",
         "        if self._failures.first(id(item)) is not None:\n"
@@ -391,6 +403,18 @@ MUTATIONS = [
         "plugin.py",
         "            cause = verdict.blocked_by\n",
         "            cause = None\n",
+    ),
+    Mutation(
+        "verdict read again for each test of its wave, also once a test has removed the channel",
+        "plugin.py",
+        "        if wave not in self._verdicts:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "missing verdict kept, so that it is not looked for again",
+        "plugin.py",
+        "            if verdict is None:\n                return None\n            self._verdicts[wave] = verdict\n",
+        "            self._verdicts[wave] = verdict\n",
     ),
     Mutation(
         "worker reads the verdict for the wave before",
@@ -5658,6 +5682,18 @@ MUTATIONS = [
     ),
     # channel.py
     Mutation(
+        "path of the channel relative where that of tempfile is, as with TMPDIR=. before Python 3.12",
+        "channel.py",
+        'os.path.abspath(tempfile.mkdtemp(prefix="pytest-waves-"))',
+        'tempfile.mkdtemp(prefix="pytest-waves-")',
+    ),
+    Mutation(
+        "files of the channel beside its directory, where they stay",
+        "channel.py",
+        'self._directory = _files.join(directory, "")',
+        "self._directory = _files.join(directory)",
+    ),
+    Mutation(
         "configuration error of a worker read as nothing",
         "channel.py",
         '        if "error" in value:\n            raise pytest.UsageError(value["error"])\n',
@@ -5666,16 +5702,39 @@ MUTATIONS = [
     Mutation(
         "file of the channel written in place, not renamed",
         "channel.py",
-        '        unfinished = file.with_name(file.name + ".tmp")\n'
-        '        unfinished.write_text(json.dumps(value), encoding="utf-8")\n'
+        '        unfinished = f"{file}.tmp"\n',
+        "        unfinished = file\n",
+    ),
+    Mutation(
+        "file of the channel written with Path.write_text, which a conftest can have replaced for a while",
+        "channel.py",
+        '        with _files.open(unfinished, "w", encoding="utf-8") as text:\n'
+        "            text.write(dumps(value))\n",
+        '        Path(unfinished).write_text(dumps(value), encoding="utf-8")\n',
+    ),
+    Mutation(
+        "file of the channel written with the open that is there then, which a conftest can have replaced for a while",
+        "channel.py",
+        "        with _files.open(unfinished, ",
+        "        with open(unfinished, ",
+    ),
+    Mutation(
+        "file of the channel written with json.dumps, which a conftest can have replaced for a while",
+        "channel.py",
+        "            text.write(dumps(value))\n",
+        '            text.write(__import__("json").dumps(value))\n',
+    ),
+    Mutation(
+        "file of the channel renamed with the os.replace that is there then, which a conftest can have replaced for a while",
+        "channel.py",
+        "        _files.replace(unfinished, file)\n",
         "        os.replace(unfinished, file)\n",
-        '        file.write_text(json.dumps(value), encoding="utf-8")\n',
     ),
     Mutation(
         "all workers write the same file",
         "channel.py",
-        'f"classification-{worker}.json"',
-        '"classification.json"',
+        'classification-{worker}.json"',
+        'classification.json"',
     ),
     Mutation(
         "waves_continue_on_failure lost in the channel",
@@ -5704,22 +5763,69 @@ MUTATIONS = [
     Mutation(
         "verdict read as one to run, whatever it says",
         "channel.py",
-        'Verdict(json.loads(text)["blocked_by"])',
+        'Verdict(value["blocked_by"])',
         "Verdict(None)",
     ),
     Mutation(
         "missing verdict read as one to run",
         "channel.py",
-        '            text = self._verdict(wave).read_text(encoding="utf-8")\n'
-        "        except FileNotFoundError:\n            return None\n",
-        '            text = self._verdict(wave).read_text(encoding="utf-8")\n'
-        "        except FileNotFoundError:\n            return Verdict(None)\n",
+        "return None if value is None else Verdict(",
+        "return Verdict(None) if value is None else Verdict(",
+    ),
+    Mutation(
+        "file of the channel read with Path.read_text, which a fixture that is still set up can have replaced",
+        "channel.py",
+        '            with _files.open(file, encoding="utf-8") as text:\n'
+        "                return loads(text.read())\n",
+        '            return loads(Path(file).read_text(encoding="utf-8"))\n',
+    ),
+    Mutation(
+        "file of the channel read with the open that is there then, which a fixture that is still set up can have replaced",
+        "channel.py",
+        "            with _files.open(file, ",
+        "            with open(file, ",
+    ),
+    Mutation(
+        "open of the channel held by a name of its module, where pyfakefs finds it",
+        "channel.py",
+        "_files = SimpleNamespace(open=open, ",
+        "_open = open\n_files = SimpleNamespace(open=lambda *args, **options: _open(*args, **options), ",
+    ),
+    Mutation(
+        "file of the channel read with json.loads, which a fixture that is still set up can have replaced",
+        "channel.py",
+        "                return loads(text.read())\n",
+        '                return __import__("json").loads(text.read())\n',
+    ),
+    Mutation(
+        "path of a verdict joined when a worker reads it, by the os.path.join that a fixture that is still set up can have replaced",
+        "channel.py",
+        'return f"{self._directory}verdict-{wave}.json"',
+        'return self.directory / f"verdict-{wave}.json"',
+    ),
+    Mutation(
+        "directory of the channel joined with the os.path.join that is there then, which a conftest can have replaced for a while",
+        "channel.py",
+        'self._directory = _files.join(directory, "")',
+        'self._directory = os.path.join(directory, "")',
+    ),
+    Mutation(
+        "path of a classification joined when it is used, by the os.path.join that a conftest can have replaced for a while",
+        "channel.py",
+        'return f"{self._directory}classification-{worker}.json"',
+        'return self.directory / f"classification-{worker}.json"',
+    ),
+    Mutation(
+        "path of a verdict no text but a Path, whose methods and whose os.name a fixture that is still set up can have replaced",
+        "channel.py",
+        'return f"{self._directory}verdict-{wave}.json"',
+        'return Path(f"{self._directory}verdict-{wave}.json")',
     ),
     Mutation(
         "verdicts of all waves written into one file",
         "channel.py",
-        'f"verdict-{wave}.json"',
-        '"verdict.json"',
+        '{self._directory}verdict-{wave}.json"',
+        '{self._directory}verdict.json"',
     ),
     Mutation(
         "channel not removed",

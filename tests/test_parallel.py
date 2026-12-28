@@ -802,6 +802,53 @@ def test_test_that_has_a_next_item_but_no_verdict_is_an_error(pytester, run, ver
         assert result.attributes[(nodeid, "teardown")] == in_b
 
 
+def test_missing_verdict_is_named_where_a_fixture_has_replaced_pytest_fail(pytester, run, verdict_for_b_lost):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    # test_a sets the fixture up, and it is still there when test_b1 comes.
+    pytester.makeconftest(
+        """
+        from unittest import mock
+
+        import pytest
+
+
+        @pytest.fixture(scope="session", autouse=True)
+        def replaced():
+            with mock.patch("pytest.fail"):
+                yield
+        """
+    )
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            def test_a():
+                pass
+        """,
+        test_b="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("b")
+
+
+            def test_b1():
+                pass
+
+
+            def test_b2():
+                pass
+        """,
+    )
+
+    result = run("-n", "1")
+
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_a": "passed", "test_b.py::test_b1": "error"}
+    result.stdout.fnmatch_lines(["ERROR *test_b.py::test_b1 - *wave 'b' has no verdict*"])
+
+
 def test_missing_verdict_is_an_error_before_the_stop_of_the_group(pytester, run, verdict_for_b_lost):
     pytester.makeini("[pytest]\nwaves = a b\n")
     pytester.makepyfile(

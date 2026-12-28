@@ -355,7 +355,8 @@ class WaveScheduling:
         the workers are all shutting down only if pytest-xdist has shut them
         down or they have gone down by themselves; either way the run is
         ending.  A parked worker is shutting down only if pytest-xdist has
-        shut them all down or it went down by itself.  Its flag is set as
+        shut them all down or it went down by itself (or if a plugin has shut
+        it down; none is known to do so: open item 28).  Its flag is set as
         soon as its channel closes, before the controller handles that: until
         then, the barrier could be reached, and the next wave would start
         although the run is ending.  The parked test never started, so it is

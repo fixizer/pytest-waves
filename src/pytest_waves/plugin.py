@@ -57,10 +57,11 @@ from collections.abc import Generator, Iterable, Iterator, Mapping, MappingView,
 from copy import deepcopy
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, NoReturn
 
 import pytest
-# Not pytest.exit.Exception and pytest.xfail.Exception: a plugin can put its own functions there, as pytest-robotframework does with xfail.
+# Not pytest.exit.Exception and pytest.xfail.Exception: a plugin that is loaded before pytest-waves can have put its own functions there.
 from _pytest.outcomes import Exit, XFailed
 from _pytest.runner import collect_one_node
 
@@ -71,6 +72,10 @@ from pytest_waves.state import Failures, WaveState
 
 if TYPE_CHECKING:
     from xdist.workermanage import WorkerController
+
+#: The public names of pytest as they were when pytest-waves was imported.  A plugin can put something else in the place of one, as a
+#: function in that of a class, and so can a fixture that is still set up when the next test comes, as with mock.patch.
+pytest = SimpleNamespace(**{name: getattr(pytest, name) for name in pytest.__all__})
 
 #: The keys under which a worker of a parallel run finds, in its input, the directory
 #: of the channel and the number that the controller gave it.
@@ -151,6 +156,8 @@ class _Run:
         #: The worker number of this process in a parallel run.  None in every other process.
         self.worker: int | None = None if workerinput is None else workerinput[_WORKER]
         self._channel = None if workerinput is None else Channel(workerinput[_CHANNEL])
+        #: The verdicts that this worker has read (_verdict).
+        self._verdicts: dict[str, Verdict] = {}
         #: The failures of the tests that this process ran, for the wave state and for the stop of a group.
         self._failures = Failures()
         #: The skip of each test that this process skipped when it was last set up, with its cause, for the setup report.
@@ -649,8 +656,17 @@ class _Run:
         return None if test is None else self.classification.groups[test].wave
 
     def _verdict(self, wave: str) -> Verdict | None:
-        """In a worker: the verdict for the wave, or None if the controller has not written it."""
-        return self._channel.read_verdict(self.classification.waves.index(wave))
+        """In a worker: the verdict for the wave, or None if the controller has not written it.
+
+        The worker reads a verdict once and keeps it: a test can remove the
+        channel, as one does that empties the temporary directory.
+        """
+        if wave not in self._verdicts:
+            verdict = self._channel.read_verdict(self.classification.waves.index(wave))
+            if verdict is None:
+                return None
+            self._verdicts[wave] = verdict
+        return self._verdicts[wave]
 
 
 _run_key = pytest.StashKey[_Run]()

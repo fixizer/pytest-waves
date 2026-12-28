@@ -5,12 +5,15 @@ found, and the controller puts the verdict for each wave into it.  The
 functional tests of the other modules show what the controller does with an
 error and what the workers do with a verdict.  Here is what they cannot show:
 what is in the channel while the run is in progress, when there is a channel
-at all, and that nothing of it is left afterwards.  And that a wave whose name
-cannot be the name of a file gets its verdict all the same.
+at all, and that nothing of it is left afterwards.  And that a verdict arrives
+all the same where the name of its wave cannot be the name of a file, where a
+fixture or a conftest has replaced what writes or reads the files, and where a
+test has removed the channel once the worker has read it.
 """
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -82,7 +85,7 @@ def test_classification_is_there_under_its_name_only_when_it_is_complete(channel
         raise OSError("the file cannot get its name")
 
     # The file is first written under another name and then renamed in one step.
-    monkeypatch.setattr(channel_module.os, "replace", fail)
+    monkeypatch.setattr(channel_module._files, "replace", fail)
 
     with pytest.raises(OSError):
         channel.write_classification(0, CLASSIFICATION)
@@ -112,10 +115,23 @@ def test_channel_is_a_directory_of_its_own_until_it_is_removed():
 
     assert first.directory.is_dir() and second.directory.is_dir()
     assert first.directory != second.directory
+    first.write_verdict(0, None)
+    assert [file.name for file in first.directory.iterdir()] == ["verdict-0.json"]  # what is written goes with the directory
     first.remove()
     assert not first.directory.exists() and second.directory.is_dir()
     second.remove()
     assert not second.directory.exists()
+
+
+def test_path_of_the_channel_is_absolute_where_that_of_tempfile_is_not(tmp_path, monkeypatch):
+    make = tempfile.mkdtemp
+    monkeypatch.chdir(tmp_path)
+    # As Python 3.11 does with TMPDIR=. : a worker whose test has changed the current directory would find no verdict.
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda prefix: os.path.relpath(make(prefix=prefix, dir=tmp_path)))
+
+    channel = Channel.create()
+
+    assert channel.directory.is_absolute() and channel.directory.is_dir()
 
 
 class Watcher:
@@ -260,6 +276,274 @@ def test_name_of_a_wave_need_not_be_fit_for_the_name_of_a_file(pytester, run):
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {"test_a.py::test_1": "failed", "test_a.py::test_2": "skipped"}
     assert result.skip_reasons == {"test_a.py::test_2": "wave '../web' is blocked: wave 'install/db' failed"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "pathlib.Path.read_text",
+        "pathlib.Path.open",
+        "pathlib.PurePath.__fspath__",
+        "os.path.join",
+        "io.open",
+        "builtins.open",
+        "json.loads",
+    ],
+)
+def test_verdict_is_read_where_a_fixture_has_replaced_what_reads_files(pytester, run, name):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makepyfile(
+        test_a=f"""
+            from unittest import mock
+
+            import pytest
+
+
+            @pytest.fixture(scope="module", autouse=True)
+            def replaced():
+                with mock.patch("{name}", return_value="/no/such/file"):
+                    yield
+
+
+            @pytest.mark.wave("a")
+            def test_1():
+                pass
+
+
+            @pytest.mark.wave("b")
+            def test_2():
+                pass
+        """
+    )
+
+    result = run("-n", "1")
+
+    # The worker reads the verdict for the wave of test_2 while the fixture is still set up.
+    assert result.ret == pytest.ExitCode.OK
+    assert result.outcomes == {"test_a.py::test_1": "passed", "test_a.py::test_2": "passed"}
+
+
+def test_verdict_is_read_where_a_fixture_has_replaced_open_in_every_module(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makepyfile(
+        test_a="""
+            import sys
+
+            import pytest
+
+
+            def nowhere(file, *args, **options):
+                raise FileNotFoundError(file)
+
+
+            @pytest.fixture(scope="module", autouse=True)
+            def replaced():
+                # As pyfakefs does once a fixture has started it: it looks for open among the names of every module.
+                with pytest.MonkeyPatch.context() as patch:
+                    for module in [module for name, module in sys.modules.items() if name.startswith("pytest_waves.")]:
+                        for name in [name for name, value in vars(module).items() if value is open]:
+                            patch.setattr(module, name, nowhere)
+                    yield
+
+
+            @pytest.mark.wave("a")
+            def test_1():
+                pass
+
+
+            @pytest.mark.wave("b")
+            def test_2():
+                assert False
+        """
+    )
+
+    result = run("-n", "1")
+
+    # A worker that finds no verdict for the wave of test_2 would leave it out.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_1": "passed", "test_a.py::test_2": "failed"}
+
+
+def test_verdict_that_a_worker_has_read_holds_where_a_test_removes_the_channel(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a\n")
+    pytester.makepyfile(
+        test_a="""
+            import shutil
+
+            import pytest
+
+            pytestmark = pytest.mark.wave("a")
+
+
+            def test_1(request):
+                shutil.rmtree(request.config.workerinput["waves_channel"])
+
+
+            def test_2():
+                pass
+
+
+            def test_3():
+                assert False
+        """
+    )
+
+    result = run("-n", "1")
+
+    # As a test does that empties the temporary directory.  Without the verdict, test_2 would be an error, and test_3 would be left
+    # out.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_1": "passed", "test_a.py::test_2": "passed", "test_a.py::test_3": "failed"}
+
+
+def test_verdict_that_was_not_there_is_looked_for_again(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a\n")
+    # The verdict is away while the first test starts.
+    pytester.makeconftest(
+        """
+        import pathlib
+
+        import pytest
+
+
+        @pytest.hookimpl(wrapper=True)
+        def pytest_runtest_protocol(item):
+            if not hasattr(item.config, "workerinput") or item.name != "test_1":
+                return (yield)
+            verdict = pathlib.Path(item.config.workerinput["waves_channel"], "verdict-0.json")
+            away = verdict.rename(verdict.with_name("away"))
+            try:
+                return (yield)
+            finally:
+                away.rename(verdict)
+        """
+    )
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+            pytestmark = pytest.mark.wave("a")
+
+
+            def test_1():
+                pass
+
+
+            def test_2():
+                pass
+
+
+            def test_3():
+                assert False
+        """
+    )
+
+    result = run("-n", "1")
+
+    # Only test_1 has no verdict.  With none for the others, test_2 would be an error, and test_3, the last one, would be left out.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_1": "error", "test_a.py::test_2": "passed", "test_a.py::test_3": "failed"}
+
+
+def test_verdict_is_found_where_a_conftest_had_replaced_os_path_join_while_the_channel_was_made(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makeconftest(
+        """
+        import ntpath
+        import os
+        import posixpath
+        from unittest import mock
+
+        replaced = mock.patch("os.path.join", (posixpath if os.path is ntpath else ntpath).join)
+
+
+        def pytest_configure(config):
+            if hasattr(config, "workerinput"):
+                replaced.start()
+
+
+        def pytest_sessionstart():
+            replaced.stop()
+        """
+    )
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            def test_1():
+                pass
+
+
+            @pytest.mark.wave("b")
+            def test_2():
+                assert False
+        """
+    )
+
+    result = run("-n", "1")
+
+    # Without its verdict the first test would be an error, and the last one, which fails, would be left out.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_1": "passed", "test_a.py::test_2": "failed"}
+
+
+#: What a conftest replaces while a worker collects, and while the tests run, in the controller: there the files are written.
+OTHER_JOIN = '"os.path.join", (posixpath if os.path is ntpath else ntpath).join'
+WHILE_WRITING = {
+    "os.path.join in a worker": ("pytest_collection", OTHER_JOIN),
+    "json.dumps in a worker": ("pytest_collection", '"json.dumps"'),
+    "os.path.join": ("pytest_runtestloop", OTHER_JOIN),
+    "os.name": ("pytest_runtestloop", '"os.name", "posix" if os.name == "nt" else "nt"'),
+    "os.replace": ("pytest_runtestloop", '"os.replace"'),
+    "pathlib.Path.write_text": ("pytest_runtestloop", '"pathlib.Path.write_text"'),
+    "builtins.open": ("pytest_runtestloop", '"builtins.open"'),
+}
+
+
+@pytest.mark.parametrize("case", list(WHILE_WRITING))
+def test_files_are_written_where_a_conftest_has_replaced_what_writes_them(pytester, run, case):
+    hook, what = WHILE_WRITING[case]
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makeconftest(
+        f"""
+        import contextlib
+        import ntpath
+        import os
+        import posixpath
+        from unittest import mock
+
+        import pytest
+
+
+        @pytest.hookimpl(wrapper=True, tryfirst=True)
+        def {hook}(session):
+            there = hasattr(session.config, "workerinput") == {hook == "pytest_collection"}
+            with mock.patch({what}) if there else contextlib.nullcontext():
+                return (yield)
+        """
+    )
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            def test_1():
+                pass
+
+
+            @pytest.mark.wave("b")
+            def test_2():
+                assert False
+        """
+    )
+
+    result = run("-n", "1")
+
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_1": "passed", "test_a.py::test_2": "failed"}
 
 
 @pytest.fixture

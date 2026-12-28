@@ -377,6 +377,30 @@ def test_names_of_the_markers_used_for_something_else_leave_the_run_alone(pytest
     assert set(result.attributes.values()) == {result.NO_ATTRIBUTE}
 
 
+def test_run_is_left_alone_also_where_a_plugin_replaces_the_classes_of_pytest(pytester, run):
+    pytester.makeini(NOTHING)
+    pytester.makeconftest(
+        """
+        import functools
+
+        import pytest
+
+
+        def pytest_configure(config):
+            for name in "Class", "Collector", "Directory", "File", "Function", "Item", "Module", "Session":
+                own = getattr(pytest, name)
+                config.add_cleanup(functools.partial(setattr, pytest, name, own))
+                setattr(pytest, name, functools.partial(own))
+        """
+    )
+    pytester.makepyfile(test_a=PLAIN_A, test_b=FAILING_B)
+
+    # What stands there now is no class.  pytest-waves looks at each collector, and at the tests that are deselected, in every run.
+    result = run("--deselect", A2)
+    assert result.errors == []
+    assert result.outcomes == {A1: "passed", B1: "failed", B2: "passed"}
+
+
 def test_run_with_a_setting_is_not_left_alone(pytester, run):
     pytester.makeini(
         """

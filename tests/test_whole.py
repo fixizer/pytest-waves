@@ -3333,6 +3333,58 @@ def test_pytest_exit_ends_the_run_in_the_check_also_where_a_plugin_replaces_it(p
     assert (result.ret, result.errors, result.outcomes) == (7, [], {})
 
 
+#: Has done so once it is imported: with -p, before pytest loads pytest-waves.  A test process has loaded pytest-waves already, so a run
+#: with it is a process of its own.
+REPLACED = """
+import functools
+
+import pytest
+
+for name in "exit", "fail", "skip":
+    setattr(pytest, name, functools.partial(getattr(pytest, name)))
+"""
+
+
+def test_pytest_exit_ends_the_run_in_the_check_also_where_a_plugin_loaded_first_has_replaced_it(pytester):
+    pytester.makeini(INI)
+    pytester.makeconftest(module(NO_REPORT["in a wrapper"].format(what='pytest.exit("no rows", 7)'), asks=""))
+    test_m = module(functions("test_a"), "class TestC:\n    def test_c(self):\n        pass\n")
+    pytester.makepyfile(replaced=REPLACED, test_m=test_m)
+
+    assert pytester.runpytest_subprocess("-p", "replaced", "test_m.py::test_a", timeout=60).ret == 7
+
+
+@BOTH
+def test_group_is_checked_also_where_a_plugin_replaces_the_classes_of_pytest(pytester, run):
+    pytester.makeini(INI)
+    classes = '"Class", "Collector", "Directory", "File", "Function", "Item", "Module", "Session"'
+    pytester.makeconftest(REPLACES.replace('"exit", "fail", "skip"', classes))
+    test_n = """
+        import pytest
+
+
+        @pytest.mark.wave_group(by="class", no_partial_selection=True)
+        class TestD:
+            def test_d(self):
+                pass
+
+            def test_e(self):
+                pass
+
+
+        @pytest.mark.wave_group(by="function")
+        @pytest.mark.parametrize("n", [1, 2])
+        def test_f(n):
+            pass
+    """
+    pytester.makepyfile(test_m=module(functions("test_a", "test_b")), test_n=test_n)
+
+    # What stands in their place is no class.
+    assert_passed(run(), 6)
+    assert_error(run("test_m.py::test_a"), left_out("test_m.py", ["test_m.py::test_b"], "test_m.py"))
+    assert_error(run("test_n.py::TestD::test_d"), left_out("test_n.py::TestD", ["test_n.py::TestD::test_e"], "test_n.py::TestD"))
+
+
 #: As the pytest_collection of pytest-xdist's --looponfail (xdist/looponfail.py): after a configuration error it
 #: collects again, and then it calls the two hooks of the end of the collection itself.  As the two plugins that come after, it
 #: leaves the file "again" where it comes to the second collection, or to the last end of the only one.
@@ -3758,6 +3810,16 @@ def test_class_whose_markers_cannot_be_read_asks_for_nothing_also_where_a_plugin
     pytester.makepyfile(test_m=module(functions("test_a"), wrong, asks=""))
 
     assert_passed(run("test_m.py::test_a"), 1)
+
+
+def test_class_whose_markers_cannot_be_read_asks_for_nothing_also_where_a_plugin_loaded_first_has_replaced_functions(pytester):
+    pytester.makeini(INI)
+    wrong = 'class TestK:\n    pytestmark = "slow"\n\n    def test_1(self):\n        pass\n'
+    pytester.makepyfile(replaced=REPLACED, test_m=module(functions("test_a"), wrong, asks=""))
+
+    result = pytester.runpytest_subprocess("-p", "replaced", "test_m.py::test_a", timeout=60)
+    assert result.ret == pytest.ExitCode.OK
+    result.assert_outcomes(passed=1)
 
 
 #: What the class of SUITE has for its object: pytest looks in the module by the name of the class, and the module has no Suite;
