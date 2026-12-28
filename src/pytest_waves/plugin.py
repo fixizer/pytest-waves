@@ -43,7 +43,9 @@ A hook can change the tests after pytest-waves has put them in order (open
 item 28).  A test whose wave is not known then, or that is not in a place of
 its group, ends the run with a configuration error, from the process that
 finds it: a worker hands it to the controller.  From the run loop on, a test
-is known by its object and not by its node id, and so are its reports.
+is known by its object and not by its node id, and so are its reports.  A
+plugin can also start the tests in an order of its own: in a sequential run,
+one that starts out of the order of the waves ends the run the same way.
 """
 from __future__ import annotations
 
@@ -51,17 +53,19 @@ import os
 import re
 import sys
 from collections import Counter
-from collections.abc import Generator, Iterable, Iterator, Sequence
+from collections.abc import Generator, Iterable, Iterator, Mapping, MappingView, Sequence, Set
 from copy import deepcopy
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 import pytest
+# Not pytest.exit.Exception and pytest.xfail.Exception: a plugin can put its own functions there, as pytest-robotframework does with xfail.
+from _pytest.outcomes import Exit, XFailed
 from _pytest.runner import collect_one_node
 
 from pytest_waves.channel import Channel, Verdict
-from pytest_waves.classify import Classification, Group, classify, collectors_of_groups, moved, title, unknown
+from pytest_waves.classify import Classification, Group, classify, collectors_of_groups, moved, out_of_order, title, unknown
 from pytest_waves.scheduler import WaveScheduling
 from pytest_waves.state import Failures, WaveState
 
@@ -152,14 +156,23 @@ class _Run:
         #: The skip of each test that this process skipped when it was last set up, with its cause, for the setup report.
         self._skips: dict[str, dict[str, object]] = {}
         #: The note of each test of the run by its id(), since a hook can give it another node id, and before 9.2 pytest hashes a test
-        #: by its node id: the test itself, so that no later one has its id() once a hook has taken it out of the run; the node id
-        #: under which it was classified; and the group of each test of its collection, in the order in which they were put then.
-        self._tests: dict[int, tuple[pytest.Item, str, list[Group]]] = {}
-        #: Those groups of the last collection that had a test with this node id, for a test that has no note (_note).
-        self._orders: dict[str, list[Group]] = {}
+        #: by its node id: the test itself, so that no later one has its id() once a hook has taken it out of the run, and the node id
+        #: under which it was classified.
+        self._tests: dict[int, tuple[pytest.Item, str]] = {}
+        #: For each collection of the session, the groups of its tests in the order in which they were put then (compare).
+        self._orders: list[list[Group]] = []
         #: Whether a run loop has begun since the last collection, and whether the tests were compared when the first one started
         #: since then (compare).
         self._begun = self._compared = False
+        #: The tests that have run in this process, with None for what is no test of the run, and those that have started since the
+        #: collection, which are waited for also once a hook has taken them out of the session (_in_order).
+        self._over: set[str | None] = {None}
+        self._started: dict[str, None] = {}
+        #: Whether pytest is collecting the tests of the run (pytest_collection).  The session while its tests have to start in the order
+        #: of the waves, and the place among the waves of the last one of which a test has started since the collection (_in_order).
+        self._collects = False
+        self._ordered: pytest.Session | None = None
+        self._latest = 0
         #: The test that this process runs, the innermost where a plugin runs one inside another.
         self.running: pytest.Item | None = None
         #: The hooks that are to be outside of all others.  They are registered once the collection is over.
@@ -181,18 +194,21 @@ class _Run:
         module's DoctestModule has the module's node id.  The wrapper is
         trylast, so it resumes before the plain wrapper of --lf, which drops
         tests from a module's report, in place: a copy keeps them.  What a
-        hook gives a report in place of a list, as an iterator, can be read
-        only once, and pytest reads it after this: it is made a list first (open
-        item 28).
+        hook gives a report in place of a list can be such that it can be read
+        only once, as an iterator or a progress bar over one, and pytest reads
+        it after this: it is read into a list first, and pytest gets an
+        iterator again in place of one (open item 28).
         """
         own, self._collection.own = self._collection.own, isinstance(collector, pytest.Session)
         try:
             report = yield
-            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read
-                report.result = list(report.result)
+            children = report.result
+            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read
+                children = list(children)
+                report.result = iter(children) if isinstance(report.result, Iterator) else children
         finally:
             self._collection.own = own
-        self._collection.add(collector, report.result)
+        self._collection.add(collector, children)
         if isinstance(collector, pytest.File):
             self._collection.files.append(collector)
         return report
@@ -203,7 +219,9 @@ class _Run:
         pytest makes no report where the collection ends with an exception
         such as SystemExit, but another plugin can make one that the wrapper
         above does not see.  So the check does not collect the collector
-        again.  Among the files (open item 25) it does not count yet.
+        again, except after an exception with which pytest ends the run
+        (_Collection.children).  Among the files (open item 25) it does not
+        count yet.
         """
         self._collection.add(collector, [])
 
@@ -215,6 +233,15 @@ class _Run:
         nothing.
         """
         self._collection.tests.extend(item for item in items if isinstance(item, pytest.Item))
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_collection(self) -> Generator[None, object, object]:
+        """Note that pytest collects the tests of the run: what the session collects later, it collects for a plugin (_in_order)."""
+        before, self._collects = self._collects, True
+        try:
+            return (yield)
+        finally:
+            self._collects = before
 
     @pytest.hookimpl(wrapper=True)
     def pytest_collection_modifyitems(self) -> Generator[None, None, None]:
@@ -297,9 +324,11 @@ class _Run:
                 session.items = list(session.items)
             _put_in_order(session.items, self.classification)
             self._begun = self._compared = False
-            order = [self.classification.groups[item.nodeid] for item in session.items]
-            self._tests.update((id(item), (item, item.nodeid, order)) for item in session.items)
-            self._orders.update((item.nodeid, order) for item in session.items)
+            self._ordered = session if self.worker is None and self._collects else None
+            self._latest = 0
+            self._started = {}
+            self._orders.append([self.classification.groups[item.nodeid] for item in session.items])
+            self._tests.update((id(item), (item, item.nodeid)) for item in session.items)
             if not session.config.pluginmanager.is_registered(self._around):  # a session can end its collection more than once
                 session.config.pluginmanager.register(self._around)
 
@@ -323,21 +352,29 @@ class _Run:
         group had.  From then on (``begun``) it is known by its object: a run
         loop of a plugin's own can give each test another node id right
         before it starts it, as pytest-loop does.  Where a plugin has the
-        session collect more than once, the tests of each collection have to
-        come in the order of that one, and a run loop begins anew after each.
+        session collect more than once, it is the order of one of the
+        collections: tests of an earlier one that a hook puts beside those of
+        the last have no place, unless one of the collections has a place for
+        all of the tests.  A run loop begins anew after each.
         """
         if self.classification is None:
             return
         groups = self.classification.groups
         begun = begun or self._begun  # a plugin can begin the run loop once more
         notes = [self._note(item) for item in items]
-        for item, test, _ in notes:
+        for item, test in notes:
             if test not in groups or not begun and item.nodeid not in groups:
                 self._end(unknown(item.nodeid), config)
-        orders = {id(order): iter(order) for _, _, order in notes}
-        for item, test, order in notes:
-            if not begun and groups[item.nodeid] != groups[test] or groups[test] not in orders[id(order)]:  # "in" goes on there
-                self._end(moved(item.nodeid), config)
+
+        def misplaced(order: list[Group]) -> str | None:
+            rest = iter(order)
+            for item, test in notes:
+                if not begun and groups[item.nodeid] != groups[test] or groups[test] not in rest:  # "in" goes on there
+                    return item.nodeid
+            return None
+
+        if all(map(misplaced, reversed(self._orders))):
+            self._end(moved(misplaced(self._orders[-1])), config)
         self._tests.update((id(note[0]), note) for note in notes)  # one that a hook put in the place of another has none yet
         if not begun:
             self._begun = True
@@ -359,9 +396,64 @@ class _Run:
             self._tests[id(item)] = self._note(item)
 
     def start(self, item: pytest.Item) -> None:
-        """End the run at the start of a test that was not classified."""
+        """End the run at the start of a test that was not classified, or that is out of the order of the waves."""
         if id(item) not in self._tests:
             self._end(unknown(item.nodeid), item.config)
+        self._in_order(item.nodeid, self._test_of(item))
+
+    def _in_order(self, nodeid: str, test: str | None) -> None:
+        """End a sequential run at the start of a test that is out of the order of the waves (open item 28).
+
+        The tests are in that order when the run loop begins (compare), but a
+        plugin can have a run loop of its own, and a hook can move them while
+        they run.  When the first test of a wave starts, no test of an
+        earlier wave may be left in the session or be under way, and after
+        that none may start.  One that a hook has taken out of the session
+        before it started is not waited for.  A test that has run can start
+        again at any time: a plugin can run a failed one once more, or run
+        them all again.  In a parallel run the scheduler gives out the tests.
+        And once a plugin has the session collect while the tests run, nothing
+        is looked at until the tests of the run are collected anew: the runner
+        of buildkite-test-collector collects whole files for the tests that it
+        was given, and runs only these.
+        """
+        if self._ordered is None or test in self._over:
+            return
+        waves, wave = self.classification.waves, self._wave(test)
+        place = waves.index(wave)
+        if place < self._latest:
+            raise out_of_order(nodeid, wave, waves[self._latest], late=True)
+        if place > self._latest:
+            for left in (*self._started, *map(self._test_of, self._ordered.items)):
+                if left not in self._over and waves.index(self._wave(left)) < place:
+                    raise out_of_order(nodeid, wave, self._wave(left), late=False)
+            self._latest = place
+        self._started[test] = None
+
+    def _made(self, report: pytest.TestReport, item: pytest.Item, call: pytest.CallInfo[None]) -> None:
+        """Take a report that pytest makes of a test, for the order of the waves.
+
+        A plugin can run a test without pytest_runtest_protocol, as
+        pytest-asyncio-concurrent does with its tests, after all others.  The
+        first report of its setup or its call says that such a test has
+        started, unless the setup was skipped or ended with pytest.xfail, as
+        with the mark skip or xfail(run=False): then its body does not run.
+        And a test has run when the report of its teardown is made: a plugin
+        can log none, or run another test before pytest_runtest_protocol is
+        over.
+        """
+        test = self._test_of(item)
+        if report.when == "teardown":
+            self._over.add(test)
+        elif test != self._current():
+            # pytest makes the report of an xfail one of a skip in a wrapper that resumes after this one.
+            skipped = report.skipped or call.excinfo and isinstance(call.excinfo.value, XFailed)
+            if report.when != "setup" or not skipped:
+                self._in_order(item.nodeid, test)
+
+    def finish(self, item: pytest.Item) -> None:
+        """Take note that a test has run in this process, or was skipped."""
+        self._over.add(self._test_of(item))
 
     def _end(self, error: pytest.UsageError, config: pytest.Config) -> NoReturn:
         """End the run with a configuration error once the collection is over.
@@ -374,8 +466,7 @@ class _Run:
             config.workeroutput[_ERROR] = str(error)
         raise error
 
-    @pytest.hookimpl(tryfirst=True)
-    def pytest_runtest_protocol(self, item: pytest.Item, nextitem: pytest.Item | None) -> bool | None:
+    def leave_out(self, item: pytest.Item, nextitem: pytest.Item | None) -> bool | None:
         """In a worker, leave out a test released without a next item before its wave had a verdict.
 
         A worker runs a test only once it has received the item after it, or
@@ -397,18 +488,18 @@ class _Run:
     def pytest_runtest_setup(self, item: pytest.Item) -> None:
         """Skip a test of a blocked wave, or of a stopped group, before any of its fixtures are set up.
 
-        In a sequential run the tests are in wave order, so the waves before
-        this one have finished, and the wave state gives the verdict.  A
-        worker reads it from the channel.  If the verdict is not there, the
-        test has a next item (see pytest_runtest_protocol): something is
-        broken, and the test is reported as an error instead of being run.
-        Only then comes the stop of the group, so that it hides neither that
-        error nor the reason of a block.  It does not reach a test that has
-        failed itself, which is none of the remaining tests of the group: a
-        plugin can run it once more and say so in no report, as the runner of
-        buildkite-test-collector does.  A test that was skipped has not
-        failed itself, also where a fixture of its module then fails in its
-        teardown.
+        In a sequential run the tests start in wave order, so the waves
+        before this one have finished, but for the limits of open item 28,
+        and the wave state gives the verdict.  A worker reads it from the
+        channel.  If the verdict is not there, the test has a next item (see
+        leave_out): something is broken, and the test is reported as an error
+        instead of being run.  Only then comes the stop of the group, so that
+        it hides neither that error nor the reason of a block.  It does not
+        reach a test that has failed itself, which is none of the remaining
+        tests of the group: a plugin can run it once more and say so in no
+        report, as the runner of buildkite-test-collector does.  A test that
+        was skipped has not failed itself, also where a fixture of its module
+        then fails in its teardown.
 
         A skip is noted with its cause, for the setup report (_put_attribute):
         the wave that caused the block, as the reason names it, or the first
@@ -441,7 +532,9 @@ class _Run:
             pytest.skip(f"{title(group)} {group.key!r} is stopped: {failed} failed")
 
     @pytest.hookimpl(wrapper=True, trylast=True)
-    def pytest_runtest_makereport(self, item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    def pytest_runtest_makereport(
+        self, item: pytest.Item, call: pytest.CallInfo[None]
+    ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
         """Put the attribute waves on each report of a test that pytest-waves classified (open item 19).
 
         It holds the wave and the group of the test and, on the setup report
@@ -464,6 +557,7 @@ class _Run:
         """
         report = yield
         self._put_attribute(report, self._test_of(item))
+        self._made(report, item, call)
         return report
 
     def complete(self, report: pytest.TestReport) -> None:
@@ -502,27 +596,40 @@ class _Run:
         failure in the groups it runs.  The controller of a parallel run gets
         the reports of the workers here as well, but it has no classification
         of its own and does nothing with them.
+
+        A test that is not in pytest_runtest_protocol has run once a plugin
+        logs its call or its teardown, or a setup that did not pass.  That it
+        starts here the report does not say, since a plugin can make one
+        itself: of a test that it leaves out, or with a result that it has
+        kept.
         """
         test = self._test(report.nodeid, made=hasattr(report, "waves"))
         if test is not None:
-            itself = self.running is not None and self._test_of(self.running) == test and test not in self._skips
+            running = self._current()
+            itself = test == running and test not in self._skips
             self._failures.add(self.classification.groups[test], test, report, id(self.running) if itself else None)
+            if test != running and (report.when != "setup" or not report.passed):
+                self._over.add(test)
 
-    def _note(self, item: pytest.Item) -> tuple[pytest.Item, str, list[Group]]:
+    def _note(self, item: pytest.Item) -> tuple[pytest.Item, str]:
         """The note of a test (_tests), or the one that it gets if it has none.
 
         A test that a hook has put into the run since the last collection, in
         the place of another or as a copy of it, goes by the node id that it
         has, also where a plugin has the session collect more than once.
         """
-        return self._tests.get(id(item)) or (item, item.nodeid, self._orders.get(item.nodeid, []))
+        return self._tests.get(id(item)) or (item, item.nodeid)
 
     def _test_of(self, item: pytest.Item) -> str | None:
         """The node id under which this test was classified, whatever its node id is now, or None if it was not."""
         if self.classification is None:
             return None
-        _, test, _ = self._note(item)
+        _, test = self._note(item)
         return test if test in self.classification.groups else None
+
+    def _current(self) -> str | None:
+        """The node id under which the test in pytest_runtest_protocol was classified, the innermost, or None if there is none."""
+        return None if self.running is None else self._test_of(self.running)
 
     def _test(self, nodeid: str, *, made: bool = False) -> str | None:
         """The test of a start or of a report with this node id, as it was classified, or None for what is of no test.
@@ -574,24 +681,35 @@ class _Around:
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_protocol(self, item: pytest.Item) -> Generator[None, object, object]:
-        """Keep the test that runs, for the reports of it: a plugin can give it another node id, or run a test inside another."""
+        """Keep the test that runs, for the reports of it: a plugin can give it another node id, or run a test inside another.
+
+        A test has run when this is over, also where a plugin runs it in a way
+        of its own and pytest makes no report of it, but not where it ends
+        with an exception: _Run.start has refused the test, or it did not come
+        to its end.
+        """
         run = self._run
         run.before(item)
         around, run.running = run.running, item
         try:
-            return (yield)
+            result = yield
+            run.finish(item)
+            return result
         finally:
             run.running = around
 
     @pytest.hookimpl(specname="pytest_runtest_protocol", tryfirst=True)
-    def pytest_runtest_protocol_start(self, item: pytest.Item) -> None:
-        """End the run at a new test, before any other hook can run it (_Run.start).
+    def pytest_runtest_protocol_start(self, item: pytest.Item, nextitem: pytest.Item | None) -> bool | None:
+        """End the run at a test that is new or out of the order of the waves, and leave out one that waits when the run is stopped.
 
-        That is not in the wrapper: a plugin can enter the wrappers alone, with
-        an object that is no test and never starts.  pytest-asyncio-concurrent
-        does so with one that stands for the tests that it runs together.
+        Both (_Run.start, leave_out) come before any other hook can run the
+        test.  They are not in the wrapper: a plugin can enter the wrappers
+        alone, with an object that is no test and never starts.
+        pytest-asyncio-concurrent does so with one that stands for the tests
+        that it runs together.
         """
         self._run.start(item)
+        return self._run.leave_out(item, nextitem)
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> Generator[None, object, object]:
@@ -976,7 +1094,10 @@ class _Collection:
         stays failed: its failed report counts as one, with no children, so
         this is asked first, and whenever the check reaches it again, at a
         later end of the collection or in a later collection of the session,
-        the error comes again, without collecting it again.
+        the error comes again, without collecting it again.  Where a hook ends
+        the run in a way of its own, as with a UsageError, the collector has no
+        report, so a plugin that has the session collect once more all the
+        same, as --looponfail of pytest-xdist does, gets that end again.
 
         A hook can make a collector anew in each report of one in it, as a
         module in that of its class.  pytest has not come to it, and the check
@@ -992,7 +1113,12 @@ class _Collection:
                 self._apart.add(_in_file(collector))
             try:
                 report = collect_one_node(collector)
-            except SystemExit as error:  # pytest makes no report of it
+            except (KeyboardInterrupt, Exit, pytest.UsageError, pytest.Session.Failed):
+                self._children.pop(id(collector), None)
+                raise  # pytest ends the run with it in a way of its own
+            except BaseException as error:  # pytest makes no report of it, and would end the run with an internal error
+                if id(collector) not in self._children:  # it came before pytest_collectstart of pytest-waves
+                    self.add(collector, [])
                 text = pytest.ExceptionInfo.from_exception(error).exconly()
                 report = pytest.CollectReport(collector.nodeid, "failed", text, [])
             if report.failed:
@@ -1372,7 +1498,9 @@ def _stop_after_collection_errors(session: pytest.Session) -> None:
     list once.  When a plugin makes a worker send its list again, the
     scheduler calls this again after tests have been sent, and it takes a
     test that has failed by then for a collection error and ends the run
-    (an accepted limit, open item 26).
+    (an accepted limit, open item 26).  And a failed report of its own that
+    a plugin has logged by then counts as well, and stops the run (a limit,
+    open item 28).
     """
     errors = session.testsfailed
     if not errors:

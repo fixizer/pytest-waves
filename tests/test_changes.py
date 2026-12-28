@@ -9,7 +9,9 @@ error when the wave of a test is not known or a test is not in a place of its
 group.  The tests are compared when the run loop begins, and once more when
 the first test after each collection starts, since a run loop of a plugin's
 own can come before or after that of pytest-waves.  A new test that comes
-later is an error when it starts.
+later is an error when it starts.  In a sequential run, so is a test that
+starts out of the order of the waves, as in a run loop with an order of its
+own.
 
 From the run loop on, a test is known by its object, whatever its node id is.
 So a hook or a fixture that gives a test another node id while it runs, as
@@ -21,9 +23,11 @@ the controller.  Once a worker has ended with it, no report of the worker
 reaches the controller any more, so what ran is also read from the files that
 the tests leave.
 
-The projects here change a node id before pytest sets a test up, and give it
-back once pytest has torn it down: pytest 9.0 finds a test by the hash of its
-node id in between.
+The hooks here that change a node id for good, or until the end of the test,
+do so before pytest sets the test up, and give it back only once pytest has
+torn it down: pytest 9.0 finds a test by the hash of its node id when it sets
+it up and when it tears it down.  In between, a fixture can change the node id
+and give it back.
 """
 from __future__ import annotations
 
@@ -33,6 +37,18 @@ import textwrap
 import pytest
 
 BOTH = pytest.mark.parametrize("run", ["sequential", "parallel"], indirect=True)
+
+
+@pytest.fixture(autouse=True)
+def every_hook_was_called(pytester):
+    """Each hook of the conftest file of a project (``project``) was called: without its hook, many tests here would pass."""
+    yield
+    written = {name for path in pytester.path.rglob("conftest.py") for name in re.findall(CALLED, path.read_text(encoding="utf-8"))}
+    assert {name for name in written if not (pytester.path / f"{name}.called").exists()} == set()
+
+
+#: The first line of each hook of a conftest file (``project``).  The file that it leaves has the name of the function.
+CALLED = r'pathlib\.Path\("(\w+)\.called"\)'
 
 #: Where a hook changes the tests: the arguments of the run, and the order of the hook among those of pytest_collection_finish.
 #: pytest-waves puts the tests in order in a hook that comes before both.  A worker of pytest-xdist sends its list of tests to the
@@ -57,12 +73,14 @@ TESTS = {A1: "setup", A2: "setup", B1: "main", B2: "main", C1: "main", C2: "main
 HELPERS = '''
 import contextlib
 import copy
+import functools
 import gc
 import os
 import pathlib
+import weakref
 
 import pytest
-from _pytest.runner import runtestprotocol
+from _pytest.runner import SetupState, runtestprotocol
 
 
 def put(node, nodeid):
@@ -164,6 +182,9 @@ def project(pytester, conftest: str, *, fails: str = "", stops: bool = False, be
     functions = re.findall(r"^def (\w+)", conftest, flags=re.MULTILINE)
     assert sorted(set(functions)) == sorted(functions)
     pytester.makeini("[pytest]\nwaves = setup main late\nwaves_default = main\n")
+    # Each hook leaves a file (every_hook_was_called), but for that of LIKE_3_8_0, which is called only where its rule is broken.
+    called = r'\1    pathlib.Path("\2.called").touch()\n'
+    conftest = re.sub(r"^(def (pytest_(?!testnodedown)\w+)\(.*\):\n)", called, conftest, flags=re.MULTILINE)
     files = {
         "conftest": HELPERS + conftest,
         "test_a": module("test_a1", "test_a2", wave="setup", fails=fails, stops=stops),
@@ -198,7 +219,8 @@ def unknown(nodeid: str) -> str:
     return (
         f"ERROR: {nodeid}: a hook put this test into the run, or gave it this node id, after pytest-waves had read the tests "
         "at the end of the collection, so its wave is not known. Do it in pytest_collection_modifyitems instead; with anyio, "
-        "put its marker in the test file or set anyio_mode = auto"
+        "put its marker in the test file or set anyio_mode = auto; with a plugin that collects while the tests run, as "
+        "pytest-cleanslate does, run without waves (--no-waves)"
     )
 
 
@@ -206,9 +228,28 @@ def moved(nodeid: str) -> str:
     """The error for a test that is not in a place of its group."""
     return (
         f"ERROR: {nodeid}: this test is not in a place of its group: after pytest-waves had put the tests in order at the end "
-        "of the collection, a hook moved a test, put one in once more, or gave one the node id of a test of another group. So "
-        "the waves and the groups would not run in their order. Do it in pytest_collection_modifyitems instead"
+        "of the collection, a hook moved a test, put one in once more or one of an earlier collection, or gave one the node id "
+        "of a test of another group. So the waves and the groups would not run in their order. Do it in "
+        "pytest_collection_modifyitems instead"
     )
+
+
+def out_of_order(nodeid: str, when: str) -> str:
+    """The error for a test that starts at a moment that the order of the waves does not allow."""
+    return (
+        f"ERROR: {nodeid}: this test of wave {TESTS[nodeid]!r} starts {when}: a plugin or a hook runs the tests in an order of its "
+        "own, so the waves do not hold. Run without it, or without waves (--no-waves)"
+    )
+
+
+def early(nodeid: str, wave: str) -> str:
+    """The error for a test that starts while tests of this earlier wave have not run."""
+    return out_of_order(nodeid, f"while tests of wave {wave!r} have not run yet")
+
+
+def behind(nodeid: str, wave: str) -> str:
+    """The error for a test that starts once a test of this later wave has started."""
+    return out_of_order(nodeid, f"after a test of wave {wave!r}")
 
 
 def assert_error(pytester, result, error: str, *passed: str) -> None:
@@ -460,6 +501,17 @@ def test_test_that_a_plugin_starts_before_the_run_loop_hides_no_node_id(pytester
     assert_error(pytester, run(), unknown(nodeid), A1)
 
 
+@BOTH
+@pytest.mark.parametrize("options", ["wrapper=True", "tryfirst=True"], ids=["a wrapper", "a tryfirst hook"])
+def test_node_id_that_changes_before_the_run_loop_begins_is_an_error(pytester, run, options):
+    # Of the hooks of pytest_runtestloop, these come before that of pytest-waves.  The session of the controller has no tests.
+    body = 'if session.items:\n    put(session.items[-1], "test_d.py::test_d[x]")'
+    after = "\nreturn (yield)" if options == "wrapper=True" else ""
+    project(pytester, hook("pytest_runtestloop(session)", body + after, options))
+
+    assert_error(pytester, run(), unknown("test_d.py::test_d[x]"))
+
+
 def test_run_loop_that_gives_each_test_another_node_id_before_it_starts_it_is_no_error(pytester, run):
     loop = '''
 
@@ -522,10 +574,12 @@ def test_test_that_comes_later_is_an_error_when_it_starts(pytester, run, change,
 def test_test_that_comes_later_is_not_taken_for_one_that_is_gone(pytester, run):
     # A test is known by its object, so a test that is gone must not make way for another object at its place in the memory.
     # This hook takes one out that nothing but pytest-waves keeps, since it came after the collection, and looks for that.
+    # Whether another one would get its place is chance, so the hook also writes down whether the test is still there.
     change = """
-gone, parent, function = id(items[-1]), items[-1].parent, items[-1].obj
+gone, parent, function, kept = id(items[-1]), items[-1].parent, items[-1].obj, weakref.ref(items[-1])
 del items[-1]
 gc.collect()
+pathlib.Path("kept.txt").write_text(str(kept() is not None))
 new = []
 while len(new) < 1000 and (not new or id(new[-1]) != gone):
     new.append(pytest.Function.from_parent(parent, name="test_new", callobj=function))
@@ -534,6 +588,7 @@ items.append(new[-1])
     project(pytester, at_the_end("items[-1] = another(items[-1])") + at_the_first_teardown(change))
 
     assert_error(pytester, run(), unknown("test_d.py::test_new"), *list(TESTS)[:-1])
+    assert (pytester.path / "kept.txt").read_text() == "True"
 
 
 def own_test(when: str) -> str:
@@ -621,6 +676,643 @@ def test_test_of_its_own_that_a_plugin_runs_with_pytest_waves_turned_off_is_no_e
     assert_passed(pytester, run("--no-waves"), *TESTS, "test_a.py::test_own")
 
 
+# --------------------------------------------------------------------------------------------- an order of a plugin's own
+
+
+COLLECTS_NOTHING = hook("pytest_collection(session)", "return True", "tryfirst=True")
+
+
+def runs(order: str) -> str:
+    """A run loop that leaves the tests of the session, ``items``, in their places and runs them in this order."""
+    return hook("pytest_runtestloop(session)", f"""
+    items = session.items
+    for item in {order}:
+        item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+    return True
+    """)
+
+
+@pytest.mark.parametrize(
+    "order, error, passed",
+    [
+        ("reversed(items)", early(D, "setup"), []),
+        ("[items[0], items[2]]", early(B1, "setup"), [A1]),
+        ("[*items[:3], items[-1]]", early(D, "main"), [A1, A2, B1]),
+    ],
+    ids=["the last wave first", "the next wave too early", "the last wave too early"],
+)
+def test_test_that_a_run_loop_starts_before_an_earlier_wave_is_over_ends_the_run(pytester, run, order, error, passed):
+    # As pytest-asyncio-cooperative does, which runs its async tests before all others.
+    project(pytester, runs(order))
+
+    assert_error(pytester, run(), error, *passed)
+
+
+@pytest.mark.parametrize("goes_on", [False, True], ids=["that blocks the next one", "that blocks none"])
+def test_order_of_a_run_loop_is_an_error_after_a_failure_of_the_earlier_wave_as_well(pytester, run, goes_on):
+    project(pytester, runs("[items[0], items[2]]"), fails="test_a1")
+    if goes_on:
+        with (pytester.path / "tox.ini").open("a", encoding="utf-8") as settings:
+            settings.write("\nwaves_continue_on_failure = setup\n")
+
+    result = run()
+    assert (result.ret, result.errors, result.outcomes) == (pytest.ExitCode.USAGE_ERROR, [early(B1, "setup")], {A1: "failed"})
+
+
+def test_test_of_an_earlier_wave_that_starts_after_one_of_a_later_wave_ends_the_run(pytester, run):
+    loop = """
+    items, session.items = session.items, []
+    for item in [*items[:5], items[6], items[5]]:
+        item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+    return True
+    """
+    project(pytester, hook("pytest_runtestloop(session)", loop))
+
+    # Nothing waits for a test that is not in the session any more, so test_d can start.  Then test_c2 comes too late.
+    assert_error(pytester, run(), behind(C2, "late"), A1, A2, B1, B2, C1, D)
+
+
+def test_test_that_a_hook_puts_back_into_the_run_is_waited_for_when_the_next_wave_begins(pytester, run):
+    takes_out = hook("pytest_runtestloop(session)", "session.kept = session.items.pop(1)", "tryfirst=True")
+    puts_back = hook("pytest_runtest_teardown(item)", "if item.name == 'test_b1':\n    item.session.items.append(item.session.kept)")
+    project(pytester, takes_out + puts_back)
+
+    # test_a2 is not in the session when the wave main begins, and is once more when its first test is over.
+    assert_error(pytester, run(), early(D, "setup"), A1, B1, B2, C1, C2)
+
+
+def test_order_that_a_hook_changes_while_the_tests_run_ends_the_run(pytester, run):
+    project(pytester, at_the_first_teardown("items[2:] = reversed(items[2:])"))
+
+    # pytest goes through the list that the hook changes, and comes to test_d after the first two.
+    assert_error(pytester, run(), early(D, "main"), A1, A2)
+
+
+@pytest.mark.parametrize(
+    "order",
+    ["[items[index] for index in (1, 0, 5, 2, 4, 3, 6)]", "(items.pop(0) for _ in [*items])"],
+    ids=["another one inside each wave", "each test taken out of the session when it starts"],
+)
+def test_order_of_a_run_loop_that_keeps_to_the_waves_is_no_error(pytester, run, order):
+    project(pytester, runs(order))
+
+    assert_passed(pytester, run(), *TESTS)
+
+
+def test_order_of_a_run_loop_with_pytest_waves_turned_off_is_no_error(pytester, run):
+    project(pytester, runs("reversed(items)"))
+
+    assert_passed(pytester, run("--no-waves"), *TESTS)
+
+
+#: A hook that has test_b1 run inside the protocol of test_a2, the last test of its wave, and the tests that have run by then: before
+#: pytest-waves sees the start of that one, after its start, also once it is taken out of the run, once it is torn down and not
+#: reported, and when it is over.
+INSIDE = "if item.name == 'test_a2':\n    run_inside(named(item.session, 'test_b1'))"
+RUNS_INSIDE = {
+    "before it starts": (hook("pytest_runtest_protocol(item)", f"{INSIDE}\nreturn (yield)", "wrapper=True"), [A1]),
+    "once it has started": (hook("pytest_runtest_protocol(item)", INSIDE), [A1]),
+    "once it is taken out of the run": (
+        hook("pytest_runtest_protocol(item)", f"if item.name == 'test_a2':\n    item.session.items.remove(item)\n{INSIDE}"), [A1]
+    ),
+    "before its last report": (
+        hook("pytest_runtest_makereport(item, call)", f"if call.when == 'teardown':\n{textwrap.indent(INSIDE, '    ')}"), [A1, A2]
+    ),
+    "once it is over": (hook("pytest_runtest_protocol(item)", f"result = yield\n{INSIDE}\nreturn result", "wrapper=True"), list(TESTS)),
+}
+
+
+#: Runs a test inside another one: what pytest has set up for that one stays as it is.
+INSIDE_ANOTHER = '''
+
+def run_inside(test):
+    session = test.session
+    outer, session._setupstate = session._setupstate, SetupState()
+    try:
+        {way}
+    finally:
+        session._setupstate = outer
+'''
+
+
+@pytest.mark.parametrize(
+    "way", ["test.ihook.pytest_runtest_protocol(item=test, nextitem=None)", "runtestprotocol(test, nextitem=None)"],
+    ids=["with the hook", "without the hook"],
+)
+@pytest.mark.parametrize("when", list(RUNS_INSIDE))
+def test_test_of_the_next_wave_that_a_plugin_runs_inside_another_is_early_until_that_one_is_over(pytester, run, when, way):
+    conftest, passed = RUNS_INSIDE[when]
+    project(pytester, INSIDE_ANOTHER.format(way=way) + conftest)
+
+    if when == "once it is over":
+        result = run()
+        assert (result.ret, result.errors) == (pytest.ExitCode.OK, [])
+        assert result.outcomes == {**dict.fromkeys(passed, "passed"), B1: "passed, passed"}
+    else:
+        assert_error(pytester, run(), early(B1, "setup"), *passed)
+
+
+def test_test_that_a_hook_takes_out_of_the_run_is_not_waited_for(pytester, run):
+    project(pytester, at_the_first_teardown("del items[4:6]"))
+
+    result = run()
+    left = [nodeid for nodeid in TESTS if nodeid not in (C1, C2)]
+    assert (result.ret, result.outcomes) == (pytest.ExitCode.OK, dict.fromkeys(left, "passed")), result.errors
+
+
+@pytest.mark.parametrize(
+    "order, error", [("session.items", None), ("reversed(session.items)", early(B2, "setup"))], ids=["in it", "out of it"]
+)
+def test_order_of_the_waves_begins_anew_when_the_tests_of_the_run_are_collected_anew(pytester, run, order, error):
+    loop = f"""
+    for paths in ["test_d.py"], ["test_a.py", "test_b.py"]:
+        session.config.args = paths
+        session.config.hook.pytest_collection(session=session)
+        for item in {order}:
+            item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+    return True
+    """
+    project(pytester, hook("pytest_runtestloop(session)", loop))
+
+    result = run("test_d.py")
+    if error is not None:
+        assert_error(pytester, result, error, D)
+    else:
+        assert (result.ret, result.outcomes) == (pytest.ExitCode.OK, dict.fromkeys([D, A1, A2, B1, B2], "passed")), result.errors
+
+
+def test_order_of_the_waves_holds_for_the_run_also_where_a_plugin_has_had_the_session_collect_before(pytester, run):
+    project(pytester, hook("pytest_sessionstart(session)", "session.perform_collect()") + runs("reversed(items)"))
+
+    assert_error(pytester, run(), early(D, "setup"))
+
+
+#: What comes before a plugin has the session collect while the tests run: a conftest hook, and the beginning of the run loop.
+BEFORE = {
+    "after a collection of the run": ("", ""),
+    "in place of it": (COLLECTS_NOTHING, ""),
+    "after one of the run that failed": ("", """
+    session.config.args = ["gone.py"]
+    with contextlib.suppress(pytest.UsageError):
+        session.config.hook.pytest_collection(session=session)
+    """),
+}
+
+
+@pytest.mark.parametrize("before", list(BEFORE))
+def test_tests_that_a_plugin_has_the_session_collect_while_the_tests_run_start_in_its_order(pytester, run, before):
+    collection, begins = BEFORE[before]
+    loop = f"""{begins}
+    known = {{}}
+    for batch in {[[A1, B1], [D], [A2, C1]]}:
+        paths = [nodeid.split("::")[0] for nodeid in batch if nodeid not in known]
+        known.update((item.nodeid, item) for item in session.perform_collect(paths))
+        for nodeid in batch:
+            known[nodeid].config.hook.pytest_runtest_protocol(item=known[nodeid], nextitem=None)
+    return True
+    """
+    project(pytester, collection + hook("pytest_runtestloop(session)", loop))
+
+    # The runner of buildkite-test-collector does so: it is given some tests of a few files at a time, and collects these files.
+    result = run()
+    assert (result.ret, result.outcomes) == (pytest.ExitCode.OK, dict.fromkeys([A1, B1, D, A2, C1], "passed")), result.errors
+
+
+def test_test_that_has_run_can_start_again_after_a_later_collection_of_the_run(pytester, run):
+    loop = """
+    run = []
+    for paths in ["test_d.py"], ["test_a.py", "test_b.py"]:
+        session.config.args = paths
+        session.config.hook.pytest_collection(session=session)
+        for item in [*run, *session.items]:
+            item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+        run += session.items
+    return True
+    """
+    project(pytester, hook("pytest_runtestloop(session)", loop))
+
+    result = run("test_d.py")
+    assert (result.ret, result.errors) == (pytest.ExitCode.OK, [])
+    assert result.outcomes == {D: "passed, passed", **dict.fromkeys([A1, A2, B1, B2], "passed")}
+
+
+def test_test_that_did_not_come_to_its_end_is_not_waited_for_after_a_later_collection_of_the_run(pytester, run):
+    loop = """
+    for path in "test_a.py", "test_b.py":
+        session.config.args = [path]
+        session.config.hook.pytest_collection(session=session)
+        for item in session.items:
+            with contextlib.suppress(RuntimeError):
+                item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+    return True
+    """
+    breaks = hook("pytest_runtest_protocol(item)", "if item.name == 'test_a1':\n    raise RuntimeError('a hook fails')")
+    project(pytester, hook("pytest_runtestloop(session)", loop) + breaks)
+
+    result = run("test_d.py")
+    assert (result.ret, result.outcomes) == (pytest.ExitCode.OK, dict.fromkeys([A2, B1, B2], "passed")), result.errors
+
+
+def test_test_that_did_not_come_to_its_end_has_not_run(pytester, run):
+    loop = """
+    for item in session.items:
+        with contextlib.suppress(RuntimeError):
+            item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+    return True
+    """
+    breaks = hook("pytest_runtest_protocol(item)", "if item.name == 'test_a1':\n    raise RuntimeError('a hook fails')")
+    project(pytester, hook("pytest_runtestloop(session)", loop) + breaks)
+
+    assert_error(pytester, run(), early(B1, "setup"), A2)
+
+
+def test_copies_of_the_tests_can_run_once_all_others_have_run(pytester, run):
+    # pytest-rerun-all does so, with pytest 9.2: tests with one node id count as one.
+    project(pytester, runs("(copy.copy(item) if again else item for again in (False, True) for item in items)"))
+
+    result = run()
+    assert (result.ret, result.outcomes) == (pytest.ExitCode.OK, dict.fromkeys(TESTS, "passed, passed")), result.errors
+
+
+def test_early_test_is_an_error_before_a_hook_that_runs_each_test_itself(pytester, run):
+    # pytest registers the conftest file late, so its tryfirst hook comes before those that a plugin registers before.
+    own = hook("pytest_runtest_protocol(item, nextitem)", "runtestprotocol(item, nextitem=nextitem)\nreturn True", "tryfirst=True")
+    project(pytester, own + runs("[items[0], items[2]]").replace("item.config.hook", "item.ihook"), below="sub")
+
+    assert_error(pytester, run(), early(B1, "setup").replace(B1, f"sub/{B1}"), f"sub/{A1}")
+
+
+#: Hooks that have the session collect once more in pytest_collection: a wrapper, and one that calls that hook first, inside itself.
+COLLECTS_IN_IT = {
+    "in a wrapper": hook("pytest_collection(session)", """
+    result = yield
+    session.perform_collect()
+    return result
+    """, "wrapper=True, tryfirst=True"),
+    "after one inside it": hook("pytest_collection(session)", """
+    if not hasattr(session, "inside"):
+        session.inside = True
+        session.config.hook.pytest_collection(session=session)
+        session.perform_collect()
+        return True
+    """, "tryfirst=True"),
+}
+
+
+@pytest.mark.parametrize("where", list(COLLECTS_IN_IT))
+def test_what_a_hook_of_the_collection_has_the_session_collect_is_of_the_run(pytester, run, where):
+    project(pytester, COLLECTS_IN_IT[where] + runs("reversed(items)"))
+
+    assert_error(pytester, run(), early(D, "setup"))
+
+
+@pytest.mark.parametrize(
+    "way", ["item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)", "runtestprotocol(item, nextitem=None)"],
+    ids=["with the hook", "without the hook"],
+)
+@pytest.mark.parametrize("name", [f"{A2}[1]", A1], ids=["of its own", "of a test that has run"])
+def test_order_of_the_waves_goes_by_the_tests_whatever_their_node_ids_are(pytester, run, name, way):
+    loop = f"""
+    items = session.items
+    put(items[1], "{name}")
+    put(items[2], items[2].nodeid + "[1]")
+    for item in [items[0], items[2]]:
+        {way}
+    return True
+    """
+    project(pytester, hook("pytest_runtestloop(session)", loop))
+
+    # The error names the node id that the test has by then.
+    assert_error(pytester, run(), early(B1, "setup").replace(B1, f"{B1}[1]"), A1)
+
+
+@pytest.mark.parametrize(
+    "order, refused, passed",
+    [
+        ("reversed(items)", [D, C2, C1, B2, B1], [A2, A1]),
+        ("[items[2], items[2], *items]", [B1, B1], list(TESTS)),
+    ],
+    ids=["others", "the same one once more"],
+)
+def test_order_error_that_a_plugin_catches_comes_for_each_test_that_starts_too_early(pytester, run, order, refused, passed):
+    loop = f"""
+    items, errors = session.items, []
+    for item in {order}:
+        try:
+            item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+        except pytest.UsageError as error:
+            errors.append(f"ERROR: {{error}}")
+    pathlib.Path("errors.txt").write_text("\\n".join(errors), encoding="utf-8")
+    return True
+    """
+    project(pytester, hook("pytest_runtestloop(session)", loop))
+
+    # pytest-robotframework catches it so, and goes on with the next test.  One that was refused has not run.
+    result = run()
+    assert (result.ret, list(result.outcomes.items())) == (pytest.ExitCode.OK, [(nodeid, "passed") for nodeid in passed])
+    errors = (pytester.path / "errors.txt").read_text(encoding="utf-8").splitlines()
+    assert errors == [early(nodeid, "setup") for nodeid in refused]
+
+
+def outside(way: str, order: str = "session.items", which: str = "True") -> str:
+    """A run loop that runs the tests, or those for which ``which`` holds, in a way of its own, without pytest_runtest_protocol."""
+    return hook("pytest_runtestloop(session)", f"""
+    for item in {order}:
+        if {which}:
+{textwrap.indent(textwrap.dedent(way).strip(), " " * 12)}
+        else:
+            item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+    return True
+    """)
+
+
+#: Ways of a plugin to run a test without pytest_runtest_protocol, and whether the test has run when pytest makes the first report of it.
+OUTSIDE = {
+    "each report as it comes": ("runtestprotocol(item, nextitem=None)", False),
+    "each report once it is over": ("""
+    for report in runtestprotocol(item, nextitem=None, log=False):
+        item.ihook.pytest_runtest_logreport(report=report)
+    """, False),
+    "no report": ("runtestprotocol(item, nextitem=None, log=False)", False),
+    "no phase but its call": ("""
+    report = item.ihook.pytest_runtest_makereport(item=item, call=pytest.CallInfo.from_call(item.obj, "call"))
+    item.ihook.pytest_runtest_logreport(report=report)
+    """, True),
+}
+
+
+@pytest.mark.parametrize("way", list(OUTSIDE))
+def test_early_test_that_a_plugin_runs_without_the_hook_for_it_ends_the_run(pytester, run, way):
+    runs_it, over = OUTSIDE[way]
+    project(pytester, outside(runs_it, "reversed(session.items)"))
+
+    result = run()
+    assert (result.ret, result.errors) == (pytest.ExitCode.USAGE_ERROR, [early(D, "setup")])
+    assert (result.outcomes, ran(pytester)) == ({}, ["test_d"] if over else [])
+
+
+def fails_in_its_setup(name: str, wave: str) -> str:
+    """A module of this wave with one test, whose setup fails."""
+    fixture = "@pytest.fixture\ndef gone():\n    assert False\n\n\n@pytest.mark.usefixtures('gone')\n"
+    return module(name, wave=wave).replace("def ", f"{fixture}def ")
+
+
+def test_early_test_whose_setup_fails_has_started_where_a_plugin_runs_it_without_the_hook(pytester, run):
+    project(
+        pytester, outside(OUTSIDE["each report as it comes"][0], "reversed(session.items)"), test_d=fails_in_its_setup("test_d", "late")
+    )
+
+    assert_error(pytester, run(), early(D, "setup"))
+
+
+#: Runs the first test after all others and without pytest_runtest_protocol, as pytest-asyncio-concurrent does with its tests, which
+#: it takes out of the session before.
+FIRST_COMES_LAST = hook("pytest_runtestloop(session)", """
+*session.items, last = [*session.items[1:], session.items[0]]
+for item in session.items:
+    item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+runtestprotocol(last, nextitem=None)
+return True
+""")
+
+
+@pytest.mark.parametrize("first", [module, fails_in_its_setup], ids=["that passes", "whose setup fails"])
+def test_late_test_that_a_plugin_runs_without_the_hook_for_it_ends_the_run(pytester, run, first):
+    project(pytester, FIRST_COMES_LAST, test_a=first("test_a1", wave="setup"))
+
+    assert_error(pytester, run(), behind(A1, "late"), B1, B2, C1, C2, D)
+
+
+@pytest.mark.parametrize("mark", ['skip(reason="not here")', "xfail(run=False)"])
+def test_late_test_that_is_skipped_does_not_start_where_a_plugin_runs_it_without_the_hook(pytester, run, mark):
+    project(pytester, FIRST_COMES_LAST, test_a=module("test_a1", wave="setup").replace("def ", f"@pytest.mark.{mark}\ndef "))
+
+    # Where nothing of the test runs, the waves hold.
+    result = run()
+    assert (result.ret, result.errors, ran(pytester)) == (pytest.ExitCode.OK, [], names([B1, B2, C1, C2, D]))
+
+
+@pytest.mark.parametrize("mark", ['skip(reason="not here")', "xfail(run=False)"])
+@pytest.mark.parametrize("way", [way for way, (_, over) in OUTSIDE.items() if not over])
+def test_early_test_that_is_skipped_does_not_start_where_a_plugin_runs_it_without_the_hook(pytester, run, way, mark):
+    late = module("test_d", wave="late").replace("def ", f"@pytest.mark.{mark}\ndef ")
+    project(pytester, outside(OUTSIDE[way][0], "[session.items[-1], *session.items[:-1]]"), test_d=late)
+
+    result = run()
+    assert (result.ret, result.errors, ran(pytester)) == (pytest.ExitCode.OK, [], names([*TESTS][:-1]))
+
+
+@pytest.mark.parametrize(
+    ("run", "conftest"), [("sequential", ""), ("parallel", ""), ("sequential", outside(OUTSIDE["each report as it comes"][0]))],
+    indirect=["run"], ids=["sequential", "parallel", "without the hook"],
+)
+def test_tests_that_do_not_pass_are_reported_where_a_plugin_replaces_functions_of_pytest(pytester, run, conftest):
+    replaces = hook("pytest_configure(config)", """
+    for name in "fail", "xfail":
+        own = getattr(pytest, name)
+        config.add_cleanup(functools.partial(setattr, pytest, name, own))
+        setattr(pytest, name, functools.partial(own))
+    """)
+    last = module("test_d", "test_xfails", wave="late", fails="test_d") + '    pytest.xfail("not here")\n'
+    project(pytester, replaces + conftest, test_d=last)
+
+    # So does pytest-robotframework for the whole run.  The functions that it puts there have no attribute Exception.
+    result = run()
+    assert (result.ret, result.errors) == (pytest.ExitCode.TESTS_FAILED, [])
+    assert result.outcomes == {**dict.fromkeys(TESTS, "passed"), D: "failed", "test_d.py::test_xfails": "xfailed"}
+
+
+def test_early_test_of_which_a_plugin_runs_the_body_alone_ends_the_run_also_where_that_is_skipped(pytester, run):
+    late = module("test_d", wave="late") + '    pytest.skip("not here")\n'
+    project(pytester, outside(OUTSIDE["no phase but its call"][0], "reversed(session.items)"), test_d=late)
+
+    result = run()
+    assert (result.ret, result.errors) == (pytest.ExitCode.USAGE_ERROR, [early(D, "setup")])
+    assert (result.outcomes, ran(pytester)) == ({}, ["test_d"])
+
+
+def test_early_test_that_a_plugin_runs_together_with_others_ends_the_run(pytester, run):
+    project(pytester, TOGETHER.replace("in modules.items()", "in reversed(modules.items())"))
+
+    # pytest-asyncio-concurrent runs such tests after all others, whatever their waves.
+    assert_error(pytester, run(), early(D, "setup"))
+
+
+def test_tests_of_two_waves_that_a_plugin_runs_together_end_the_run(pytester, run):
+    loop = """
+    items, session.items = session.items, []
+    for when, phase in ("setup", lambda: None), ("call", None), ("teardown", lambda: None):
+        for item in items:
+            call = pytest.CallInfo.from_call(phase or item.obj, when)
+            item.ihook.pytest_runtest_logreport(report=item.ihook.pytest_runtest_makereport(item=item, call=call))
+    return True
+    """
+    project(pytester, hook("pytest_runtestloop(session)", loop))
+
+    # The setup of all tests, then the call of all, and then the teardown: so runs a group of pytest-asyncio-concurrent, which takes
+    # its tests out of the session before.
+    result = run()
+    assert (result.ret, result.errors) == (pytest.ExitCode.USAGE_ERROR, [early(B1, "setup")])
+    assert ([report[:2] for report in result.reports], ran(pytester)) == ([(A1, "setup"), (A2, "setup")], [])
+
+
+#: Ways of a plugin to run the tests of test_a.py, and the phases that it reports: without the hook, as pytest-asyncio-concurrent does
+#: with those that it runs together; so, but with no report of the teardown, or with none, by itself or before the test after them in
+#: the hook of that one; with the hook, but without a report, or without the phases of pytest; and with that next test inside the hook
+#: of the last one, once that is torn down.
+OF_A = 'item.path.name == "test_a.py"'
+NO_TEARDOWN = """
+for report in runtestprotocol(item, nextitem=None, log=False)[:-1]:
+    item.ihook.pytest_runtest_logreport(report=report)
+"""
+
+
+def in_the_hook_of_b1(way: str) -> str:
+    """A run loop that passes over the tests of test_a.py, and a hook that runs them in this way before test_b1, in the hook of that one."""
+    return hook("pytest_runtestloop(session)", f"""
+    for item in session.items:
+        if not {OF_A}:
+            item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+    return True
+    """) + hook("pytest_runtest_protocol(item)", f"""
+    if item.name == "test_b1":
+        for item in [item for item in item.session.items if {OF_A}]:
+{textwrap.indent(textwrap.dedent(way).strip(), " " * 12)}
+    return (yield)
+    """, "wrapper=True")
+
+
+ITS_WAY = {
+    "without the hook": (outside(OUTSIDE["each report as it comes"][0], which=OF_A), ("setup", "call", "teardown")),
+    "without the hook and a report of the teardown": (outside(NO_TEARDOWN, which=OF_A), ("setup", "call")),
+    "without the hook and a report": (outside(OUTSIDE["no report"][0], which=OF_A), ()),
+    "in the hook of the next test, without a report of the teardown": (in_the_hook_of_b1(NO_TEARDOWN), ("setup", "call")),
+    "without a report": (hook("pytest_runtest_protocol(item, nextitem)", f"""
+    if {OF_A}:
+        runtestprotocol(item, nextitem=nextitem, log=False)
+        return True
+    """), ()),
+    "without the phases of pytest": (hook("pytest_runtest_protocol(item)", f"""
+    if {OF_A}:
+        item.obj()
+        return True
+    """), ()),
+    "with the next test in the hook of the last one": (hook("pytest_runtest_protocol(item, nextitem)", f"""
+    result = yield
+    if {OF_A} and nextitem.path.name == "test_b.py":
+        nextitem.ihook.pytest_runtest_protocol(item=nextitem, nextitem=None)
+    return result
+    """, "wrapper=True"), ("setup", "call", "teardown")),
+}
+
+
+@pytest.mark.parametrize("way", list(ITS_WAY))
+def test_test_that_a_plugin_runs_in_a_way_of_its_own_is_over_when_it_has_run(pytester, run, way):
+    conftest, _ = ITS_WAY[way]
+    project(pytester, conftest)
+
+    result = run()
+    assert (result.ret, result.errors, ran(pytester)) == (pytest.ExitCode.OK, [], names(TESTS))
+
+
+#: What stands above test_a1, so that it does not pass, and the phase that fails.
+NOT_PASSED = {
+    "skipped": ('@pytest.mark.skip(reason="not here")', None),
+    "failed in its setup": ("@pytest.fixture(autouse=True)\ndef gone():\n    assert False\n\n", "setup"),
+    "failed in its teardown": ("@pytest.fixture(autouse=True)\ndef gone():\n    yield\n    assert False\n\n", "teardown"),
+}
+
+
+@pytest.mark.parametrize("why", list(NOT_PASSED))
+@pytest.mark.parametrize("way", list(ITS_WAY))
+def test_test_that_does_not_pass_is_over_as_well(pytester, run, way, why):
+    (conftest, reported), (above, fails) = ITS_WAY[way], NOT_PASSED[why]
+    project(pytester, conftest, test_a=module("test_a1", wave="setup").replace("def ", f"{above}\ndef "))
+
+    # Whether the tests after it run or are skipped, they start.  A failure that is not reported counts for nothing.
+    result = run()
+    assert result.ret == (pytest.ExitCode.TESTS_FAILED if fails in reported else pytest.ExitCode.OK)
+    assert (result.errors, {A1, *result.outcomes}) == ([], {*TESTS} - {A2})
+
+
+def test_test_of_a_group_that_is_stopped_is_over_as_well(pytester, run):
+    project(pytester, ITS_WAY["with the next test in the hook of the last one"][0], fails="test_a1", stops=True)
+
+    result = run()
+    assert (result.ret, result.errors, {*result.outcomes}) == (pytest.ExitCode.TESTS_FAILED, [], {*TESTS})
+    assert result.skip_reasons[A2] == f"group 'test_a.py' is stopped: {A1} failed"
+
+
+#: Reports a result that a plugin has of a test, without a word of pytest: ``tell`` in the conftest file.
+TELLS = '''
+
+def tell(item, when, outcome):
+    item.ihook.pytest_runtest_logstart(nodeid=item.nodeid, location=item.location)
+    why = {"passed": None, "failed": "it failed", "skipped": (str(item.path), 1, "Skipped: left out")}[outcome]
+    report = pytest.TestReport(item.nodeid, item.location, {}, outcome, why, when)
+    item.ihook.pytest_runtest_logreport(report=report)
+'''
+
+
+@pytest.mark.parametrize(
+    "when, outcome, over",
+    [
+        ("call", "passed", True), ("call", "failed", True), ("teardown", "passed", True), ("setup", "skipped", True),
+        ("setup", "failed", True), ("setup", "passed", False),
+    ],
+)
+@pytest.mark.parametrize("inside", [False, True], ids=["by itself", "in the hook of the next test"])
+def test_test_has_run_once_a_plugin_reports_its_call_its_teardown_or_a_setup_that_did_not_pass(pytester, run, when, outcome, over, inside):
+    way = f"tell(item, {when!r}, {outcome!r})"
+    project(pytester, TELLS + (in_the_hook_of_b1(way) if inside else outside(way, which=OF_A)))
+
+    # As a plugin does that runs these tests on another machine.
+    result = run()
+    failed = outcome == "failed"
+    assert result.ret == (pytest.ExitCode.USAGE_ERROR if not over else pytest.ExitCode.TESTS_FAILED if failed else pytest.ExitCode.OK)
+    assert result.errors == ([] if over else [early(B1, "setup")])
+    assert ran(pytester) == ([] if failed or not over else names([B1, B2, C1, C2, D]))
+
+
+@pytest.mark.parametrize("order", ["[*left, *items]", "[*items, *left]"], ids=["before the others", "after the others"])
+@pytest.mark.parametrize("when, outcome", [("setup", "skipped"), ("call", "passed"), ("call", "failed")])
+def test_test_that_a_hook_only_reports_does_not_start(pytester, run, when, outcome, order):
+    loop = f"""
+    left = [item for item in session.items if item.name in ("test_b2", "test_d")]
+    session.items = items = [item for item in session.items if item not in left]
+    for item in {order}:
+        if item in left:
+            tell(item, {when!r}, {outcome!r})
+        else:
+            item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+    return True
+    """
+    project(pytester, TELLS + hook("pytest_runtestloop(session)", loop))
+
+    # As a plugin does that leaves tests out, or keeps the results of those for which nothing has changed.
+    result = run()
+    assert (result.ret, result.errors) == (pytest.ExitCode.TESTS_FAILED if outcome == "failed" else pytest.ExitCode.OK, [])
+    assert (result.outcomes[D], ran(pytester)) == (outcome, names([A1, A2, B1, C1, C2]))
+
+
+@pytest.mark.parametrize("gone", [True, False], ids=["taken out", "left in their places"])
+def test_tests_that_a_run_loop_reports_as_left_out_have_run(pytester, run, gone):
+    loop = f"""
+    for item in session.items[1::2]:
+        tell(item, "setup", "skipped")
+    items = session.items[::2]
+    if {gone}:
+        session.items = items
+    for item in items:
+        item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+    return True
+    """
+    project(pytester, TELLS + hook("pytest_runtestloop(session)", loop))
+
+    result = run()
+    assert (result.ret, result.errors, ran(pytester)) == (pytest.ExitCode.OK, [], names([A1, B1, C1, D]))
+
+
 # --------------------------------------------------------------------------------- node ids that change while tests run
 
 
@@ -652,6 +1344,11 @@ SHOWN = {
     "of all tests when the first one is set up, others with the same node ids since the run loop began": (
         hook("pytest_runtestloop(session)", "session.items[:] = [another(item) for item in session.items]")
         + hook("pytest_runtest_setup(item)", SHOW_ALL, "tryfirst=True"),
+        True,
+    ),
+    "of all tests in a tryfirst wrapper around the first, others with the same node ids since the loop": (
+        hook("pytest_runtestloop(session)", "session.items[:] = [another(item) for item in session.items]")
+        + hook("pytest_runtest_protocol(item)", f"{SHOW_ALL}\nreturn (yield)", "wrapper=True, tryfirst=True"),
         True,
     ),
     "of each test, others with the same node ids since the setup of the first one": (
@@ -906,9 +1603,12 @@ def test_report_that_a_plugin_makes_anew_gets_the_attribute(pytester, run, optio
 @BOTH
 def test_outcome_that_a_hook_changes_before_the_report_is_logged_counts(pytester, run):
     body = 'if report.failed:\n    report.outcome, report.longrepr = "skipped", ("test_a.py", 1, "Skipped: a known bug")'
-    project(pytester, hook("pytest_runtest_logreport(report)", body, "tryfirst=True"), fails="test_a1")
+    project(pytester, hook("pytest_runtest_logreport(report)", body, "tryfirst=True"), fails="test_a1", stops=True)
 
-    assert run().outcomes == {nodeid: "skipped" if nodeid == A1 else "passed" for nodeid in TESTS}
+    result = run()
+    # In one process pytest has counted the failure before the hook of the conftest file changes the report.
+    assert result.ret == (pytest.ExitCode.OK if run.parallel else pytest.ExitCode.TESTS_FAILED)
+    assert result.outcomes == {nodeid: "skipped" if nodeid == A1 else "passed" for nodeid in TESTS}
 
 
 def test_report_whose_node_id_a_hook_changes_counts_for_the_test_that_runs(pytester, run):
@@ -1032,6 +1732,19 @@ def test_failed_report_that_a_plugin_makes_in_the_process_of_the_run_counts_for_
     assert {result.outcomes[nodeid] for nodeid in (B1, B2, C1, C2, D)} == {"skipped"}
 
 
+def test_report_that_a_worker_makes_once_its_tests_have_run_is_one_of_the_last_test(pytester, run):
+    body = """
+    if hasattr(session, "last"):  # not in the controller
+        call = pytest.CallInfo.from_call(lambda: 1 / 0, "teardown")
+        session.config.hook.pytest_runtest_logreport(report=pytest.TestReport.from_item_and_call(session.last, call))
+    """
+    project(pytester, hook("pytest_runtest_setup(item)", "item.session.last = item") + hook("pytest_sessionfinish(session)", body))
+
+    # pytest-xdist takes no other report of a worker by then.
+    result = run("-n", "1")
+    assert (result.ret, result.outcomes) == (pytest.ExitCode.TESTS_FAILED, {**dict.fromkeys(TESTS, "passed"), D: "passed, error"})
+
+
 @pytest.mark.parametrize("workers", ["1", "2"])
 def test_report_that_the_controller_gets_before_the_tests_counts_for_none(pytester, run, workers):
     project(pytester, "")
@@ -1045,10 +1758,10 @@ def test_report_that_the_controller_gets_before_the_tests_counts_for_none(pytest
 
 
 @pytest.mark.parametrize(
-    "run, shown", [("sequential", False), ("sequential", True), ("parallel", False)], indirect=["run"],
-    ids=["sequential", "sequential, with another node id", "parallel"],
+    "run, nodeid", [("sequential", A1), ("sequential", f"{A1} - shown"), ("sequential", B1), ("parallel", A1)], indirect=["run"],
+    ids=["sequential", "sequential, with another node id", "sequential, with that of another test", "parallel"],
 )
-def test_attempt_that_no_plugin_says_is_run_again_counts(pytester, run, shown):
+def test_attempt_that_no_plugin_says_is_run_again_counts(pytester, run, nodeid):
     conftest = '''
 
     def pytest_runtest_protocol(item, nextitem):
@@ -1067,15 +1780,15 @@ def test_attempt_that_no_plugin_says_is_run_again_counts(pytester, run, shown):
     test_a = module("test_a1", wave="setup").replace("import pytest\n", "import pytest\n\nSEEN = []\n")
     test_a = test_a.replace("    assert True", "    SEEN.append(1)\n    assert len(SEEN) == 3")
     conftest = textwrap.dedent(conftest)
-    if shown:
-        conftest += hook("pytest_runtest_setup(item)", f"if item.name == 'test_a1' and 'shown' not in item.nodeid:\n    {SHOW}")
+    if nodeid != A1:
+        conftest += hook("pytest_runtest_setup(item)", f"if item.name == 'test_a1':\n    put(item, {nodeid!r})")
     project(pytester, conftest, test_a=test_a)
 
     # In a parallel run the controller would know the starts of the later attempts by the new node id alone (a limit, open item 28).
     result = run()
-    nodeid = f"{A1} - shown" if shown else A1
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert [report[2] for report in result.reports if report[:2] == (nodeid, "call")] == ["failed", "rerun", "passed"]
-    assert {result.outcomes[nodeid] for nodeid in (B1, B2, C1, C2, D)} == {"skipped"}
+    assert {result.outcomes[later] for later in (B1, B2, C1, C2, D) if later != nodeid} == {"skipped"}
 
 
 @BOTH
@@ -1188,6 +1901,27 @@ def test_stop_reaches_a_test_that_failed_only_in_an_attempt_that_was_run_again(p
     assert [report[2] for report in result.reports if report[:2] == (A2, "call")] == ["rerun", "failed", "rerun", "failed"]
 
 
+def test_stop_does_not_reach_a_failed_test_whose_report_has_another_node_id_when_a_plugin_runs_it_once_more(pytester, run):
+    body = 'report = yield\nreport.nodeid += " - shown"\nreturn report'
+    conftest = TWICE["at once"] + hook("pytest_runtest_makereport(item, call)", body, "wrapper=True")
+    project(pytester, conftest, fails="test_a1", stops=True)
+
+    result = run()
+    assert (result.ret, result.outcomes[f"{A1} - shown"]) == (pytest.ExitCode.TESTS_FAILED, "failed, failed")
+
+
+@BOTH
+def test_stop_reaches_a_test_of_its_group_that_has_the_node_id_of_a_test_of_another(pytester, run):
+    body = f"if item.name == 'test_a2':\n    put(item, '{B1}')\nreturn (yield)"
+    project(pytester, hook("pytest_runtest_protocol(item)", body, "wrapper=True"), fails="test_a1", stops=True)
+
+    result = run()
+    setups = [report for report in result.reports if report[:2] == (B1, "setup")]
+    kinds = [(outcome, attribute["skip"] and attribute["skip"]["kind"]) for _, _, outcome, attribute in setups]
+    assert kinds == [("skipped", "stopped"), ("skipped", "blocked")]  # test_a2, and then test_b1 itself
+    assert (result.ret, ran(pytester)) == (pytest.ExitCode.TESTS_FAILED, ["test_a1"])
+
+
 @pytest.mark.parametrize("raises", [False, True], ids=["ends", "raises"])
 def test_test_goes_on_after_one_that_a_plugin_runs_inside_it(pytester, run, raises):
     body = f"""
@@ -1212,26 +1946,25 @@ def test_test_goes_on_after_one_that_a_plugin_runs_inside_it(pytester, run, rais
     }
 
 
-#: Has the session collect the first two modules and then the other two, and puts the tests of both collections together.
-BATCHES = """
-first = session.perform_collect(["test_a.py", "test_b.py"])
-second = session.perform_collect(["test_c.py", "test_d.py"])
-session.items = first + second
-return True
-"""
+def test_report_of_a_test_that_a_plugin_runs_inside_another_counts_for_the_inner_one(pytester, run):
+    body = """
+    if item.name == "test_b1":
+        inner = named(item.session, "test_c1")
+        put(inner, inner.nodeid + " - shown")
+        item.ihook.pytest_runtest_protocol(item=inner, nextitem=item)
+    return (yield)
+    """
+    project(pytester, hook("pytest_runtest_protocol(item)", body, "wrapper=True"), fails="test_c1", stops=True)
 
-
-def test_session_that_collects_its_tests_in_batches_runs_those_of_each_in_their_waves(pytester, run):
-    # As the runner of buildkite-test-collector does, which gets the files one after the other.
-    project(pytester, hook("pytest_collection(session)", BATCHES, "tryfirst=True"), fails="test_a1", stops=True)
-
+    # The failure stops the group of test_c1, and not that of test_b1, inside which it runs.
     result = run()
-    assert (result.ret, result.errors) == (pytest.ExitCode.TESTS_FAILED, [])
-    assert result.outcomes == {nodeid: "failed" if nodeid == A1 else "skipped" for nodeid in TESTS}
-    assert result.attributes[A2, "setup"]["skip"]["kind"] == "stopped"
+    assert (result.ret, result.outcomes[f"{C1} - shown"]) == (pytest.ExitCode.TESTS_FAILED, "failed, failed")
+    assert {nodeid: result.outcomes[nodeid] for nodeid in (B1, B2, C2)} == {B1: "passed", B2: "passed", C2: "skipped"}
+    assert result.skip_reasons[C2] == f"group 'test_c.py' is stopped: {C1} failed"
 
 
-#: Has the session collect the four modules in two batches and runs the tests of each before it collects the next.
+#: Has the session collect the four modules in two batches and runs the tests of each before it collects the next, as the runner of
+#: buildkite-test-collector does.
 RUNS_BATCHES = """
 for paths in ["test_a.py", "test_b.py"], ["test_c.py", "test_d.py"]:
     session.perform_collect(paths)
@@ -1239,15 +1972,25 @@ for paths in ["test_a.py", "test_b.py"], ["test_c.py", "test_d.py"]:
         item.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
 return True
 """
+BATCHES = COLLECTS_NOTHING + hook("pytest_runtestloop(session)", RUNS_BATCHES)
+
+
+@pytest.mark.parametrize("failed, stopped", [(A1, A2), (C1, C2)], ids=["in the first batch", "in the last batch"])
+def test_session_that_collects_its_tests_in_batches_runs_those_of_each_in_their_waves(pytester, run, failed, stopped):
+    project(pytester, BATCHES, fails=failed.split("::")[1], stops=True)
+
+    result = run()
+    before = list(TESTS)[:list(TESTS).index(failed)]
+    assert (result.ret, result.errors) == (pytest.ExitCode.TESTS_FAILED, [])
+    assert result.outcomes == {**dict.fromkeys(TESTS, "skipped"), **dict.fromkeys(before, "passed"), failed: "failed"}
+    assert result.attributes[stopped, "setup"]["skip"]["kind"] == "stopped"
 
 
 @pytest.mark.parametrize("batch", [1, 2], ids=["the first", "the second"])
 def test_tests_of_each_batch_are_compared_when_its_first_test_starts(pytester, run, batch):
-    conftest = hook("pytest_collection(session)", "return True", "tryfirst=True") + hook("pytest_runtestloop(session)", RUNS_BATCHES)
     change = f"session.batch = getattr(session, 'batch', 0) + 1\nif session.batch == {batch}:\n    items.reverse()"
-    project(pytester, conftest + at_the_end(change))
+    project(pytester, BATCHES + at_the_end(change))
 
-    # As the runner of buildkite-test-collector does.
     result = run()
     assert_error(pytester, result, moved({1: A2, 2: C2}[batch]), *{1: (), 2: (A1, A2, B1, B2)}[batch])
 
@@ -1260,8 +2003,7 @@ def test_node_id_that_a_hook_changes_in_a_later_collection_is_an_error_when_its_
     session.config.hook.pytest_runtestloop(session=session)
 """)
     loop = f'if hasattr(session, "again"):\n    return None\nsession.again = True\n{loop}'
-    conftest = hook("pytest_collection(session)", "return True", "tryfirst=True")
-    conftest += hook("pytest_runtestloop(session)", loop, "tryfirst=True")
+    conftest = COLLECTS_NOTHING + hook("pytest_runtestloop(session)", loop, "tryfirst=True")
     what, nodeid = NEW["another node id for a test"]
     project(pytester, conftest + at_the_end(f"if items[-1].name == 'test_d':\n    {what}"))
 
@@ -1287,26 +2029,58 @@ def test_node_id_that_changed_while_the_tests_ran_is_no_error_in_a_second_run_lo
     assert result.outcomes == {**dict.fromkeys(TESTS, "passed, passed"), A1: "passed", f"{A1} - shown": "passed"}
 
 
-@pytest.mark.parametrize("other", ["copy.copy(item)", "another(item)"], ids=["a copy", "another object"])
-def test_test_in_the_place_of_another_of_an_earlier_batch_counts_for_that_one(pytester, run, other):
-    body = BATCHES.replace("first + second", f"[{other} for item in first + second]")
-    project(pytester, hook("pytest_collection(session)", body, "tryfirst=True"))
-
-    assert_passed(pytester, run(), *TESTS)
+#: What a hook puts in front of the tests of the last collection: the tests of an earlier one.
+EARLIER = {"the tests": "first", "copies of them": "[copy.copy(item) for item in first]", "new tests": "[another(item) for item in first]"}
 
 
-def test_plan_of_a_session_that_collects_its_tests_in_batches_has_the_marks_of_each_group(pytester, run):
-    source = module("test_a1", wave="setup", stops=True).replace("stop_on_failure", "no_partial_selection=True, stop_on_failure")
-    project(pytester, hook("pytest_collection(session)", BATCHES, "tryfirst=True"), test_a=source)
+@pytest.mark.parametrize("name, end", [("pytest_collection", "return True"), ("pytest_runtestloop", "")], ids=["collects", "begins"])
+@pytest.mark.parametrize("put", list(EARLIER))
+def test_tests_of_an_earlier_collection_put_before_those_of_the_last_one_are_an_error(pytester, run, name, end, put):
+    body = f"""
+    first = session.perform_collect(["test_c.py", "test_d.py"])
+    session.items = {EARLIER[put]} + session.perform_collect(["test_a.py", "test_b.py"])
+    {end}
+    """
+    project(pytester, hook(f"{name}(session)", body, "tryfirst=True"))
 
-    assert run("--waves-plan").plan == {
-        "setup": [("test_a.py (stop on failure, no partial selection)", [A1])],
-        "main": [("test_b.py", [B1, B2]), ("test_c.py", [C1, C2])],
-        "late": [("test_d.py", [D])],
-    }
+    # The wave late would run before the wave setup.
+    assert_error(pytester, run(), moved(C1))
 
 
-def test_tests_of_a_session_that_collects_twice_have_to_come_in_the_order_of_their_own_collection(pytester, run):
+@pytest.mark.parametrize("name, end", [("pytest_collection", "return True"), ("pytest_runtestloop", "")], ids=["collects", "begins"])
+def test_tests_of_an_earlier_collection_that_a_hook_puts_back_alone_run(pytester, run, name, end):
+    body = f"""
+    first = session.perform_collect(["test_a.py", "test_c.py"])
+    for path in "test_b.py", "test_d.py":
+        session.perform_collect([path])
+    session.items = first
+    {end}
+    """
+    project(pytester, hook(f"{name}(session)", body, "tryfirst=True"))
+
+    # They come in the order of their own collection.
+    result = run()
+    assert (result.ret, result.errors) == (pytest.ExitCode.OK, [])
+    assert result.outcomes == dict.fromkeys([A1, A2, C1, C2], "passed")
+
+
+@pytest.mark.parametrize("path, nodeid", [("test_a.py", A1), ("test_d.py", D)], ids=["of an earlier one", "of the last one"])
+def test_plan_of_the_tests_of_one_of_two_collections_has_the_marks_of_its_groups(pytester, run, path, nodeid):
+    body = f"""
+    tests = {{path: session.perform_collect([path]) for path in ("test_a.py", "test_d.py")}}
+    session.items = tests[{path!r}]
+    return True
+    """
+    name, wave = nodeid.split("::")[1], TESTS[nodeid]
+    source = module(name, wave=wave, stops=True).replace("stop_on_failure", "no_partial_selection=True, stop_on_failure")
+    project(pytester, hook("pytest_collection(session)", body, "tryfirst=True"), **{path.removesuffix(".py"): source})
+
+    groups = [(f"{path} (stop on failure, no partial selection)", [nodeid])]
+    result = run("--waves-plan")
+    assert (result.ret, result.plan) == (pytest.ExitCode.OK, {"setup": [], "main": [], "late": [], wave: groups})
+
+
+def test_tests_of_a_session_that_collects_twice_have_to_come_in_the_order_of_one_collection(pytester, run):
     body = """
     first = session.perform_collect()
     session.perform_collect()
@@ -1320,18 +2094,49 @@ def test_tests_of_a_session_that_collects_twice_have_to_come_in_the_order_of_the
 
 
 @pytest.mark.parametrize(
-    "runs", ["first", "[copy.copy(item) for item in second]"], ids=["those of the first", "copies of those of the second"]
+    "runs", ["first", "[copy.copy(item) for item in second]"], ids=["those of the first", "copies of those of the last"]
 )
-def test_tests_of_a_session_that_collects_twice_go_by_the_order_of_their_own_collection(pytester, run, runs):
+def test_tests_of_a_session_that_collects_twice_can_be_those_of_either_collection(pytester, run, runs):
     body = f"""
-    first = session.perform_collect(["test_a.py", "test_b.py", "test_c.py", "test_d.py"])
-    second = session.perform_collect(["test_a.py", "test_c.py", "test_b.py", "test_d.py"])
+    first = session.perform_collect()
+    second = session.perform_collect()
     session.items = {runs}
     return True
     """
     project(pytester, hook("pytest_collection(session)", body, "tryfirst=True"))
 
     assert_passed(pytester, run(), *TESTS)
+
+
+#: What a hook makes of the tests of three collections of the session, of which the first and the last have the modules in one order,
+#: and the test that the error names.
+OF_THREE = {
+    "those of the second": ("second", None),
+    "copies of those of the second": ("[copy.copy(item) for item in second]", None),
+    "new tests in the order of the second": ("[another(item) for item in second]", None),
+    "those of the last in the order of the second": ("[last[2], last[3], last[0], last[1]]", None),
+    "one copy too many": ("last + [copy.copy(last[-1])]", C2),
+}
+
+
+@pytest.mark.parametrize("which", list(OF_THREE))
+def test_tests_of_a_session_that_collects_three_times_come_in_the_order_of_one_collection(pytester, run, which):
+    what, error = OF_THREE[which]
+    body = f"""
+    first = session.perform_collect(["test_b.py", "test_c.py"])
+    second = session.perform_collect(["test_c.py", "test_b.py"])
+    last = session.perform_collect(["test_b.py", "test_c.py"])
+    session.items = {what}
+    return True
+    """
+    project(pytester, hook("pytest_collection(session)", body, "tryfirst=True"))
+
+    result = run()
+    if error is not None:
+        assert_error(pytester, result, moved(error))
+    else:
+        assert (result.ret, result.errors) == (pytest.ExitCode.OK, [])
+        assert list(result.outcomes) == [C1, C2, B1, B2] and set(result.outcomes.values()) == {"passed"}
 
 
 def test_later_collection_of_a_session_says_the_group_of_a_test_that_is_in_both(pytester, run):
@@ -1365,6 +2170,23 @@ def one_after_the_other(*what: str) -> str:
     """, "tryfirst=True")
 
 
+def test_test_of_an_earlier_collection_that_has_another_node_id_since_its_run_can_run_once_more(pytester, run):
+    shows = hook("pytest_runtest_setup(item)", f"if item.name == 'test_a1' and 'shown' not in item.nodeid:\n    {SHOW}")
+    project(pytester, one_after_the_other("test_a.py", "test_b.py", f"{A1} - shown") + shows)
+
+    result = run()
+    assert (result.ret, result.errors) == (pytest.ExitCode.OK, [])
+    assert result.outcomes == {f"{A1} - shown": "passed, passed", **dict.fromkeys([A2, B1, B2], "passed")}
+
+
+def test_stop_reaches_the_tests_of_an_earlier_collection(pytester, run):
+    project(pytester, one_after_the_other("test_a.py", "test_b.py", A2), fails="test_a1", stops=True)
+
+    result = run()
+    assert (result.ret, result.outcomes[A1], result.outcomes[A2]) == (pytest.ExitCode.TESTS_FAILED, "failed", "skipped, skipped")
+    assert result.skip_reasons[A2] == f"group 'test_a.py' is stopped: {A1} failed"
+
+
 def test_failure_blocks_the_tests_of_a_later_collection(pytester, run):
     project(pytester, one_after_the_other("test_a.py", "test_b.py"), fails="test_a1", stops=True)
 
@@ -1384,9 +2206,9 @@ def test_failed_test_is_skipped_when_it_is_run_once_more_after_an_earlier_wave_h
 
 
 def test_session_that_collects_twice(pytester, run):
-    # pytest-xdist does so with --looponfail.
     body = "session.perform_collect()\nsession.perform_collect()\nreturn True"
     project(pytester, hook("pytest_collection(session)", body, "tryfirst=True"), fails="test_a1")
 
     result = run()
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
     assert result.outcomes == {**dict.fromkeys(TESTS, "skipped"), A1: "failed", A2: "passed"}

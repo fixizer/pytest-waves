@@ -251,11 +251,15 @@ class Runner:
         #: Whether the runs are parallel, for the few things that a test expects to differ.
         self.parallel = parallel
 
-    def __call__(self, *args: str, plugins: Sequence[object] = (), no_reraise_ctrlc: bool = False) -> Run:
+    def __call__(
+        self, *args: str, plugins: Sequence[object] = (), no_reraise_ctrlc: bool = False, internal_error: bool = False
+    ) -> Run:
         """Run pytest with these arguments.  ``plugins`` are additional plugins of the inner run.
 
         A run that ends with an interrupt raises KeyboardInterrupt again in the test, as pytester does,
-        unless ``no_reraise_ctrlc`` is true: then it is a run that ended with exit code 2.
+        unless ``no_reraise_ctrlc`` is true: then it is a run that ended with exit code 2.  A run that ends
+        with an internal error fails the test, whose outcomes can look right all the same, unless
+        ``internal_error`` is true.
         """
         if self.parallel:
             args = ("-n", str(WORKERS), *args)
@@ -264,6 +268,7 @@ class Runner:
             result = self._pytester.runpytest_inprocess(
                 *args, plugins=[recorder, *plugins], no_reraise_ctrlc=no_reraise_ctrlc
             )
+        assert internal_error or result.ret != pytest.ExitCode.INTERNAL_ERROR, "the run ended with an internal error"
         return Run(result, recorder)
 
 

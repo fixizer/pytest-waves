@@ -2847,30 +2847,91 @@ def test_class_is_checked_only_when_a_test_directly_in_it_asks(pytester, run):
     assert_passed(run("test_m.py::TestO::test_1"), 1)
 
 
-#: A conftest that makes the report of each module with an iterator as its result, which can be read only once.
-ITERATOR = """
-@pytest.hookimpl(tryfirst=True)
-def pytest_make_collect_report(collector):
-    if isinstance(collector, pytest.Module):
-        collector.config.rootpath.joinpath("given").touch()
-        return pytest.CollectReport(collector.nodeid, "passed", None, iter(collector.collect()))
-"""
+#: What a hook gives as the result of a report in place of a list.  An iterator can be read only once, and so can a progress bar over
+#: one: it has a length, also where nobody knows the length, as that of tqdm.
+RESULTS = {
+    "an iterator": "iter(collector.collect())",
+    "a bar over an iterator": "Bar(iter(collector.collect()))",
+    "a tuple": "tuple(collector.collect())",
+    "a set": "set(collector.collect())",
+    "a dict": "dict.fromkeys(collector.collect())",
+    "the values of a dict": "{test.name: test for test in collector.collect()}.values()",
+}
+
+
+def with_result(what: str, of: str = "pytest.Module") -> str:
+    """A conftest that makes the report of each collector of this class with such a result.
+
+    It leaves the file "given" with whether the report still had the same one once pytest had read it.
+    """
+    return module(
+        f"""
+        import pathlib
+
+
+        class Bar:
+            def __init__(self, tests):
+                self.tests = tests
+
+            def __len__(self):
+                return None
+
+            def __bool__(self):
+                return True
+
+            def __iter__(self):
+                yield from self.tests
+
+
+        GIVEN = {{}}
+
+
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_make_collect_report(collector):
+            if isinstance(collector, {of}):
+                GIVEN[collector.nodeid] = {RESULTS[what]}
+                return pytest.CollectReport(collector.nodeid, "passed", None, GIVEN[collector.nodeid])
+
+
+        def pytest_collectreport(report):
+            if report.nodeid in GIVEN:
+                pathlib.Path("given").write_text(str(report.result is GIVEN[report.nodeid]))
+        """,
+        asks="",
+    )
 
 
 @BOTH
-def test_tests_of_a_report_that_can_be_read_only_once_run_in_a_project_that_uses_nothing_of_pytest_waves(pytester, run):
-    pytester.makeconftest(module(ITERATOR, asks=""))
+@pytest.mark.parametrize(
+    "what, of",
+    [("an iterator", "pytest.Module"), ("a bar over an iterator", "pytest.Module"), ("an iterator", "pytest.Directory")],
+    ids=["an iterator", "a bar over an iterator", "an iterator of a directory"],
+)
+def test_tests_of_a_report_that_can_be_read_only_once_run_in_a_project_that_uses_nothing_of_pytest_waves(pytester, run, what, of):
+    pytester.makeconftest(with_result(what, of))
     pytester.makepyfile(test_m=functions("test_a", "test_b", "test_c"))
 
     # There is no setting and no marker.  pytest-waves reads the result of each report all the same, and before pytest does.
-    assert_passed(run(), 3)
+    result = run()
+    assert_passed(result, 3)
+    assert run.parallel or list(result.outcomes) == ["test_m.py::test_a", "test_m.py::test_b", "test_m.py::test_c"]
     assert (pytester.path / "given").exists()
 
 
+@pytest.mark.parametrize("what", ["a tuple", "a set", "a dict", "the values of a dict"])
+def test_result_of_a_report_that_can_be_read_again_stays_as_a_hook_gave_it(pytester, run, what):
+    pytester.makeconftest(with_result(what))
+    pytester.makepyfile(test_m=functions("test_a", "test_b", "test_c"))
+
+    assert_passed(run(), 3)
+    assert (pytester.path / "given").read_text() == "True"
+
+
 @BOTH
-def test_tests_of_a_report_that_can_be_read_only_once_are_tests_of_the_group(pytester, run):
+@pytest.mark.parametrize("what", ["an iterator", "a bar over an iterator", "a tuple"])
+def test_tests_of_a_report_that_is_no_list_are_tests_of_the_group(pytester, run, what):
     pytester.makeini(INI)
-    pytester.makeconftest(module(ITERATOR, asks=""))
+    pytester.makeconftest(with_result(what))
     pytester.makepyfile(test_m=module(functions("test_a", "test_b", "test_c")))
 
     assert_passed(run(), 3)
@@ -2879,9 +2940,12 @@ def test_tests_of_a_report_that_can_be_read_only_once_are_tests_of_the_group(pyt
 
 
 @BOTH
-def test_report_keeps_the_list_that_a_hook_gave_it(pytester, run):
-    hook = """
-    TESTS = []
+@pytest.mark.parametrize("sequence", ["list", "UserList"])
+def test_report_keeps_the_list_that_a_hook_gave_it(pytester, run, sequence):
+    hook = f"""
+    from collections import UserList
+
+    TESTS = {sequence}()
 
 
     @pytest.hookimpl(tryfirst=True)
@@ -2900,6 +2964,33 @@ def test_report_keeps_the_list_that_a_hook_gave_it(pytester, run):
 
     # The hook takes the last test out of its own list once pytest has come to the first one, and pytest goes through that list.
     assert_passed(run(), 2)
+
+
+@BOTH
+def test_collector_that_gives_itself_in_a_report_that_can_be_read_only_once_is_read_once(pytester, run):
+    hook = """
+    class Notes(pytest.Collector):
+        def collect(self):
+            return [self]
+
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_make_collect_report(collector):
+        if isinstance(collector, Notes):
+            collector.config.rootpath.joinpath("given").touch()
+            return pytest.CollectReport(collector.nodeid, "passed", None, iter(collector.collect()))
+
+
+    def pytest_pycollect_makeitem(collector, name):
+        if name == "notes":
+            return Notes.from_parent(collector, name=name)
+    """
+    pytester.makeconftest(module(hook, asks=""))
+    pytester.makepyfile(test_m='notes = "what the tests are about"\n\n\n' + functions("test_a", "test_b"))
+
+    # There is no setting and no marker.  pytest comes to the collector once more while it reads the result, and finds nothing left.
+    assert_passed(run(), 2)
+    assert (pytester.path / "given").exists()
 
 
 # ------------------------------------------------------------------------------------------------ the collection for the check
@@ -3142,6 +3233,106 @@ def test_collector_that_exits_when_it_is_collected_for_the_check_is_a_configurat
     assert_error(run("test_m.py::test_a"), f"ERROR: test_m.py::TestC: {FAILED}: {text}")
 
 
+#: Where a hook raises an exception for which pytest makes no report: outside of its own report, before it or once the class counts as
+#: one that reported, or in a result that is read after it.
+NO_REPORT = {
+    "in a wrapper": """
+    @pytest.hookimpl(wrapper=True)
+    def pytest_make_collect_report(collector):
+        if isinstance(collector, pytest.Class):
+            {what}
+        return (yield)
+    """,
+    "in a wrapper after its yield": """
+    @pytest.hookimpl(wrapper=True)
+    def pytest_make_collect_report(collector):
+        report = yield
+        if isinstance(collector, pytest.Class):
+            {what}
+        return report
+    """,
+    "in the result": """
+    def rows(collector):
+        yield from collector.collect()
+        {what}
+
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_make_collect_report(collector):
+        if isinstance(collector, pytest.Class):
+            return pytest.CollectReport(collector.nodeid, "passed", None, rows(collector))
+    """,
+}
+
+
+@BOTH
+@pytest.mark.parametrize(
+    ("what", "text"),
+    [
+        ('raise LookupError("no rows")', "LookupError: no rows"),
+        ('raise GeneratorExit("no rows")', "GeneratorExit: no rows"),
+        ('pytest.fail("no rows")', "Failed: no rows"),
+        ('pytest.skip("no rows")', "Skipped: no rows"),
+    ],
+    ids=["an exception", "one that is no Exception", "pytest.fail", "pytest.skip"],
+)
+@pytest.mark.parametrize("where", list(NO_REPORT))
+def test_collector_that_fails_for_the_check_without_a_report_is_a_configuration_error(pytester, run, where, what, text):
+    pytester.makeini(INI)
+    pytester.makeconftest(module(NO_REPORT[where].format(what=what), asks=""))
+    pytester.makepyfile(test_m=module(functions("test_a"), "class TestC:\n    def test_c(self):\n        pass\n"))
+
+    # By the node id of test_a pytest does not collect the class, and passes.
+    assert_error(run("test_m.py::test_a"), f"ERROR: test_m.py::TestC: {FAILED}: {text}")
+
+
+@pytest.mark.parametrize(
+    ("what", "ret", "errors"),
+    [
+        ('pytest.exit("no rows", 7)', 7, []),
+        ('raise pytest.UsageError("no rows")', pytest.ExitCode.USAGE_ERROR, ["ERROR: no rows"]),
+        ('raise collector.session.Failed("no rows")', pytest.ExitCode.TESTS_FAILED, []),
+        ("raise KeyboardInterrupt", pytest.ExitCode.INTERRUPTED, []),
+        ('raise collector.session.Interrupted("no rows")', pytest.ExitCode.INTERRUPTED, []),
+    ],
+    ids=["pytest.exit", "a usage error", "the end after failures", "Ctrl-C", "an interrupt of pytest's own"],
+)
+def test_exception_that_ends_a_run_in_its_own_way_does_so_in_the_check(pytester, run, what, ret, errors):
+    pytester.makeini(INI)
+    pytester.makeconftest(module(NO_REPORT["in a wrapper"].format(what=what), asks=""))
+    pytester.makepyfile(test_m=module(functions("test_a"), "class TestC:\n    def test_c(self):\n        pass\n"))
+
+    # By the node id of test_a only the check collects the class.  With the whole module pytest does, and the run ends in the same way.
+    for args in ["test_m.py::test_a"], ["test_m.py", "--no-waves"]:
+        result = run(*args, no_reraise_ctrlc=True)
+        assert (result.ret, result.errors, result.outcomes) == (ret, errors, {})
+
+
+#: Puts functions of a plugin's own in the place of those of pytest for the whole run, as pytest-robotframework does with pytest.fail
+#: and pytest.xfail.  They have no attribute Exception.
+REPLACES = """
+import functools
+
+import pytest
+
+
+def pytest_configure(config):
+    for name in "exit", "fail", "skip":
+        own = getattr(pytest, name)
+        config.add_cleanup(functools.partial(setattr, pytest, name, own))
+        setattr(pytest, name, functools.partial(own))
+"""
+
+
+def test_pytest_exit_ends_the_run_in_the_check_also_where_a_plugin_replaces_it(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(REPLACES + module(NO_REPORT["in a wrapper"].format(what='pytest.exit("no rows", 7)'), asks=""))
+    pytester.makepyfile(test_m=module(functions("test_a"), "class TestC:\n    def test_c(self):\n        pass\n"))
+
+    result = run("test_m.py::test_a")
+    assert (result.ret, result.errors, result.outcomes) == (7, [], {})
+
+
 #: As the pytest_collection of pytest-xdist's --looponfail (xdist/looponfail.py): after a configuration error it
 #: collects again, and then it calls the two hooks of the end of the collection itself.  As the two plugins that come after, it
 #: leaves the file "again" where it comes to the second collection, or to the last end of the only one.
@@ -3210,6 +3401,52 @@ def test_collector_that_failed_to_collect_for_the_check_stays_failed(pytester, r
     # its warnings would come twice.
     for process, lines in collected(pytester, run).items():
         assert lines.count("test_p.py::TestBad") == 1, (process, lines)
+
+
+@pytest.mark.parametrize("conftest", [COLLECTS_AGAIN, ENDS_AGAIN], ids=["collects again", "ends the collection again"])
+@pytest.mark.parametrize("where", ["in a wrapper", "in a wrapper after its yield"])
+@pytest.mark.parametrize("what", ["LookupError", "pytest.UsageError"], ids=["an exception", "a usage error"])
+def test_exception_of_a_hook_in_the_check_comes_again(pytester, run, what, where, conftest):
+    pytester.makeini(INI)
+    pytester.makeconftest(conftest + COLLECTSTART + textwrap.dedent(NO_REPORT[where].format(what=f'raise {what}("no rows")')))
+    pytester.makepyfile(test_m=module(functions("test_a"), "class TestC:\n    def test_c(self):\n        pass\n"))
+
+    # Taken for a class without tests, it would let test_a run alone.  A usage error is the end that pytest gives a run itself: it
+    # leaves no report, and the class is collected again, as pytest does it.
+    result, own = run("test_m.py::test_a"), what == "LookupError"
+    assert_error(result, f"ERROR: test_m.py::TestC: {FAILED}: LookupError: no rows" if own else "ERROR: no rows")
+    assert (pytester.path / "again").exists()
+    for process, lines in collected(pytester, run).items():
+        assert (lines.count("test_m.py::TestC") == 1) == own, (process, lines)
+
+
+@pytest.mark.parametrize("conftest", [COLLECTS_AGAIN, ENDS_AGAIN], ids=["collects again", "ends the collection again"])
+def test_exception_at_the_start_of_the_collection_for_the_check_comes_again(pytester, run, conftest):
+    hook = """
+    import pathlib
+
+
+    def pytest_collectstart(collector):
+        if isinstance(collector, pytest.Class):
+            with pathlib.Path("starts").open("a") as file:
+                print(collector.nodeid, file=file)
+            raise LookupError("no rows")
+    """
+    pytester.makeini(INI)
+    pytester.makeconftest(conftest)
+    pytester.makepyfile(**{
+        "sub/__init__": "",
+        "sub/conftest": module(hook, asks=""),
+        "sub/test_m": module(functions("test_a"), "class TestC:\n    def test_c(self):\n        pass\n"),
+    })
+    pytester.syspathinsert()
+
+    # No path names the directory, so pytest registers its conftest file only when it collects the directory, and calls its hook
+    # before that of pytest-waves.
+    error = f"ERROR: sub/test_m.py::TestC: {FAILED}: LookupError: no rows"
+    assert_error(run("--pyargs", "sub.test_m::test_a"), error)
+    assert (pytester.path / "again").exists()
+    assert (pytester.path / "starts").read_text().splitlines() == ["sub/test_m.py::TestC"]
 
 
 #: A plugin that collects twice: first the whole module, then the arguments of the run.
@@ -3511,6 +3748,16 @@ def test_class_whose_markers_cannot_be_read_asks_for_nothing(pytester, run):
     for name in "test_n", "test_o":
         error = f"ERROR: {name}.py::TestK: {FAILED}: E   TypeError: got 'slow' instead of Mark"
         assert_error(run(f"{name}.py::test_a"), error)
+
+
+@BOTH
+def test_class_whose_markers_cannot_be_read_asks_for_nothing_also_where_a_plugin_replaces_functions_of_pytest(pytester, run):
+    pytester.makeini(INI)
+    pytester.makeconftest(REPLACES)
+    wrong = 'class TestK:\n    pytestmark = "slow"\n\n    def test_1(self):\n        pass\n'
+    pytester.makepyfile(test_m=module(functions("test_a"), wrong, asks=""))
+
+    assert_passed(run("test_m.py::test_a"), 1)
 
 
 #: What the class of SUITE has for its object: pytest looks in the module by the name of the class, and the module has no Suite;
@@ -5491,6 +5738,30 @@ def test_test_that_a_hook_gives_in_the_report_of_another_class_is_of_its_own_cla
     # The class whose report lists it is whole without it, and does not have it classified.
     pytester.makeconftest(module(moves.replace("WAVE", "undeclared"), asks=""))
     assert_passed(run("-k", "test_2"), 1)
+
+
+@BOTH
+def test_test_that_a_hook_gives_in_the_report_of_a_class_with_the_name_of_its_own_is_of_its_own_class(pytester, run):
+    # The hook has test_2 run after test_3: the report of the class in TestK leaves it out, and that of the class in TestLast lists it.
+    hook = """
+    later = []
+
+
+    def pytest_pycollect_makeitem(collector, name, obj):
+        if name == "test_2":
+            later.append(pytest.Function.from_parent(collector, name=name))
+            return []
+        return [pytest.Function.from_parent(collector, name=name), *later] if name == "test_3" else None
+    """
+    first = inside("TestInner", method("test_1"), method("test_2"), marker=CLASS_ASKS)
+    last = class_k(inside("TestInner", method("test_3")), marker="").replace("TestK", "TestLast")
+    pytester.makeini(INI)
+    pytester.makeconftest(module(hook, asks=""))
+    pytester.makepyfile(test_m=module(class_k(first, marker=""), last, asks=""))
+
+    key = f"{KEY}::TestInner"
+    assert_error(run("-k", "test_1"), left_out(key, [f"{key}::test_2"], "test_m.py, which runs the other tests there as well"))
+    assert_passed(run(), 3)
 
 
 @BOTH
@@ -8140,8 +8411,12 @@ def test_module_that_a_hook_makes_anew_in_each_report_of_its_class_is_not_collec
 @BOTH
 @pytest.mark.parametrize(
     ("parts", "count"),
-    [("range(self.number + 1, 30)[:1]", 30), ("range(1, 60) if self.number == 0 else []", 60)],
-    ids=["one in the other", "beside each other"],
+    [
+        ("range(self.number + 1, 51)[:1]", 51),
+        ("range(1, 60) if self.number == 0 else []", 60),
+        ("range(1, 60) if self.number == 0 else [60] if self.number == 59 else []", 61),
+    ],
+    ids=["one in the other", "beside each other", "beside each other, and one in the last"],
 )
 def test_each_module_that_a_module_class_makes_for_a_test_of_its_file_counts(pytester, run, parts, count):
     hook = """
@@ -10593,7 +10868,7 @@ def test_hook_that_raises_after_its_yield_leaves_the_ending_to_pytest(pytester, 
     pytester.makepyfile(test_m=module(functions("test_a", "test_b")))
 
     # The collection did not complete: pytest ends the run with an internal error, not the check.
-    result = run("test_m.py::test_a")
+    result = run("test_m.py::test_a", internal_error=True)
     assert result.ret == pytest.ExitCode.INTERNAL_ERROR
     assert no_partial_selection_reported(result)
 
@@ -10895,3 +11170,22 @@ def test_wrapper_that_raises_before_its_yield_and_is_caught_leaves_a_whole_colle
     # though pytest-waves noted nothing, and the partial selection ends the run.
     assert_error(run("test_m.py::test_a"), left_out("test_m.py", ["test_m.py::test_b"], "test_m.py"))
     assert (pytester.path / "caught").exists()
+
+
+@BOTH
+def test_class_in_a_class_in_which_a_hook_gives_the_module_once_more_is_read_once(pytester, run):
+    hook = """
+    def pytest_pycollect_makeitem(collector, name, obj):
+        made = collector.getparent(pytest.Module)
+        if name == "twice" and not hasattr(made, "again"):
+            made.again = True
+            return made
+    """
+    inner = "class TestIn:\n" + textwrap.indent(TEST_1 + "\n" + method("test_2"), "    ")
+    pytester.makeini(INI)
+    pytester.makeconftest(module(hook, asks=""))
+    pytester.makepyfile(test_m=module(class_k("twice = True\n", inner), asks=""))
+
+    # The way from the inner class goes to the class, to the module, to the first object of the class and back to the module.
+    assert_all_passed(run(), 4)
+    assert_error(run("-k", "test_1"), left_out(f"{KEY}::TestIn", [f"{KEY}::TestIn::test_2"]))

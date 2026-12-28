@@ -75,7 +75,8 @@ class WaveScheduling:
         self._channel = channel
         #: Ends the run if collection has errors, and does nothing otherwise.  The controller gives it.  It
         #: takes every failure counted so far for a collection error, which holds while schedule is called
-        #: once, before any test has run (open item 26).
+        #: once, before any test has run (open item 26), and while no plugin of the controller has logged a
+        #: failed report of its own by then (open item 28).
         self._stop_after_collection_errors = stop_after_collection_errors
         #: The classification that the controller read from the channel.  It must be set before ``schedule``.
         self.classification: Classification | None = None
@@ -97,7 +98,8 @@ class WaveScheduling:
         self._failures = Failures()
         #: Decides the verdicts from the failures.  Set by the first call of schedule.
         self._state: WaveState | None = None
-        #: The tests that a worker has started, by node id.  The controller tells the scheduler of each.
+        #: The tests that a worker has started, by node id: the controller tells the scheduler of each, and the
+        #: first report of a test says it as well (add_report).
         self._started: set[str] = set()
 
     @property
@@ -156,11 +158,13 @@ class WaveScheduling:
         pytest-xdist compare them, the lists would only be compared after the
         stop.  pytest-xdist calls this only once, before any test has run
         (architecture section 4), so every failure counted by now is a
-        collection error.  An accepted limit (open item 26): a worker that a
-        plugin makes end a collection more than once sends its list again,
-        and this is then called again, after tests have been sent.  If a test
-        has failed by then, the stop takes it for a collection error and ends
-        the run; if none has, the tests are planned and sent again.
+        collection error, unless a plugin of the controller has logged a
+        failed report of its own, which stops the run as well (a limit, open
+        item 28).  An accepted limit (open item 26): a worker that a plugin
+        makes end a collection more than once sends its list again, and this
+        is then called again, after tests have been sent.  If a test has
+        failed by then, the stop takes it for a collection error and ends the
+        run; if none has, the tests are planned and sent again.
         """
         self._stop_after_collection_errors()
         self._plan()
@@ -178,12 +182,13 @@ class WaveScheduling:
         worker that runs the group skips the tests after it.
 
         A worker sends only the reports of the test that it runs, the first
-        one that it has not finished.  So its report counts for that test,
-        also with another node id, which a hook can have given to the test,
-        and the test has started.  Any other report is that of a worker
-        crash, or one that a plugin of the controller made: it counts for the
-        test of its node id, and for none if there is no such test (open item
-        28).
+        one that it has not finished.  So its report counts for the test that
+        stood at this place in the worker's list, also with another node id,
+        which a hook can have given to the test, and that test has started.
+        Any other report is that of a worker crash, one that a plugin of the
+        controller made, or one that a worker sends once it has finished all
+        its tests: it counts for the test of its node id, and for none if
+        there is no such test (open item 28).
         """
         test = report.nodeid
         sent = self._sent.get(getattr(report, "node", None))

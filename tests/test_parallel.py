@@ -912,20 +912,22 @@ def test_waiting_test_is_not_reported_when_exitfirst_stops_the_run(pytester, run
     assert result.outcomes == {SLOW1: "passed", SLOW2: "failed", QUICK: "passed"}
 
 
-#: A conftest file for a directory of later tests.  It is registered during collection, after
-#: pytest-waves, so pytest calls its runtest hook before that of pytest-waves even though both ask
-#: to be first.  The hook waits before pytest-waves looks for the verdict of the test's wave, long
-#: enough for the controller to have written one, if it was going to.  Without the wait, whether
-#: a verdict written at the same time is found would be a matter of chance.
+#: A conftest file for a directory of later tests.  Its runtest hook is a wrapper, so pytest calls it before the implementation in
+#: which pytest-waves looks for the verdict of the test's wave.  The hook waits, long enough for the controller to have written one,
+#: if it was going to.  Without the wait, whether a verdict written at the same time is found would be a matter of chance.  It leaves
+#: a file once it has waited.
 WAIT_BEFORE_THE_VERDICT_IS_READ = """
+    import pathlib
     import time
 
     import pytest
 
 
-    @pytest.hookimpl(tryfirst=True)
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_protocol(item, nextitem):
         time.sleep(1)
+        pathlib.Path(__file__).with_name("waited").touch()
+        return (yield)
 """
 
 
@@ -974,9 +976,57 @@ def test_waiting_test_is_not_reported_when_its_wave_ends_after_exitfirst_stops_t
     # reported, as in a sequential run.
     assert result.ret == pytest.ExitCode.INTERRUPTED
     assert result.outcomes == {"test_1.py::test_slow": "passed", "test_2.py::test_fail": "failed"}
+    assert (pytester.path / "later" / "waited").exists()
     assert not (pytester.path / "later" / "ran").exists()
     times = result.times
     assert times["test_1.py::test_slow"][1] > times["test_2.py::test_fail"][1]
+
+
+def test_waiting_test_is_not_reported_where_a_conftest_file_runs_each_test_itself(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    pytester.makepyfile(
+        **{
+            "sub/conftest": """
+                import pathlib
+
+                import pytest
+                from _pytest.runner import runtestprotocol
+
+
+                @pytest.hookimpl(tryfirst=True)
+                def pytest_runtest_protocol(item, nextitem):
+                    item.ihook.pytest_runtest_logstart(nodeid=item.nodeid, location=item.location)
+                    runtestprotocol(item, nextitem=nextitem)
+                    item.ihook.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)
+                    pathlib.Path(__file__).with_name("called").touch()
+                    return True
+            """,
+            "sub/test_1": """
+                import pytest
+
+
+                @pytest.mark.wave("a")
+                def test_1():
+                    assert False
+            """,
+            "sub/test_2": """
+                import pathlib
+
+                import pytest
+
+
+                @pytest.mark.wave("b")
+                def test_2():
+                    pathlib.Path(__file__).with_name("ran").touch()
+            """,
+        }
+    )
+
+    # pytest registers a conftest file below the root directory only when it collects the directory, so of two tryfirst hooks its
+    # own comes before one that a plugin has registered when it was configured.
+    result = run("-n", "2", "-x")
+    assert (result.ret, result.outcomes) == (pytest.ExitCode.INTERRUPTED, {"sub/test_1.py::test_1": "failed"})
+    assert (pytester.path / "sub" / "called").exists() and not (pytester.path / "sub" / "ran").exists()
 
 
 #: The module of the test that ends its worker: in the call of the test, or in its setup.

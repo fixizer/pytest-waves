@@ -1,8 +1,9 @@
 """Wave state (architecture section 2, "Wave state").
 
 The functional tests cover the verdicts through whole runs.  Here is the one
-rule a sequential run cannot show, because there a wave gets no report after
-the next wave has started: a verdict is given once and does not change.
+rule that a sequential run shows only with a plugin that runs or reports a test
+once more, because there a wave gets no report after the next wave has started:
+a verdict is given once and does not change.
 """
 from __future__ import annotations
 

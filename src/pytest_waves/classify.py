@@ -1,8 +1,9 @@
 """Classification: the wave and the group of every selected test, and which groups stop at their first failure.
 
 It also finds the configuration errors, among them two files with one node
-id and a partial selection of a group that allows none, and identifies the
-runs that pytest-waves leaves alone (section 2 of
+id, two selected tests with one node id in two groups, and a partial
+selection of a group that allows none, and identifies the runs that
+pytest-waves leaves alone (section 2 of
 docs/design/pytest-waves-architecture.md).
 """
 from __future__ import annotations
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import NamedTuple, Protocol
 
 import pytest
+# Not pytest.fail.Exception and pytest.skip.Exception: a plugin can put its own functions there, as pytest-robotframework does with fail.
+from _pytest.outcomes import Failed, Skipped
 
 #: The keyword of wave_group by which a group allows no partial selection (open item 21).
 _KEYWORD = "no_partial_selection"
@@ -52,7 +55,7 @@ class Classification(NamedTuple):
     waves: tuple[str, ...]
     #: The waves whose failure does not block the next wave.
     continue_on_failure: frozenset[str]
-    #: The group of every selected test, by node id.
+    #: The group of every selected test, by node id, also of those of the earlier collections of the session (with_earlier).
     groups: dict[str, Group]
     #: The groups that stop at their first failure.  The flag is kept beside the groups, not in
     #: them: a group is its wave, its kind and its key, and tests that disagree on it are an error.
@@ -136,7 +139,8 @@ def classify(
 
     ``files`` are the file collectors that reported, on every collection.
     The classification keeps tests and groups under their node ids, so two
-    files with one node id are a configuration error (open item 25).
+    files with one node id are a configuration error (open item 25), and so
+    are two selected tests with one node id in two groups (open item 28).
     """
     waves = tuple(config.getini("waves"))
     default = config.getini("waves_default")
@@ -472,7 +476,7 @@ def _module_asks(key: str, node: pytest.Item | pytest.Collector, collection: Col
         if isinstance(child, pytest.Class):
             try:
                 _ = collection.listed(child) and child.obj
-            except (Exception, pytest.skip.Exception, pytest.fail.Exception):
+            except (Exception, Skipped, Failed):
                 child.__dict__.pop("_obj", None)  # pytest keeps the object first, and would not read its markers again
             if _asks(child, ("module",)):
                 return True
@@ -714,7 +718,8 @@ def unknown(nodeid: str) -> pytest.UsageError:
     return pytest.UsageError(
         f"{nodeid}: a hook put this test into the run, or gave it this node id, after pytest-waves had read the tests at the end "
         "of the collection, so its wave is not known. Do it in pytest_collection_modifyitems instead; with anyio, put its marker "
-        "in the test file or set anyio_mode = auto"
+        "in the test file or set anyio_mode = auto; with a plugin that collects while the tests run, as pytest-cleanslate does, "
+        "run without waves (--no-waves)"
     )
 
 
@@ -727,8 +732,17 @@ def moved(nodeid: str) -> pytest.UsageError:
     """
     return pytest.UsageError(
         f"{nodeid}: this test is not in a place of its group: after pytest-waves had put the tests in order at the end of the "
-        "collection, a hook moved a test, put one in once more, or gave one the node id of a test of another group. So the waves "
-        "and the groups would not run in their order. Do it in pytest_collection_modifyitems instead"
+        "collection, a hook moved a test, put one in once more or one of an earlier collection, or gave one the node id of a test "
+        "of another group. So the waves and the groups would not run in their order. Do it in pytest_collection_modifyitems instead"
+    )
+
+
+def out_of_order(nodeid: str, wave: str, other: str, *, late: bool) -> pytest.UsageError:
+    """The error for a test that starts while one of an earlier wave has not run, or once one of a later wave has started (open item 28)."""
+    when = f"after a test of wave {other!r}" if late else f"while tests of wave {other!r} have not run yet"
+    return pytest.UsageError(
+        f"{nodeid}: this test of wave {wave!r} starts {when}: a plugin or a hook runs the tests in an order of its own, so the waves "
+        "do not hold. Run without it, or without waves (--no-waves)"
     )
 
 

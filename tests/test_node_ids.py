@@ -447,7 +447,7 @@ def test_file_of_which_pytest_makes_no_report_does_not_count(pytester, run, monk
     # The collection of the second file has started, and it ends the run with an exception of which pytest makes no report, as
     # Ctrl-C does.  The run ends as without pytest-waves, and shows the exception.  In parallel, the exit code of
     # pytest-xdist is that of an internal error or not, depending on which worker ends first.
-    result = run("-c", "pytest.ini", "../o1/test_x.py", "../o2/test_y.py")
+    result = run("-c", "pytest.ini", "../o1/test_x.py", "../o2/test_y.py", internal_error=True)
     assert result.errors == []
     assert result.ret == pytest.ExitCode.INTERNAL_ERROR or (result.workers and result.ret != pytest.ExitCode.USAGE_ERROR)
     assert "SystemExit" in result.stdout.str() + result.stderr.str()
@@ -595,9 +595,20 @@ def test_m():
             "test_x[a-b-c]",
             "the named group 'mine' of wave 'first' and the group 'test_m.py' of wave 'first'",
         ),
+        (
+            CASES.format(marks='pytest.mark.wave_group("mine")').replace('id="b-c")', 'id="b-c", marks=pytest.mark.wave_group("yours"))'),
+            "test_x[a-b-c]",
+            "the named group 'mine' of wave 'first' and the named group 'yours' of wave 'first'",
+        ),
+        (
+            CASES.format(marks='pytest.mark.wave_group("test_m.py")'),
+            "test_x[a-b-c]",
+            "the named group 'test_m.py' of wave 'first' and the group 'test_m.py' of wave 'first'",
+        ),
         (DOCTEST, "test_m", "the group 'test_m.py' of wave 'first' and the named group 'login' of wave 'first'"),
     ],
-    ids=["two cases in two waves", "two cases in two groups", "a doctest and a function"],
+    ids=["two cases in two waves", "two cases in two groups", "two cases in two named groups",
+         "two cases in a named group and in one of its name", "a doctest and a function"],
 )
 def test_two_tests_with_one_node_id_in_two_groups_are_a_configuration_error(pytester, run, text, name, groups):
     project(pytester, {"test_m.py": text}, at=".")

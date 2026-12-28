@@ -197,10 +197,10 @@ MUTATIONS = [
         "stop of a group checked before the missing verdict and the block",
         "plugin.py",
         "        if self._state is not None:\n            cause = self._state.blocked_by(wave)\n",
-        "        group = self.classification.groups[item.nodeid]\n"
+        "        group = self.classification.groups[test]\n"
         "        failed = self._failures.first(group) if group in self.classification.stops else None\n"
-        "        if failed is not None:\n"
-        '            self._skips[item.nodeid] = {"kind": "stopped", "cause": _place(group.wave, group, failed)}\n'
+        "        if failed is not None and self._failures.first(id(item)) is None:\n"
+        '            self._skips[test] = {"kind": "stopped", "cause": _place(group.wave, group, failed)}\n'
         '            pytest.skip(f"{title(group)} {group.key!r} is stopped: {failed} failed")\n'
         "        if self._state is not None:\n"
         "            cause = self._state.blocked_by(wave)\n",
@@ -220,7 +220,7 @@ MUTATIONS = [
         '            pytest.skip(f"{title(group)} {group.key!r} is stopped: {failed} failed")\n',
         "        group = self.classification.groups[test]\n"
         "        failed = self._failures.first(group) if group in self.classification.stops else None\n"
-        "        if failed is not None:\n"
+        "        if failed is not None and self._failures.first(id(item)) is None:\n"
         '            self._skips[test] = {"kind": "stopped", "cause": _place(group.wave, group, failed)}\n'
         '            pytest.skip(f"{title(group)} {group.key!r} is stopped: {failed} failed")\n'
         "        if cause is not None:\n"
@@ -235,6 +235,18 @@ MUTATIONS = [
         "",
     ),
     Mutation(
+        "stop of a group reaches a failed test whose report has another node id where a plugin runs it once more (open item 28)",
+        "plugin.py",
+        "            itself = test == running and",
+        "            itself = self.running is not None and self.running.nodeid == report.nodeid and",
+    ),
+    Mutation(
+        "stop of a group goes by the node id that a test has when it starts, not by that under which it was classified (open item 28)",
+        "plugin.py",
+        "        group = self.classification.groups[test]\n        failed = ",
+        "        group = self.classification.groups.get(item.nodeid, self.classification.groups[test])\n        failed = ",
+    ),
+    Mutation(
         "stop of a group does not reach a test that has passed where a plugin runs it once more (open item 28)",
         "plugin.py",
         "            self._failures.add(self.classification.groups[test], test, report, id(self.running) if itself else None)\n",
@@ -245,20 +257,20 @@ MUTATIONS = [
     Mutation(
         "stop of a group does not reach a test while which a failed report of another comes (open item 28)",
         "plugin.py",
-        "            itself = self.running is not None and self._test_of(self.running) == test and test not in self._skips\n",
+        "            itself = test == running and test not in self._skips\n",
         "            itself = self.running is not None and test not in self._skips\n",
     ),
     Mutation(
         "stop of a group does not reach a test that it has skipped and that failed then in the teardown of its module, where a plugin runs it once more (open item 28)",
         "plugin.py",
-        " == test and test not in self._skips\n",
-        " == test\n",
+        "            itself = test == running and test not in self._skips\n",
+        "            itself = test == running\n",
     ),
     Mutation(
         "stop of a group reaches a test that failed in its setup or its teardown where a plugin runs it once more (open item 28)",
         "plugin.py",
-        "            itself = self.running is not None and",
-        '            itself = report.when == "call" and self.running is not None and',
+        "            itself = test == running and",
+        '            itself = report.when == "call" and test == running and',
     ),
     Mutation(
         "failed test run once more although its wave has been blocked in the meantime (open item 28)",
@@ -410,8 +422,11 @@ MUTATIONS = [
     Mutation(
         "test released by the shutdown command left out after other runtest hooks (runtest_protocol without tryfirst)",
         "plugin.py",
-        "    @pytest.hookimpl(tryfirst=True)\n    def pytest_runtest_protocol",
-        "    def pytest_runtest_protocol",
+        "        return self._run.leave_out(item, nextitem)\n",
+        "\n"
+        '    @pytest.hookimpl(specname="pytest_runtest_protocol")\n'
+        "    def pytest_runtest_protocol_leave_out(self, item: pytest.Item, nextitem: pytest.Item | None) -> bool | None:\n"
+        "        return self._run.leave_out(item, nextitem)\n",
     ),
     Mutation(
         "tests sorted by wave only, groups not kept together",
@@ -545,57 +560,83 @@ MUTATIONS = [
     Mutation(
         "changes after the collection: a test whose wave is not known no error before the first test (open item 28)",
         "plugin.py",
-        "        for item, test, _ in notes:\n"
+        "        for item, test in notes:\n"
         "            if test not in groups or not begun and item.nodeid not in groups:\n"
         "                self._end(unknown(item.nodeid), config)\n",
-        "        for item, test, _ in notes:\n"
+        "        for item, test in notes:\n"
         "            if test not in groups or not begun and item.nodeid not in groups:\n"
         "                return\n",
     ),
     Mutation(
         "changes after the collection: the error names the last test whose wave is not known, not the first (open item 28)",
         "plugin.py",
-        "        for item, test, _ in notes:\n",
-        "        for item, test, _ in reversed(notes):\n",
+        "        for item, test in notes:\n"
+        "            if test not in groups or",
+        "        for item, test in reversed(notes):\n"
+        "            if test not in groups or",
     ),
     Mutation(
         "changes after the collection: a test that is not in a place of its group no error (open item 28)",
         "plugin.py",
-        "                self._end(moved(item.nodeid), config)\n",
-        "                break\n",
+        "            self._end(moved(misplaced(self._orders[-1])), config)\n",
+        "            pass\n",
     ),
     Mutation(
         "changes after the collection: the node id of a test of another group no error for a test that stands in a place of its own (open item 28)",
         "plugin.py",
-        "            if not begun and groups[item.nodeid] != groups[test] or groups[test] not in orders[id(order)]:",
-        "            if groups[test] not in orders[id(order)]:",
+        "if not begun and groups[item.nodeid] != groups[test] or groups[test] not in rest:",
+        "if groups[test] not in rest:",
+    ),
+    Mutation(
+        "changes after the collection: the places of a group take any number of its tests (open item 28)",
+        "plugin.py",
+        "            for item, test in notes:\n"
+        '                if not begun and groups[item.nodeid] != groups[test] or groups[test] not in rest:  # "in" goes on there\n'
+        "                    return item.nodeid\n",
+        "            last = None\n"
+        "            for item, test in notes:\n"
+        "                if not begun and groups[item.nodeid] != groups[test] or groups[test] != last and groups[test] not in rest:\n"
+        "                    return item.nodeid\n"
+        "                last = groups[test]\n",
+    ),
+    Mutation(
+        "changes after the collection: the error for a place names the last test that is not in one of its group (open item 28)",
+        "plugin.py",
+        '                if not begun and groups[item.nodeid] != groups[test] or groups[test] not in rest:  # "in" goes on there\n'
+        "                    return item.nodeid\n"
+        "            return None\n",
+        "                if not begun and groups[item.nodeid] != groups[test] or groups[test] not in rest:\n"
+        "                    last = item.nodeid\n"
+        "            return locals().get('last')\n",
     ),
     Mutation(
         "changes after the collection: only the node ids compared, not the order of the groups (open item 28)",
         "plugin.py",
-        "            if not begun and groups[item.nodeid] != groups[test] or groups[test] not in orders[id(order)]:",
-        "            if not begun and groups[item.nodeid] != groups[test]:",
+        "if not begun and groups[item.nodeid] != groups[test] or groups[test] not in rest:",
+        "if not begun and groups[item.nodeid] != groups[test]:",
     ),
     Mutation(
         "changes after the collection: the waves compared, and not the groups in them (open item 28)",
         "plugin.py",
-        "or groups[test] not in orders[id(order)]:",
-        "or not any(groups[test].wave == group.wave for group in orders[id(order)]):",
+        "or groups[test] not in rest:",
+        "or not any(groups[test].wave == group.wave for group in rest):",
     ),
     Mutation(
         "changes after the collection: the groups compared place by place, so that a test that is gone is an error (open item 28)",
         "plugin.py",
-        "or groups[test] not in orders[id(order)]:",
-        "or groups[test] != next(orders[id(order)], None):",
+        "or groups[test] not in rest:",
+        "or groups[test] != next(rest, None):",
     ),
     Mutation(
         "changes after the collection: a test that changes its place inside its group an error (open item 28)",
         "plugin.py",
-        "        for item, test, order in notes:\n",
-        "        places = iter(self._orders)\n"
-        "        for item, test, order in notes:\n"
-        "            if test not in places:\n"
-        "                self._end(moved(item.nodeid), config)\n",
+        "            rest = iter(order)\n"
+        "            for item, test in notes:\n",
+        "            rest = iter(order)\n"
+        "            places = iter([test for _, test in self._tests.values()])\n"
+        "            for item, test in notes:\n"
+        "                if test not in places:\n"
+        "                    return item.nodeid\n",
     ),
     Mutation(
         "changes after the collection: the node id of another test of its own group an error (open item 28)",
@@ -604,23 +645,73 @@ MUTATIONS = [
         "not begun and item.nodeid != test",
     ),
     Mutation(
-        "changes after the collection: a new test in the place of another has a place wherever it stands, also in one of another group (open item 28)",
+        "changes after the collection: the error for a place before that for a wave that is not known, so that one that was moved hides one whose wave is not known (open item 28)",
         "plugin.py",
-        "self._orders.get(item.nodeid, [])",
-        "[self.classification.groups[item.nodeid]] if item.nodeid in self.classification.groups else []",
-    ),
-    Mutation(
-        "changes after the collection: the errors in the order of the tests, so that one that was moved hides one whose wave is not known (open item 28)",
-        "plugin.py",
-        "        for item, test, _ in notes:\n"
+        "        for item, test in notes:\n"
         "            if test not in groups or not begun and item.nodeid not in groups:\n"
         "                self._end(unknown(item.nodeid), config)\n"
-        "        orders = {id(order): iter(order) for _, _, order in notes}\n"
-        "        for item, test, order in notes:\n",
-        "        orders = {id(order): iter(order) for _, _, order in notes}\n"
-        "        for item, test, order in notes:\n"
+        "\n"
+        "        def misplaced(order: list[Group]) -> str | None:\n"
+        "            rest = iter(order)\n"
+        "            for item, test in notes:\n"
+        '                if not begun and groups[item.nodeid] != groups[test] or groups[test] not in rest:  # "in" goes on there\n'
+        "                    return item.nodeid\n"
+        "            return None\n"
+        "\n"
+        "        if all(map(misplaced, reversed(self._orders))):\n"
+        "            self._end(moved(misplaced(self._orders[-1])), config)\n",
+        "        def misplaced(order: list[Group]) -> str | None:\n"
+        "            rest = iter(order)\n"
+        "            for item, test in notes:\n"
+        "                if test in groups and (not begun and groups.get(item.nodeid, groups[test]) != groups[test] or groups[test] not in rest):\n"
+        "                    return item.nodeid\n"
+        "            return None\n"
+        "\n"
+        "        if all(map(misplaced, reversed(self._orders))):\n"
+        "            self._end(moved(misplaced(self._orders[-1])), config)\n"
+        "        for item, test in notes:\n"
         "            if test not in groups or not begun and item.nodeid not in groups:\n"
         "                self._end(unknown(item.nodeid), config)\n",
+    ),
+    Mutation(
+        "changes after the collection: a new test in the place of another has a place wherever it stands, also in one of another group (open item 28)",
+        "plugin.py",
+        "        if all(map(misplaced, reversed(self._orders))):\n"
+        "            self._end(moved(misplaced(self._orders[-1])), config)\n"
+        "        self._tests.update((id(note[0]), note) for note in notes)  # one that a hook put in the place of another has none yet\n",
+        "        new = [note for note in notes if id(note[0]) not in self._tests]\n"
+        '        self._put = [*getattr(self, "_put", []), *new]\n'
+        "        notes = [note for note in notes if note not in self._put]\n"
+        "        if all(map(misplaced, reversed(self._orders))):\n"
+        "            self._end(moved(misplaced(self._orders[-1])), config)\n"
+        "        self._tests.update((id(note[0]), note) for note in [*notes, *new])\n",
+    ),
+    Mutation(
+        "changes after the collection: of three collections of the session only the orders of the first and of the last count (open item 28)",
+        "plugin.py",
+        "        if all(map(misplaced, reversed(self._orders))):\n",
+        "        if all(map(misplaced, [self._orders[-1], self._orders[0]])):\n",
+    ),
+    Mutation(
+        "changes after the collection: copies of the tests of an earlier collection the error, also in the order of that one (open item 28)",
+        "plugin.py",
+        "        if all(map(misplaced, reversed(self._orders))):\n",
+        "        known = all(id(item) in self._tests for item in items)\n"
+        "        if misplaced(self._orders[-1]) and (not known or all(map(misplaced, self._orders))):\n",
+    ),
+    Mutation(
+        "changes after the collection: the tests of the last collection of the session the error in the order of an earlier one (open item 28)",
+        "plugin.py",
+        "        if all(map(misplaced, reversed(self._orders))):\n",
+        "        last = not begun and {*map(id, items)} <= {*[*self._tests][-len(self._orders[-1]):]}\n"
+        "        if misplaced(self._orders[-1]) and (last or all(map(misplaced, self._orders))):\n",
+    ),
+    Mutation(
+        "changes after the collection: one test too many no error where the session has collected the same tests twice (open item 28)",
+        "plugin.py",
+        "        if all(map(misplaced, reversed(self._orders))):\n",
+        "        twice = [group for group in self._orders[-1] for _ in range(self._orders.count(self._orders[-1]))]\n"
+        "        if all(map(misplaced, [twice, *self._orders])):\n",
     ),
     Mutation(
         "changes after the collection: the tests compared where nothing is classified, in a run that is left alone and in the controller, so that the run ends with an internal error (open item 28)",
@@ -688,6 +779,36 @@ MUTATIONS = [
         "",
     ),
     Mutation(
+        "changes after the collection: the tests compared when the run loop begins in one process only, not in a worker (open item 28)",
+        "plugin.py",
+        "    if run is not None:\n"
+        "        run.compare(session.items, config)\n",
+        "    if run is not None and not in_worker:\n"
+        "        run.compare(session.items, config)\n",
+    ),
+    Mutation(
+        "changes after the collection: the tests compared when the run loop begins in a worker only (open item 28)",
+        "plugin.py",
+        "    if run is not None:\n"
+        "        run.compare(session.items, config)\n",
+        "    if in_worker:\n"
+        "        run.compare(session.items, config)\n",
+    ),
+    Mutation(
+        "changes after the collection: the node ids compared before the wrappers and the tryfirst hooks of pytest_runtestloop (open item 28)",
+        "plugin.py",
+        "    @pytest.hookimpl(wrapper=True, tryfirst=True)\n"
+        "    def pytest_runtest_logreport(self, report: pytest.TestReport) -> Generator",
+        "    @pytest.hookimpl(wrapper=True, tryfirst=True)\n"
+        "    def pytest_runtestloop(self, session: pytest.Session) -> Generator[None, object, object]:\n"
+        "        if not session.testsfailed:\n"
+        "            self._run.compare(session.items, session.config)\n"
+        "        return (yield)\n"
+        "\n"
+        "    @pytest.hookimpl(wrapper=True, tryfirst=True)\n"
+        "    def pytest_runtest_logreport(self, report: pytest.TestReport) -> Generator",
+    ),
+    Mutation(
         "changes after the collection: the tests not compared with --waves-plan (open item 28)",
         "plugin.py",
         "    if run is not None:\n"
@@ -747,6 +868,464 @@ MUTATIONS = [
         "        if not self._compared and self.worker is not None:\n",
     ),
     Mutation(
+        "changes after the collection: the tests compared once more only after the other wrappers of pytest_runtest_protocol (open item 28)",
+        "plugin.py",
+        "        if not self._compared:\n"
+        "            self.compare(item.session.items, item.config, begun=True)\n"
+        "            self._compared = True\n"
+        "        if self._test_of(item) is not None:\n"
+        "            self._tests[id(item)] = self._note(item)\n"
+        "\n"
+        "    def start(self, item: pytest.Item) -> None:\n",
+        "        if self._test_of(item) is not None:\n"
+        "            self._tests[id(item)] = self._note(item)\n"
+        "\n"
+        "    def start(self, item: pytest.Item) -> None:\n"
+        "        if not self._compared:\n"
+        "            self.compare(item.session.items, item.config, begun=True)\n"
+        "            self._compared = True\n"
+        "        self._start(item)\n"
+        "\n"
+        "    def _start(self, item: pytest.Item) -> None:\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that starts before the waves before its own are over no error (open item 28)",
+        "plugin.py",
+        "                    raise out_of_order(nodeid, wave, self._wave(left), late=False)\n",
+        "                    pass\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that starts once one of a later wave has started no error (open item 28)",
+        "plugin.py",
+        "            raise out_of_order(nodeid, wave, waves[self._latest], late=True)\n",
+        "            return\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test of the wave that is not over an error as well (open item 28)",
+        "plugin.py",
+        "            for left in (*self._started, *map(self._test_of, self._ordered.items)):\n"
+        "                if left not in self._over and waves.index(self._wave(left)) < place:\n",
+        "            before = True\n"
+        "            for left in (*self._started, *map(self._test_of, self._ordered.items)):\n"
+        "                before = before and left != test\n"
+        "                if left not in self._over and waves.index(self._wave(left)) < place + before:\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: only the first test that has not run looked at, so that a hook can move the others while the tests run (open item 28)",
+        "plugin.py",
+        "                if left not in self._over and waves.index(self._wave(left)) < place:\n"
+        "                    raise out_of_order(nodeid, wave, self._wave(left), late=False)\n",
+        "                if left not in self._over:\n"
+        "                    if waves.index(self._wave(left)) < place:\n"
+        "                        raise out_of_order(nodeid, wave, self._wave(left), late=False)\n"
+        "                    break\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: no error once a test of an earlier wave has failed (open item 28)",
+        "plugin.py",
+        "        if self._ordered is None or test in self._over:\n",
+        "        if self._ordered is None or test in self._over or self._state.blocked_by(self._wave(test)) is not None:\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a wave in waves_continue_on_failure not waited for (open item 28)",
+        "plugin.py",
+        "                if left not in self._over and waves.index(self._wave(left)) < place:\n",
+        "                goes_on = self.classification.continue_on_failure\n"
+        "                if left not in self._over and waves.index(self._wave(left)) < place and self._wave(left) not in goes_on:\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a worker of a parallel run waits for the tests that other workers run (open item 28)",
+        "plugin.py",
+        "            self._ordered = session if self.worker is None and self._collects else None\n",
+        "            self._ordered = session if self._collects else None\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that has run an error when it runs once more after one of a later wave has started (open item 28)",
+        "plugin.py",
+        "        if self._ordered is None or test in self._over:\n",
+        "        if self._ordered is None:\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a hook has taken out of the run waited for (open item 28)",
+        "plugin.py",
+        "            for left in (*self._started, *map(self._test_of, self._ordered.items)):\n",
+        "            for left in [test for _, test in [*self._tests.values()][-len(self._orders[-1]) :]]:\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that is under way not waited for once a hook has taken it out of the run (open item 28)",
+        "plugin.py",
+        "            for left in (*self._started, *map(self._test_of, self._ordered.items)):\n",
+        "            for left in map(self._test_of, self._ordered.items):\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test in pytest_runtest_protocol not waited for once a hook has taken it out of the run (open item 28)",
+        "plugin.py",
+        "        self._started[test] = None\n",
+        "        if test != self._current():\n"
+        "            self._started[test] = None\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: the tests of the earlier waves looked at at the start of every test, not only at that of the first one of a wave (open item 28)",
+        "plugin.py",
+        "        if place > self._latest:\n",
+        "        if place >= self._latest:\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a hook adds while the tests run ends the run with an internal error when the next wave begins (open item 28)",
+        "plugin.py",
+        "        self._over: set[str | None] = {None}\n",
+        "        self._over: set[str | None] = set()\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: not looked at in a later collection of the run (open item 28)",
+        "plugin.py",
+        "            self._ordered = session if self.worker is None and self._collects else None\n",
+        "            self._ordered = session if self.worker is None and self._collects and not self._orders else None\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: the last wave that has begun kept when the tests of the run are collected anew (open item 28)",
+        "plugin.py",
+        "            self._latest = 0\n",
+        "",
+    ),
+    Mutation(
+        "an order of a plugin's own: what a plugin has the session collect while the tests run looked at as well (open item 28)",
+        "plugin.py",
+        "            self._ordered = session if self.worker is None and self._collects else None\n",
+        "            self._ordered = session if self.worker is None else None\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test of which a plugin reports a result of its own never over (open item 28)",
+        "plugin.py",
+        "            if test != running and (report.when != \"setup\" or not report.passed):\n"
+        "                self._over.add(test)\n",
+        "",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test of which a plugin reports only a setup that did not pass never over (open item 28)",
+        "plugin.py",
+        "            if test != running and (report.when != \"setup\" or not report.passed):\n",
+        "            if test != running and report.when == \"call\":\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test of which a plugin reports only the teardown never over (open item 28)",
+        "plugin.py",
+        "            if test != running and (report.when != \"setup\" or not report.passed):\n",
+        "            if test != running and (report.when == \"call\" or report.when == \"setup\" and not report.passed):\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test of which a plugin reports only a setup that failed never over (open item 28)",
+        "plugin.py",
+        "            if test != running and (report.when != \"setup\" or not report.passed):\n",
+        "            if test != running and (report.when != \"setup\" or report.skipped):\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test of which a plugin reports only a skip never over (open item 28)",
+        "plugin.py",
+        "            if test != running and (report.when != \"setup\" or not report.passed):\n",
+        "            if test != running and (report.when != \"setup\" or report.failed):\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test over once a plugin reports that its setup passed (open item 28)",
+        "plugin.py",
+        "            if test != running and (report.when != \"setup\" or not report.passed):\n",
+        "            if test != running:\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test of which a plugin reports a result while another one is in pytest_runtest_protocol never over (open item 28)",
+        "plugin.py",
+        "            if test != running and (report.when != \"setup\" or not report.passed):\n",
+        "            if running is None and (report.when != \"setup\" or not report.passed):\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test over before the report of its teardown (open item 28)",
+        "plugin.py",
+        "                self._in_order(item.nodeid, test)\n",
+        "                self._in_order(item.nodeid, test)\n"
+        '        if report.when == "call":\n'
+        "            self._over.add(test)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test over only with its protocol, also where a plugin runs the next one before that is over (open item 28)",
+        "plugin.py",
+        '        if report.when == "teardown":\n'
+        "            self._over.add(test)\n"
+        "        elif",
+        '        if report.when == "teardown":\n'
+        "            if test != self._current():\n"
+        "                self._over.add(test)\n"
+        "        elif",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a plugin runs without pytest_runtest_protocol over only once a report of it is logged (open item 28)",
+        "plugin.py",
+        "        if report.when == \"teardown\":\n"
+        "            self._over.add(test)\n",
+        "        if report.when == \"teardown\":\n"
+        "            if test == self._current():\n"
+        "                self._over.add(test)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test over only with its protocol when its teardown fails, also where a plugin runs the next one before that is over (open item 28)",
+        "plugin.py",
+        "        if report.when == \"teardown\":\n"
+        "            self._over.add(test)\n",
+        "        if report.when == \"teardown\":\n"
+        "            if report.passed:\n"
+        "                self._over.add(test)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that pytest-waves has skipped counts as over only with its protocol, also where a plugin runs the next one before that is over (open item 28)",
+        "plugin.py",
+        '        if report.when == "teardown":\n'
+        "            self._over.add(test)\n",
+        '        if report.when == "teardown":\n'
+        "            if test not in self._skips:\n"
+        "                self._over.add(test)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a plugin runs without a report of pytest never over (open item 28)",
+        "plugin.py",
+        "            run.finish(item)\n",
+        "",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test over at its start, so that one of the next wave can run inside it (open item 28)",
+        "plugin.py",
+        "        self._started[test] = None\n",
+        "        self._over.add(test)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a plugin runs without pytest_runtest_protocol not looked at (open item 28)",
+        "plugin.py",
+        "                self._in_order(item.nodeid, test)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a plugin runs without pytest_runtest_protocol looked at only where pytest makes the report of its setup (open item 28)",
+        "plugin.py",
+        '            if report.when != "setup" or not skipped:\n',
+        '            if report.when == "setup" and not skipped:\n',
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a plugin runs without pytest_runtest_protocol looked at only when it has run (open item 28)",
+        "plugin.py",
+        '            if report.when != "setup" or not skipped:\n',
+        '            if report.when == "call":\n',
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a plugin runs without pytest_runtest_protocol taken for one that starts where it is skipped before anything of it runs (open item 28)",
+        "plugin.py",
+        "            skipped = report.skipped or call.excinfo and isinstance(call.excinfo.value, XFailed)\n",
+        "            skipped = call.excinfo and isinstance(call.excinfo.value, XFailed)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a plugin runs without pytest_runtest_protocol taken for one that starts where its mark xfail says not to run it (open item 28)",
+        "plugin.py",
+        "            skipped = report.skipped or call.excinfo and isinstance(call.excinfo.value, XFailed)\n",
+        "            skipped = report.skipped\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a plugin runs without pytest_runtest_protocol taken for one that starts where it is skipped once one of a later wave has started (open item 28)",
+        "plugin.py",
+        '            if report.when != "setup" or not skipped:\n',
+        "            late = test is not None and self._ordered is not None and self.classification.waves.index(self._wave(test)) < self._latest\n"
+        '            if report.when != "setup" or not skipped or late:\n',
+    ),
+    Mutation(
+        "an order of a plugin's own: the exception of pytest.xfail looked up in the function that is there, which can be one of a plugin's own (open item 28)",
+        "plugin.py",
+        "            skipped = report.skipped or call.excinfo and isinstance(call.excinfo.value, XFailed)\n",
+        "            skipped = report.skipped or call.excinfo and isinstance(call.excinfo.value, pytest.xfail.Exception)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a plugin runs without pytest_runtest_protocol taken for one that does not start where its setup fails (open item 28)",
+        "plugin.py",
+        '            if report.when != "setup" or not skipped:\n',
+        '            if report.when != "setup" or report.passed:\n',
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a plugin runs without pytest_runtest_protocol looked at only until one of a later wave has started (open item 28)",
+        "plugin.py",
+        "                self._in_order(item.nodeid, test)\n",
+        "                if self._ordered is None or self.classification.waves.index(self._wave(test)) >= self._latest:\n"
+        "                    self._in_order(item.nodeid, test)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: the error for a test that a plugin runs without pytest_runtest_protocol names the node id under which it was classified (open item 28)",
+        "plugin.py",
+        "                self._in_order(item.nodeid, test)\n",
+        "                self._in_order(test, test)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test of which a plugin runs the body alone not looked at where that is skipped (open item 28)",
+        "plugin.py",
+        '            if report.when != "setup" or not skipped:\n',
+        "            if not skipped:\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test of which a plugin reports a result of its own taken for one that starts (open item 28)",
+        "plugin.py",
+        "            running = self._current()\n",
+        "            running = self._current()\n"
+        "            if running is None and not report.skipped:\n"
+        "                self._in_order(report.nodeid, test)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test whose start a hook logs taken for one that runs (open item 28)",
+        "plugin.py",
+        "            self._failures.start(test)\n",
+        "            if self.running is None:\n"
+        "                self._in_order(nodeid, test)\n"
+        "            self._failures.start(test)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: tests that a plugin runs inside an object that is no test not looked at (open item 28)",
+        "plugin.py",
+        "        elif test != self._current():\n",
+        "        elif test != self._current() and (self.running is None or self._current() is not None):\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that a plugin runs without pytest_runtest_protocol inside that hook for another one not looked at (open item 28)",
+        "plugin.py",
+        "        elif test != self._current():\n",
+        "        elif self._current() is None:\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: only the first early test of a wave the error where a plugin catches it (open item 28)",
+        "plugin.py",
+        "        if place > self._latest:\n"
+        "            for left in",
+        "        if place > self._latest:\n"
+        "            self._latest = place\n"
+        "            for left in",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that has run an error when it runs once more after a later collection of the run (open item 28)",
+        "plugin.py",
+        "            self._started = {}\n"
+        "            self._orders",
+        "            self._started = {}\n"
+        "            self._over = {None}\n"
+        "            self._orders",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that did not come to its end still waited for when the tests of the run are collected anew (open item 28)",
+        "plugin.py",
+        "            self._started = {}\n",
+        "",
+    ),
+    Mutation(
+        "an order of a plugin's own: the order still looked at once a plugin has had the session collect while the tests run (open item 28)",
+        "plugin.py",
+        "            self._ordered = session if self.worker is None and self._collects else None\n",
+        "            self._ordered = session if self.worker is None and self._collects else self._ordered\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: not looked at in the run once a plugin has had the session collect before (open item 28)",
+        "plugin.py",
+        "            self._ordered = session if self.worker is None and self._collects else None\n",
+        "            self._apart = getattr(self, \"_apart\", False) or not self._collects\n"
+        "            self._ordered = session if self.worker is None and not self._apart else None\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: what a plugin has the session collect once a collection of the run has failed looked at as well (open item 28)",
+        "plugin.py",
+        "        try:\n"
+        "            return (yield)\n"
+        "        finally:\n"
+        "            self._collects = before\n",
+        "        result = yield\n"
+        "        self._collects = before\n"
+        "        return result\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: what a tryfirst wrapper of pytest_collection has the session collect not looked at (open item 28)",
+        "plugin.py",
+        "    @pytest.hookimpl(wrapper=True, tryfirst=True)\n"
+        "    def pytest_collection(self)",
+        "    @pytest.hookimpl(wrapper=True)\n"
+        "    def pytest_collection(self)",
+    ),
+    Mutation(
+        "an order of a plugin's own: what a hook has the session collect once it has called pytest_collection inside that hook not looked at (open item 28)",
+        "plugin.py",
+        "            self._collects = before\n",
+        "            self._collects = False\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: looked at only after the tryfirst hooks, so that one of them can run an early test (open item 28)",
+        "plugin.py",
+        "        self._run.start(item)\n"
+        "        return self._run.leave_out(item, nextitem)\n",
+        "        if id(item) not in self._run._tests:\n"
+        "            self._run.start(item)\n"
+        "        return self._run.leave_out(item, nextitem)\n"
+        "\n"
+        '    @pytest.hookimpl(specname="pytest_runtest_protocol")\n'
+        "    def pytest_runtest_protocol_order(self, item: pytest.Item) -> None:\n"
+        "        self._run.start(item)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that has another node id by now not waited for (open item 28)",
+        "plugin.py",
+        "            for left in (*self._started, *map(self._test_of, self._ordered.items)):\n",
+        "            named = (item.nodeid if item.nodeid in self.classification.groups else None for item in self._ordered.items)\n"
+        "            for left in (*self._started, *named):\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a copy of a test that has run an error when it starts after a test of a later wave (open item 28)",
+        "plugin.py",
+        "        self._in_order(item.nodeid, self._test_of(item))\n",
+        '        if item.__dict__.setdefault("_itself", item) is not item:\n'
+        "            self._over.discard(self._test_of(item))\n"
+        "        self._in_order(item.nodeid, self._test_of(item))\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test that was refused taken for one that has run, so that a plugin that catches the error runs it when it starts it once more (open item 28)",
+        "plugin.py",
+        "            result = yield\n"
+        "            run.finish(item)\n"
+        "            return result\n"
+        "        finally:\n",
+        "            return (yield)\n"
+        "        finally:\n"
+        "            run.finish(item)\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: a test whose protocol ends with an exception of a hook taken for one that has run (open item 28)",
+        "plugin.py",
+        "            run.finish(item)\n"
+        "            return result\n"
+        "        finally:\n",
+        "            run.finish(item)\n"
+        "            return result\n"
+        "        except pytest.UsageError:\n"
+        "            raise\n"
+        "        except BaseException:\n"
+        "            run.finish(item)\n"
+        "            raise\n"
+        "        finally:\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: the error names the wave of the test in place of the one that is not over (open item 28)",
+        "plugin.py",
+        "out_of_order(nodeid, wave, self._wave(left), late=False)",
+        "out_of_order(nodeid, wave, wave, late=False)",
+    ),
+    Mutation(
+        "an order of a plugin's own: the error names the node id under which the test was classified (open item 28)",
+        "plugin.py",
+        "        self._in_order(item.nodeid, self._test_of(item))\n",
+        "        self._in_order(self._test_of(item), self._test_of(item))\n",
+    ),
+    Mutation(
+        "an order of a plugin's own: the error names the wave of the test in place of the later one that has started (open item 28)",
+        "plugin.py",
+        "out_of_order(nodeid, wave, waves[self._latest], late=True)",
+        "out_of_order(nodeid, wave, wave, late=True)",
+    ),
+    Mutation(
         "changes after the collection: the tests compared again at the start of each test (open item 28)",
         "plugin.py",
         "            self.compare(item.session.items, item.config, begun=True)\n"
@@ -794,7 +1373,7 @@ MUTATIONS = [
     Mutation(
         "node ids that change: the tests not known by their objects from the end of the collection on (open item 28)",
         "plugin.py",
-        "            self._tests.update((id(item), (item, item.nodeid, order)) for item in session.items)\n",
+        "            self._tests.update((id(item), (item, item.nodeid)) for item in session.items)\n",
         "",
     ),
     Mutation(
@@ -806,15 +1385,15 @@ MUTATIONS = [
     Mutation(
         "node ids that change: a test known by an attribute of its own, which a copy of it has as well (open item 28)",
         "plugin.py",
-        "        return self._tests.get(id(item)) or (item, item.nodeid, self._orders.get(item.nodeid, []))\n",
-        "        note = self._tests.get(id(item)) or (item, item.nodeid, self._orders.get(item.nodeid, []))\n"
+        "        return self._tests.get(id(item)) or (item, item.nodeid)\n",
+        "        note = self._tests.get(id(item)) or (item, item.nodeid)\n"
         '        return item.__dict__.setdefault("_waves_note", note)\n',
     ),
     Mutation(
         "node ids that change: a test that a hook puts in after the end of the collection unknown, also with the node id of one that was classified (open item 28)",
         "plugin.py",
-        "self._tests.get(id(item)) or (item, item.nodeid, self._orders.get(item.nodeid, []))",
-        "self._tests.get(id(item)) or (item, None, [])",
+        "self._tests.get(id(item)) or (item, item.nodeid)",
+        "self._tests.get(id(item)) or (item, None)",
     ),
     Mutation(
         "node ids that change: a test that comes later not known by its object from its start on (open item 28)",
@@ -822,7 +1401,7 @@ MUTATIONS = [
         "        if self._test_of(item) is not None:\n"
         "            self._tests[id(item)] = self._note(item)\n",
         "        if self._test_of(item) is not None:\n"
-        "            self._tests.setdefault(id(item), (item, None, []))\n",
+        "            self._tests.setdefault(id(item), (item, None))\n",
     ),
     Mutation(
         "node ids that change: a parked test told by its node id (open item 28)",
@@ -874,13 +1453,11 @@ MUTATIONS = [
         "changes after the collection: a new test that a plugin runs inside another no error (open item 28)",
         "plugin.py",
         "        around, run.running = run.running, item\n"
-        "        try:\n"
-        "            return (yield)\n",
+        "        try:\n",
         "        around, run.running = run.running, item\n"
         "        if around is not None:\n"
-        "            run._tests.setdefault(id(item), (item, item.nodeid, []))\n"
-        "        try:\n"
-        "            return (yield)\n",
+        "            run._tests.setdefault(id(item), (item, item.nodeid))\n"
+        "        try:\n",
     ),
     Mutation(
         "changes after the collection: an object of a plugin that enters the wrappers alone, as pytest-asyncio-concurrent does for the tests that it runs together, taken for a new test (open item 28)",
@@ -904,6 +1481,12 @@ MUTATIONS = [
         "groups=self.groups",
     ),
     Mutation(
+        "changes after the collection: the groups of the last collection of the session not stopped by their first failure (open item 28)",
+        "classify.py",
+        "stops=earlier.stops | self.stops",
+        "stops=earlier.stops",
+    ),
+    Mutation(
         "changes after the collection: the groups of an earlier collection of the session no longer stopped by their first failure (open item 28)",
         "classify.py",
         "stops=earlier.stops | self.stops",
@@ -916,28 +1499,16 @@ MUTATIONS = [
         "wholes=self.wholes",
     ),
     Mutation(
-        "changes after the collection: the tests of all collections of the session compared with the order of the last one (open item 28)",
-        "plugin.py",
-        "        orders = {id(order): iter(order) for _, _, order in notes}\n",
-        "        orders = {id(order): iter(next(reversed(self._orders.values()))) for _, _, order in notes}\n",
+        "changes after the collection: the plan does not say which groups of the last collection of the session allow no partial selection (open item 28)",
+        "classify.py",
+        "wholes=earlier.wholes | self.wholes",
+        "wholes=earlier.wholes",
     ),
     Mutation(
-        "changes after the collection: a test that a hook puts in the place of one of an earlier collection of the session compared with the order of the last one (open item 28)",
+        "node ids that change: only the notes of the last collection kept, so that a test of an earlier one that has another node id since its run is an error when it runs once more (open item 28)",
         "plugin.py",
-        "self._orders.get(item.nodeid, [])",
-        "next(reversed(self._orders.values()))",
-    ),
-    Mutation(
-        "changes after the collection: only the notes of the last collection kept, so that a test of an earlier one is compared with the order of the last one (open item 28)",
-        "plugin.py",
-        "            self._tests.update((id(item), (item, item.nodeid, order)) for item in session.items)\n",
-        "            self._tests = {id(item): (item, item.nodeid, order) for item in session.items}\n",
-    ),
-    Mutation(
-        "changes after the collection: a copy of a test that is in two collections of the session compared with the order of the first one (open item 28)",
-        "plugin.py",
-        "            self._orders.update((item.nodeid, order) for item in session.items)\n",
-        "            self._orders = {**{item.nodeid: order for item in session.items}, **self._orders}\n",
+        "            self._tests.update((id(item), (item, item.nodeid)) for item in session.items)\n",
+        "            self._tests = {id(item): (item, item.nodeid) for item in session.items}\n",
     ),
     Mutation(
         "changes after the collection: the failures of the tests of an earlier collection of the session forgotten, so that they block nothing in a later one (open item 28)",
@@ -959,11 +1530,28 @@ MUTATIONS = [
         "groups={**self.groups, **earlier.groups}",
     ),
     Mutation(
-        "changes after the collection: the tests of each collection of the session compared with the order of all of them, one after the other (open item 28)",
+        "changes after the collection: the tests compared with the order of all collections of the session, one after the other, so that those of an earlier one have places as well (open item 28)",
         "plugin.py",
-        "            order = [self.classification.groups[item.nodeid] for item in session.items]\n",
-        "            order = next(iter(self._orders.values()), [])\n"
-        "            order += [self.classification.groups[item.nodeid] for item in session.items]\n",
+        "        if all(map(misplaced, reversed(self._orders))):\n",
+        "        if misplaced([group for order in self._orders for group in order]):\n",
+    ),
+    Mutation(
+        "changes after the collection: the tests compared with the order of the first collection of the session (open item 28)",
+        "plugin.py",
+        "        if all(map(misplaced, reversed(self._orders))):\n",
+        "        if misplaced(self._orders[0]):\n",
+    ),
+    Mutation(
+        "changes after the collection: the tests compared with the order of the last collection of the session alone, so that those of an earlier one that a hook puts back are an error (open item 28)",
+        "plugin.py",
+        "        if all(map(misplaced, reversed(self._orders))):\n",
+        "        if misplaced(self._orders[-1]):\n",
+    ),
+    Mutation(
+        "changes after the collection: the error for a place names the first test that is not in one in the order of the first collection of the session (open item 28)",
+        "plugin.py",
+        "            self._end(moved(misplaced(self._orders[-1])), config)\n",
+        "            self._end(moved(misplaced(self._orders[0])), config)\n",
     ),
     Mutation(
         "node ids that change: the hooks around the tests registered with the plugin, so that those of a conftest file below the root directory come before them (open item 28)",
@@ -977,6 +1565,19 @@ MUTATIONS = [
         "plugin.py",
         "            if not session.config.pluginmanager.is_registered(self._around):  # a session can end its collection more than once\n",
         "            if True:\n",
+    ),
+    Mutation(
+        "node ids that change: the outermost test taken for the one that runs where a plugin runs one inside another (open item 28)",
+        "plugin.py",
+        "        around, run.running = run.running, item\n",
+        "        around, run.running = run.running, run.running or item\n",
+    ),
+    Mutation(
+        "node ids that change: a start with the node id of another test taken for one of that test (open item 28)",
+        "plugin.py",
+        "        test = self._test(nodeid)\n",
+        "        known = self.classification is not None and nodeid in self.classification.groups\n"
+        "        test = nodeid if known else self._test(nodeid)\n",
     ),
     Mutation(
         "node ids that change: the hook around each test comes after those of the plugins (trylast) (open item 28)",
@@ -1045,11 +1646,8 @@ MUTATIONS = [
     Mutation(
         "node ids that change: the start of an attempt told by its node id alone (open item 28)",
         "plugin.py",
-        "        test = self._test(nodeid)\n"
-        "        if test is not None:\n"
-        "            self._failures.start(test)\n",
-        "        if self.classification is not None and nodeid in self.classification.groups:\n"
-        "            self._failures.start(nodeid)\n",
+        "        test = self._test(nodeid)\n",
+        "        test = nodeid if self.classification is not None and nodeid in self.classification.groups else None\n",
     ),
     Mutation(
         "node ids that change: a start with the node id of another test taken for one of the test that runs, whose failures are then not taken back (open item 28)",
@@ -1144,13 +1742,13 @@ MUTATIONS = [
     Mutation(
         "node ids that change: the test around another not the one that runs again where that one ends with an exception (open item 28)",
         "plugin.py",
-        "        try:\n"
-        "            return (yield)\n"
+        "            return result\n"
         "        finally:\n"
         "            run.running = around\n",
-        "        result = yield\n"
-        "        run.running = around\n"
-        "        return result\n",
+        "            run.running = around\n"
+        "            return result\n"
+        "        finally:\n"
+        "            pass\n",
     ),
     Mutation(
         "report of a worker crash carries no attribute",
@@ -1494,49 +2092,108 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: a collector whose own collection failed collected again for the check",
         "plugin.py",
-        "        self._collection.add(collector, report.result)\n",
-        "        self._collection.add(collector, report.result)\n"
+        "        self._collection.add(collector, children)\n",
+        "        self._collection.add(collector, children)\n"
         "        if report.failed:\n"
         "            del self._collection._children[id(collector)]\n",
     ),
     Mutation(
         "whole-group selection: a result of a report that can be read only once read before pytest reads it, so that its tests do not run (open item 28)",
         "plugin.py",
-        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
-        "                report.result = list(report.result)\n",
+        "                report.result = iter(children) if isinstance(report.result, Iterator) else children\n",
         "",
+    ),
+    Mutation(
+        "whole-group selection: a list in place of a result of a report that can be read only once, so that a project that uses nothing of pytest-waves ends with an internal error where it leads back to its collector (open item 28)",
+        "plugin.py",
+        "                report.result = iter(children) if isinstance(report.result, Iterator) else children\n",
+        "                report.result = children\n",
     ),
     Mutation(
         "whole-group selection: a result of a report that can be read only once left to pytest, so that a test of it that is left out is missed (open item 28)",
         "plugin.py",
-        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
-        "                report.result = list(report.result)\n"
-        "        finally:\n"
-        "            self._collection.own = own\n"
-        "        self._collection.add(collector, report.result)\n",
-        "        finally:\n"
-        "            self._collection.own = own\n"
-        "        if isinstance(report.result, list):\n"
-        "            self._collection.add(collector, report.result)\n",
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read\n"
+        "                children = list(children)\n"
+        "                report.result = iter(children) if isinstance(report.result, Iterator) else children\n",
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):\n"
+        "                children = []\n",
     ),
     Mutation(
         "whole-group selection: a new list made of each result of a report, so that pytest does not go through the list that a hook gave it and can still change (open item 28)",
         "plugin.py",
-        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
-        "                report.result = list(report.result)\n",
-        "            report.result = list(report.result)\n",
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read\n",
+        "            if True:\n",
+    ),
+    Mutation(
+        "whole-group selection: a new list made of each result of a report that is no list, also of a sequence that a hook gave it and can still change (open item 28)",
+        "plugin.py",
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read\n",
+        "            if not isinstance(children, list):\n",
+    ),
+    Mutation(
+        "whole-group selection: a result of a report that has a length taken for one that can be read again, so that the tests of a bar over an iterator are lost (open item 28)",
+        "plugin.py",
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read\n",
+        "            if not hasattr(children, \"__len__\"):\n",
+    ),
+    Mutation(
+        "whole-group selection: a list made of a set or of a dict that a hook gives a report (open item 28)",
+        "plugin.py",
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read\n",
+        "            if not isinstance(children, Sequence):\n",
+    ),
+    Mutation(
+        "whole-group selection: a result that can be read only once read in the reports of modules and classes alone (open item 28)",
+        "plugin.py",
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read\n",
+        "            if isinstance(collector, (pytest.Module, pytest.Class)) and not isinstance(children, (Sequence, Set, Mapping, MappingView)):\n",
+    ),
+    Mutation(
+        "whole-group selection: the tests of a result that can be read only once given to pytest in another order (open item 28)",
+        "plugin.py",
+        "                children = list(children)\n",
+        "                children = [*children][::-1]\n",
+    ),
+    Mutation(
+        "whole-group selection: a usage error of a hook in the check lost when the session collects once more, so that a part of the group runs (open item 28)",
+        "plugin.py",
+        "                self._children.pop(id(collector), None)\n",
+        "",
+    ),
+    Mutation(
+        "whole-group selection: a collector whose collection a hook ends with an exception before pytest-waves sees it start collected again at each later end (open item 28)",
+        "plugin.py",
+        "                if id(collector) not in self._children:  # it came before pytest_collectstart of pytest-waves\n"
+        "                    self.add(collector, [])\n",
+        "",
+    ),
+    Mutation(
+        "whole-group selection: an exception of a hook that comes once the collector counts as one that reported no error (open item 28)",
+        "plugin.py",
+        "            if report.failed:\n",
+        "            if report.failed and not self._children[id(collector)]:\n",
+    ),
+    Mutation(
+        "whole-group selection: an exception of a hook that is no Exception, as asyncio.CancelledError, in the check ends the run with an internal error (decision 4)",
+        "plugin.py",
+        "except BaseException as error:",
+        "except (Exception, SystemExit, pytest.skip.Exception, pytest.fail.Exception) as error:",
     ),
     Mutation(
         "whole-group selection: a result of a report that can be read only once read when its collector is no longer being collected, so that what it has the session collect counts and every run is refused (open item 28)",
         "plugin.py",
-        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
-        "                report.result = list(report.result)\n"
+        "            children = report.result\n"
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read\n"
+        "                children = list(children)\n"
+        "                report.result = iter(children) if isinstance(report.result, Iterator) else children\n"
         "        finally:\n"
         "            self._collection.own = own\n",
         "        finally:\n"
         "            self._collection.own = own\n"
-        "        if not isinstance(report.result, list):\n"
-        "            report.result = list(report.result)\n",
+        "        children = report.result\n"
+        "        if not isinstance(children, (Sequence, Set, Mapping, MappingView)):\n"
+        "            children = list(children)\n"
+        "            report.result = iter(children) if isinstance(report.result, Iterator) else children\n",
     ),
     Mutation(
         "whole-group selection: the children of the first report of a collector kept, not those of its last",
@@ -1598,13 +2255,31 @@ MUTATIONS = [
         "            if False:\n",
     ),
     Mutation(
+        "whole-group selection: the reports followed only until they come back to the node or to the first collector on the way, so that a run does not end where they lead back to a later one (open item 28)",
+        "plugin.py",
+        "        while lister is not None and not _of_directory(lister) and id(lister) not in way:\n",
+        "        while lister is not None and not _of_directory(lister) and lister is not node and id(lister) not in [*way][:1]:\n",
+    ),
+    Mutation(
+        "whole-group selection: thirty collectors taken for many, so that the tests of the last modules are missed that a module class gives one in the report of the other (open item 28)",
+        "plugin.py",
+        "_MANY = 50\n",
+        "_MANY = 30\n",
+    ),
+    Mutation(
+        "whole-group selection: the third of many modules, one in the report of the other, taken for one made without end, so that its tests are missed (open item 28)",
+        "plugin.py",
+        "            if many and [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 2:\n",
+        "            if many and [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 1:\n",
+    ),
+    Mutation(
         "whole-group selection: the fourth of the modules that a module class gives one in the report of the other taken for one made without end, so that its tests are missed (open item 28)",
         "plugin.py",
         "            if many and [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 2:\n",
         "            if [one.nodeid for one in self._way(collector)].count(collector.nodeid) > 2:\n",
     ),
     Mutation(
-        "whole-group selection: each module of a file counted twice, when its collection starts and with its report, so that the last tests are missed of thirty modules made one in the report of the other (open item 28)",
+        "whole-group selection: each module of a file counted twice, when its collection starts and with its report, so that the last tests are missed of fifty-one modules made one in the report of the other (open item 28)",
         "plugin.py",
         "            many = len({*map(id, self._reported.get(collector.nodeid, []))}) > _MANY\n",
         "            many = len(self._reported.get(collector.nodeid, [])) > _MANY\n",
@@ -1683,8 +2358,56 @@ MUTATIONS = [
     Mutation(
         "whole-group selection: a collector that exits when it is collected for the check ends the run with an internal error (decision 4)",
         "plugin.py",
-        "            except SystemExit as error:  # pytest makes no report of it\n",
-        "            except NotImplementedError as error:\n",
+        "pytest.UsageError, pytest.Session.Failed):",
+        "pytest.UsageError, pytest.Session.Failed, SystemExit):",
+    ),
+    Mutation(
+        "whole-group selection: a hook that raises an exception when a collector is collected for the check ends the run with an internal error (decision 4)",
+        "plugin.py",
+        "except BaseException as error:",
+        "except (SystemExit, pytest.skip.Exception, pytest.fail.Exception) as error:",
+    ),
+    Mutation(
+        "whole-group selection: a hook that calls pytest.skip outside of pytest's own report when a collector is collected for the check ends the run with an internal error (decision 4)",
+        "plugin.py",
+        "pytest.UsageError, pytest.Session.Failed):",
+        "pytest.UsageError, pytest.Session.Failed, pytest.skip.Exception):",
+    ),
+    Mutation(
+        "whole-group selection: a hook that calls pytest.fail outside of pytest's own report when a collector is collected for the check ends the run with an internal error (decision 4)",
+        "plugin.py",
+        "pytest.UsageError, pytest.Session.Failed):",
+        "pytest.UsageError, pytest.Session.Failed, pytest.fail.Exception):",
+    ),
+    Mutation(
+        "whole-group selection: pytest.exit in a hook when a collector is collected for the check a collector that fails to collect, so that the run does not end as it says (decision 4)",
+        "plugin.py",
+        "except (KeyboardInterrupt, Exit, pytest.UsageError, pytest.Session.Failed):",
+        "except (KeyboardInterrupt, pytest.UsageError, pytest.Session.Failed):",
+    ),
+    Mutation(
+        "whole-group selection: a usage error of a hook when a collector is collected for the check a collector that fails to collect (decision 4)",
+        "plugin.py",
+        "except (KeyboardInterrupt, Exit, pytest.UsageError, pytest.Session.Failed):",
+        "except (KeyboardInterrupt, Exit, pytest.Session.Failed):",
+    ),
+    Mutation(
+        "whole-group selection: the end after so many failures a collector that fails to collect when it comes in the check (decision 4)",
+        "plugin.py",
+        "except (KeyboardInterrupt, Exit, pytest.UsageError, pytest.Session.Failed):",
+        "except (KeyboardInterrupt, Exit, pytest.UsageError):",
+    ),
+    Mutation(
+        "whole-group selection: Ctrl-C in the check a collector that fails to collect (decision 4)",
+        "plugin.py",
+        "except (KeyboardInterrupt, Exit, pytest.UsageError, pytest.Session.Failed):",
+        "except (Exit, pytest.UsageError, pytest.Session.Failed):",
+    ),
+    Mutation(
+        "whole-group selection: the exception of pytest.exit looked up in the function that is there, which can be one of a plugin's own, where the check collects (open item 28)",
+        "plugin.py",
+        "except (KeyboardInterrupt, Exit, pytest.UsageError, pytest.Session.Failed):",
+        "except (KeyboardInterrupt, pytest.exit.Exception, pytest.UsageError, pytest.Session.Failed):",
     ),
     Mutation(
         "whole-group selection: a collector whose collection exits collected again for the check, though a wrapper of a conftest made a report of it (open item 28)",
@@ -1704,11 +2427,13 @@ MUTATIONS = [
         "plugin.py",
         "        try:\n"
         "            report = yield\n"
-        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
-        "                report.result = list(report.result)\n"
+        "            children = report.result\n"
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read\n"
+        "                children = list(children)\n"
+        "                report.result = iter(children) if isinstance(report.result, Iterator) else children\n"
         "        finally:\n"
         "            self._collection.own = own\n"
-        "        self._collection.add(collector, report.result)\n"
+        "        self._collection.add(collector, children)\n"
         "        if isinstance(collector, pytest.File):\n"
         "            self._collection.files.append(collector)\n"
         "        return report\n"
@@ -1716,14 +2441,16 @@ MUTATIONS = [
         "    def pytest_collectstart(self, collector: pytest.Collector) -> None:\n",
         "        try:\n"
         "            report = yield\n"
-        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
-        "                report.result = list(report.result)\n"
+        "            children = report.result\n"
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read\n"
+        "                children = list(children)\n"
+        "                report.result = iter(children) if isinstance(report.result, Iterator) else children\n"
         "        except BaseException:\n"
         "            self._collection.add(collector, [])\n"
         "            raise\n"
         "        finally:\n"
         "            self._collection.own = own\n"
-        "        self._collection.add(collector, report.result)\n"
+        "        self._collection.add(collector, children)\n"
         "        if isinstance(collector, pytest.File):\n"
         "            self._collection.files.append(collector)\n"
         "        return report\n"
@@ -2288,6 +3015,12 @@ MUTATIONS = [
         "plugin.py",
         "                    if _in_file(holder) != around.get(kind):\n",
         '                    if kind not in around or kind == "module" and _in_file(holder) != around[kind]:\n',
+    ),
+    Mutation(
+        "whole-group selection: what a hook gives of a class in the report of another class of the same name missed (open item 28)",
+        "plugin.py",
+        "    return node.nodeid, _file(node)\n",
+        "    return node.name, _file(node)\n",
     ),
     Mutation(
         "whole-group selection: what a hook gives of a module in the report of another module missed (open item 28)",
@@ -3005,30 +3738,31 @@ MUTATIONS = [
         "plugin.py",
         "        try:\n"
         "            report = yield\n"
-        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
-        "                report.result = list(report.result)\n"
+        "            children = report.result\n"
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read\n"
+        "                children = list(children)\n"
+        "                report.result = iter(children) if isinstance(report.result, Iterator) else children\n"
         "        finally:\n"
         "            self._collection.own = own\n",
         "        try:\n"
         "            report = yield\n"
-        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
-        "                report.result = list(report.result)\n"
+        "            children = report.result\n"
+        "            if not isinstance(children, (Sequence, Set, Mapping, MappingView)):  # a generator does what the collector does when it is read\n"
+        "                children = list(children)\n"
+        "                report.result = iter(children) if isinstance(report.result, Iterator) else children\n"
         "        finally:\n"
         "            self._collection.own = True\n",
     ),
     Mutation(
         "whole-group selection: the doctests of a module that no report lists left out after a module whose collection ended with an exception, so that a part passes (open item 28)",
         "plugin.py",
-        "        try:\n"
-        "            report = yield\n"
-        "            if not isinstance(report.result, list):  # a generator runs what the collector does only when it is read\n"
-        "                report.result = list(report.result)\n"
         "        finally:\n"
-        "            self._collection.own = own\n",
-        "        report = yield\n"
-        "        if not isinstance(report.result, list):\n"
-        "            report.result = list(report.result)\n"
-        "        self._collection.own = own\n",
+        "            self._collection.own = own\n"
+        "        self._collection.add(collector, children)\n",
+        "        except BaseException:\n"
+        "            raise\n"
+        "        self._collection.own = own\n"
+        "        self._collection.add(collector, children)\n",
     ),
     Mutation(
         "whole-group selection: a module that a hook has the session collect at the end counted, though no test of it is in the run, so that every run is refused (open item 28)",
@@ -4739,6 +5473,14 @@ MUTATIONS = [
         "            self._started",
     ),
     Mutation(
+        "report that a worker sends once its last test has ended ends the run with an internal error (open item 28)",
+        "scheduler.py",
+        "        if sent:\n"
+        "            test = self._collections[report.node][sent[0]]\n",
+        "        if sent is not None:\n"
+        "            test = self._collections[report.node][sent[0]]\n",
+    ),
+    Mutation(
         "node ids that change: a report that a plugin makes in the controller for something that is no test ends the run with an internal error (open item 28)",
         "scheduler.py",
         "        elif self.classification is None or test not in self.classification.groups:\n",
@@ -6190,7 +6932,7 @@ MUTATIONS = [
         "classify.py",
         "            try:\n"
         "                _ = collection.listed(child) and child.obj\n"
-        "            except (Exception, pytest.skip.Exception, pytest.fail.Exception):\n"
+        "            except (Exception, Skipped, Failed):\n"
         '                child.__dict__.pop("_obj", None)  # pytest keeps the object first, and would not read its markers again\n',
         "",
     ),
@@ -6199,21 +6941,27 @@ MUTATIONS = [
         "classify.py",
         "            try:\n"
         "                _ = collection.listed(child) and child.obj\n"
-        "            except (Exception, pytest.skip.Exception, pytest.fail.Exception):\n"
+        "            except (Exception, Skipped, Failed):\n"
         '                child.__dict__.pop("_obj", None)  # pytest keeps the object first, and would not read its markers again\n',
         "            _ = collection.listed(child) and child.obj\n",
     ),
     Mutation(
         "whole-group selection: a class whose object skips when it is read is an internal error (open item 28)",
         "classify.py",
-        "except (Exception, pytest.skip.Exception, pytest.fail.Exception):",
-        "except (Exception, pytest.fail.Exception):",
+        "except (Exception, Skipped, Failed):",
+        "except (Exception, Failed):",
     ),
     Mutation(
         "whole-group selection: a class whose object fails with pytest.fail when it is read is an internal error (open item 28)",
         "classify.py",
-        "except (Exception, pytest.skip.Exception, pytest.fail.Exception):",
-        "except (Exception, pytest.skip.Exception):",
+        "except (Exception, Skipped, Failed):",
+        "except (Exception, Skipped):",
+    ),
+    Mutation(
+        "whole-group selection: the exceptions of pytest.skip and pytest.fail looked up in the functions that are there, which can be a plugin's own, where a class cannot be read (open item 28)",
+        "classify.py",
+        "            except (Exception, Skipped, Failed):\n",
+        "            except (Exception, pytest.skip.Exception, pytest.fail.Exception):\n",
     ),
     Mutation(
         "whole-group selection: a class whose markers could not be read keeps its object, so its collection for the check does not fail (open item 28)",
@@ -6401,7 +7149,7 @@ MUTATIONS = [
         "            modules = list(dict.fromkeys(_outermost(item, pytest.File) for item in items))\n",
     ),
     Mutation(
-        "whole-group selection: of two selected tests with one node id only the last has its group checked (open item 28)",
+        "whole-group selection: of two selected tests with one node id the first counts as left out (open item 28)",
         "classify.py",
         "    for item, group in selected:\n"
         "        if group.kind in in_groups:\n"
@@ -8061,6 +8809,18 @@ MUTATIONS = [
         "classify.py",
         "        if groups.setdefault(item.nodeid, group) != group:\n",
         "        if groups.setdefault(item.nodeid, group) is None:\n",
+    ),
+    Mutation(
+        "two selected tests with one node id in two groups that differ by the key alone no error (open item 28)",
+        "classify.py",
+        "        if groups.setdefault(item.nodeid, group) != group:\n",
+        '        if groups.setdefault(item.nodeid, group)._replace(key="") != group._replace(key=""):\n',
+    ),
+    Mutation(
+        "two selected tests with one node id in two groups that differ by the kind alone no error (open item 28)",
+        "classify.py",
+        "        if groups.setdefault(item.nodeid, group) != group:\n",
+        '        if groups.setdefault(item.nodeid, group)._replace(kind="") != group._replace(kind=""):\n',
     ),
     Mutation(
         "tests with one node id: two in two waves no error where the kind and the key of their groups are the same (open item 28)",
