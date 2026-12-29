@@ -25,7 +25,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # The interrupt after 20 seconds in tests/conftest.py does not work on Windows, so a run that
     # hangs would otherwise hang the job.  The tests run in one process, as in a user's first run,
-    # and a job takes up to about 21 minutes on Windows (open item 13).
+    # and a job takes up to about 24 minutes on Windows (open item 13).
     timeout-minutes: 60
     # The development version of pytest-xdist warns of its changes before they are released; it
     # does not block.

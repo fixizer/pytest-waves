@@ -119,8 +119,9 @@ def _full_check() -> str:
     import mutation_part
 
     parts = [process for process in mutation_part._processes() if "mutation_part.py" in process]
-    queues = [f"{pid} {command}" for pid, (_, _, arguments, _) in mutation_part._table().items()
-              if "mutation_machines.py --here queue " in (command := " ".join(arguments))]
+    # As arguments of their own: the command of a shell can have the same words.
+    queues = [f"{pid} {' '.join(arguments)}" for pid, (_, _, arguments, _) in mutation_part._table().items()
+              if "mutation_machines.py\0--here\0queue\0" in "\0".join(arguments)]
     return next(iter(parts + queues), "")
 
 

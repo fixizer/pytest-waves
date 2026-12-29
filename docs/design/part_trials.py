@@ -197,10 +197,11 @@ in which everything that it writes lies, its records too.  So what else runs on
 the computer or lies in its /tmp does not matter to it (only a file of the eight
 names in / has every start refused), and it changes nothing there.  But a part
 on the computer itself sees its processes, and to it they are those of
-tests/mutation_part.py.  So rules does not start beside a check, a part, a sweep
-or another trial (exit code 2), and no part starts while it runs.  With names it
-runs these trials alone.  It prints of each what it shows and what was not so,
-then with the record; the exit code is 1 when something was not so.
+tests/mutation_part.py.  So no part starts while rules runs, and rules does not
+start beside a check, a part, the queue of a machine, which starts the next part,
+a sweep or another trial (exit code 2).  With names it runs these trials alone.
+It prints of each what it shows and what was not so, then with the record; the
+exit code is 1 when something was not so.
 
 standin sleeps for SECONDS: a Python that runs this helper, which the command
 of a part tells as a process of itself, for trials (v) and (w).
@@ -867,12 +868,14 @@ def _blocked(how: str, wait: float | None, record: Path, command: list[str], sho
     else:
         reader, output = pty.openpty()
         filler = os.open(os.ttyname(output), os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY)
-        filled = 0
-        try:
-            while True:
+        filled, refused = 0, 0
+        while refused < 5:  # the system moves on what stands in it a moment after a write, and then it takes more
+            try:
                 filled += os.write(filler, b"x" * 1024)
-        except BlockingIOError:
-            pass
+                refused = 0
+            except BlockingIOError:
+                refused += 1
+                time.sleep(0.1)
         os.close(filler)
         print(f"the output: a terminal that holds {filled} bytes, to the brim, and whose other side nobody reads",
               flush=True)
@@ -1509,8 +1512,13 @@ def _rules(names: list[str]) -> int:
         print("rules needs root, unshare and setpriv of util-linux, and a Python that does not lie below /tmp")
         return 2
     # From the computer itself its processes can be seen, and a state that a part writes there would name them.
-    if running := _script()._processes():
-        print("rules does not start beside a check, a part, a sweep or another trial:", *running, sep="\n    ")
+    # Between two parts of a full check only the queue of the machine runs, which stops when its next part is refused.
+    script = _script()
+    queues = [f"{pid} {' '.join(arguments)}" for pid, (_, _, arguments, _) in script._table().items()
+              if "mutation_machines.py\0--here\0queue\0" in "\0".join(arguments)]
+    if running := script._processes() + queues:
+        print("rules does not start beside a check, a part, the queue of a machine, a sweep or another trial:", *running,
+              sep="\n    ")
         return 2
     # The shell is the first process there: it takes the processes that lose their parent.  The script passes over its
     # ancestors, but not over the first process of all, and would take this helper there for another trial.

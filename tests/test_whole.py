@@ -2848,7 +2848,7 @@ def test_class_is_checked_only_when_a_test_directly_in_it_asks(pytester, run):
 
 
 #: What a hook gives as the result of a report in place of a list.  An iterator can be read only once, and so can a progress bar over
-#: one: it has a length, also where nobody knows the length, as that of tqdm.
+#: one: it has a __len__, also where nobody knows the length, as that of tqdm.
 RESULTS = {
     "an iterator": "iter(collector.collect())",
     "a bar over an iterator": "Bar(iter(collector.collect()))",

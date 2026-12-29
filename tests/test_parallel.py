@@ -730,8 +730,10 @@ def test_run_in_which_no_test_is_selected_ends_as_pytest_ends_it(pytester, run):
 def verdict_for_b_lost(monkeypatch):
     """A malfunction: the verdict for wave b, the second wave, never reaches the channel.
 
-    A correct run never misses a verdict.  Only the controller, which runs in
-    this process, is changed.  The workers are as they always are.
+    By itself a run that is not being stopped never misses one: it takes a test
+    or a plugin that interferes, such as a test that empties the temporary
+    directory (open item 28).  Only the controller, which runs in this process,
+    is changed.  The workers are as they always are.
     """
     write_verdict = Channel.write_verdict
 
@@ -790,8 +792,10 @@ def test_test_that_has_a_next_item_but_no_verdict_is_an_error(pytester, run, ver
     # The worker runs a test only once it has received the item after it.  test_b1 and test_b2
     # had their next items, so each is reported as an error, and neither runs.  test_b3 was
     # released by the shutdown command, as the waiting tests of the other workers are when -x
-    # stops the run: it is neither run nor reported.
+    # stops the run: it is neither run nor reported.  But nothing stops this run, so its worker gets
+    # an error.
     assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.collection_errors == ["gw0"]
     assert result.outcomes == {"test_a.py::test_a": "passed", "test_b.py::test_b1": "error", "test_b.py::test_b2": "error"}
     assert [note.name for note in pytester.path.glob("ran-*")] == ["ran-test_a"]
     result.stdout.fnmatch_lines(["ERROR test_b.py::test_b1 - *wave 'b' has no verdict*"])
@@ -800,6 +804,215 @@ def test_test_that_has_a_next_item_but_no_verdict_is_an_error(pytester, run, ver
     for nodeid in ("test_b.py::test_b1", "test_b.py::test_b2"):
         assert result.attributes[(nodeid, "setup")] == in_b
         assert result.attributes[(nodeid, "teardown")] == in_b
+
+
+def test_worker_that_leaves_out_a_test_whose_wave_has_a_verdict_is_an_error(pytester, run, verdict_for_b_lost):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    # As pytest-cov does, which writes no report if tests have failed and --no-cov-on-fail is given.
+    pytester.makeconftest(
+        """
+        import pytest
+
+
+        @pytest.hookimpl(wrapper=True)
+        def pytest_runtestloop(session):
+            result = yield
+            if not hasattr(session.config, "workerinput"):
+                print("failed at the end of the loop:", session.testsfailed)
+            return result
+        """
+    )
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            def test_a():
+                pass
+        """,
+        test_b="""
+            import enum
+
+            import pytest
+
+
+            class Wave(enum.StrEnum):
+                B = "b"
+
+
+            @pytest.mark.wave(Wave.B)  # execnet cannot send a member of an enum
+            def test_b():
+                assert False
+        """,
+    )
+
+    result = run("-n", "1")
+
+    # The worker finds no verdict for its last test and takes the run for one that is being stopped.  Nothing has stopped it, so it
+    # does not pass as if test_b, which fails, were not there.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {"test_a.py::test_a": "passed"}
+    assert result.collection_errors == ["gw0"]
+    result.stdout.fnmatch_lines(
+        [
+            "*failed at the end of the loop: 1",
+            "worker gw0 did not run test_b.py::test_b: it did not find the verdict for wave 'b' in *pytest-waves-*",
+        ]
+    )
+
+
+@pytest.mark.parametrize("options, first", [("tryfirst=True", "pass"), ("wrapper=True", "yield")], ids=["first", "a wrapper"])
+def test_worker_that_leaves_out_a_test_where_a_conftest_gives_the_scheduler_is_an_error(pytester, run, options, first):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    # pytest-xdist takes the scheduler of the first hook that gives one, so pytest-waves is not asked.  A wrapper puts its own in the
+    # place of that of pytest-waves.
+    pytester.makeconftest(
+        f"""
+        import pytest
+        from xdist.scheduler import LoadScheduling
+
+
+        @pytest.hookimpl({options})
+        def pytest_xdist_make_scheduler(config, log):
+            {first}
+            return LoadScheduling(config, log)
+        """
+    )
+    pytester.makepyfile(
+        test_a="""
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            def test_a():
+                pass
+        """,
+        test_b="""
+            import pytest
+
+
+            @pytest.mark.wave("b")
+            def test_b():
+                assert False
+        """,
+    )
+
+    result = run("-n", "2")
+
+    # Nothing gives a verdict in this run, and each test is the last one of its worker, so none runs.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {}
+    assert sorted(result.collection_errors) == ["gw0", "gw1"]
+    result.stdout.fnmatch_lines_random(
+        [
+            "worker gw? did not run test_a.py::test_a: it did not find the verdict for wave 'a' in *pytest-waves-*",
+            "worker gw? did not run test_b.py::test_b: it did not find the verdict for wave 'b' in *pytest-waves-*",
+        ]
+    )
+
+
+def test_worker_that_leaves_out_a_test_is_an_error_also_where_another_one_crashes_and_nothing_reports_it(pytester, run):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    # pytest-xdist reports no failure for a worker that crashes with no test running, and with the scheduler of a conftest pytest-waves
+    # does not know.
+    pytester.makeconftest(
+        """
+        import os
+
+        import pytest
+        from xdist.scheduler import LoadScheduling
+
+
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_xdist_make_scheduler(config, log):
+            return LoadScheduling(config, log)
+
+
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_sessionfinish(session):
+            if getattr(session.config, "workerinput", {}).get("workerid") == "gw0":
+                os._exit(1)
+        """
+    )
+    test = """
+        import pytest
+
+
+        @pytest.mark.wave("{name}")
+        def test_{name}():
+            assert False
+    """
+    pytester.makepyfile(**{f"test_{name}": test.format(name=name) for name in "ab"})
+
+    result = run("-n", "2")
+
+    # Neither test has run.  That of gw0 is not named, since a worker that crashes gives no output.
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == {}
+    assert result.collection_errors == ["gw1"]
+
+
+@pytest.mark.parametrize("others", [0, 2], ids=["the last test of its wave", "two others follow"])
+def test_test_of_a_worker_that_is_shut_down_alone_while_it_waits_is_an_error(pytester, run, others):
+    pytester.makeini("[pytest]\nwaves = a b\n")
+    # As a plugin could that ends a worker for which there is nothing to do.  test_a waits until that worker has ended.
+    pytester.makeconftest(
+        """
+        import pathlib
+
+        nodes = []
+
+
+        def pytest_testnodeready(node):
+            nodes.append(node)
+
+
+        def pytest_runtest_logreport(report):
+            if hasattr(report, "node") and report.nodeid == "test_a.py::test_a" and report.when == "setup":
+                for node in nodes:
+                    if node is not report.node:
+                        node.shutdown()
+
+
+        def pytest_testnodedown(node):
+            pathlib.Path(__file__).with_name("down").touch()
+        """
+    )
+    in_b = """
+        import pytest
+
+
+        @pytest.mark.wave("b")
+        def test_b():
+            pass
+    """
+    pytester.makepyfile(
+        test_a="""
+            import pathlib
+            import time
+
+            import pytest
+
+
+            @pytest.mark.wave("a")
+            def test_a():
+                end = time.monotonic() + 10
+                while not pathlib.Path(__file__).with_name("down").exists() and time.monotonic() < end:
+                    time.sleep(0.01)
+        """,
+        **{f"test_b{number}": in_b for number in range(others + 1)},
+    )
+
+    result = run("-n", "2")
+
+    # The run goes on without the test that waited in that worker, also if there is no other one in its wave.
+    tests = {f"test_b{number}.py::test_b" for number in range(others + 1)}
+    [left_out] = tests - set(result.outcomes)
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert result.outcomes == dict.fromkeys(["test_a.py::test_a", *(tests - {left_out})], "passed")
+    assert len(result.collection_errors) == 1
+    result.stdout.fnmatch_lines([f"worker gw? did not run {left_out}: it did not find the verdict for wave 'b' in *pytest-waves-*"])
 
 
 def test_missing_verdict_is_named_where_a_fixture_has_replaced_pytest_fail(pytester, run, verdict_for_b_lost):
@@ -957,6 +1170,7 @@ def test_waiting_test_is_not_reported_when_exitfirst_stops_the_run(pytester, run
     # interrupted.
     assert result.ret == pytest.ExitCode.INTERRUPTED
     assert result.outcomes == {SLOW1: "passed", SLOW2: "failed", QUICK: "passed"}
+    assert result.collection_errors == []
 
 
 #: A conftest file for a directory of later tests.  Its runtest hook is a wrapper, so pytest calls it before the implementation in
@@ -1023,6 +1237,7 @@ def test_waiting_test_is_not_reported_when_its_wave_ends_after_exitfirst_stops_t
     # reported, as in a sequential run.
     assert result.ret == pytest.ExitCode.INTERRUPTED
     assert result.outcomes == {"test_1.py::test_slow": "passed", "test_2.py::test_fail": "failed"}
+    assert result.collection_errors == []
     assert (pytester.path / "later" / "waited").exists()
     assert not (pytester.path / "later" / "ran").exists()
     times = result.times

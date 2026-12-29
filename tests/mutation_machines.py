@@ -26,14 +26,14 @@ FILE is a TOML file outside of the repository, since it holds addresses:
     check = "/root/check"         # the directory CHECK, the same path on every
                                   # machine, and not below /tmp
     commit = "0123..."            # the commit of the check, in full
-    tests = 2397                  # the tests of the suite at that commit
-    parts = 177                   # into how many parts the list is split
+    tests = 2444                  # the tests of the suite at that commit
+    parts = 183                   # into how many parts the list is split
 
     [machine.pc]                  # the PC: the first machine, and the only one
                                   # without ssh
     options = "--nice -10 --cores 16-31"
     workers = 8
-    share = 111                   # how many of the parts it gets
+    share = 115                   # how many of the parts it gets
     quiet = 30                    # after so many minutes without a line of the
                                   # check look names the part
     second = "env-xdist-3.8.0"    # its environment with pytest-xdist 3.8.0
@@ -42,7 +42,7 @@ FILE is a TOML file outside of the repository, since it holds addresses:
     ssh = "ssh -o BatchMode=yes root@192.0.2.1"
     options = "--nice -10 --cores 0-7"
     workers = 4
-    share = 22
+    share = 23
     quiet = 90
 
 The shares add up to "parts", that of a machine that is gone included.
@@ -164,8 +164,8 @@ after yet.  It tells
     read, until a run with pytest-xdist 3.8.0 has a line of them that only this
     version keeps from counting, or a line that has not run yet selects them with
     it.  Where such a line does not say any more whose it is, the line itself is
-    told.  Every look names the entries of a line that was cut or that no copy
-    holds any more, for the report to the user.
+    told.  Every look that can read the records names the entries of a line that
+    was cut or that no copy holds any more, for the report to the user.
     A run of theirs that did not start, was cut off or had a control that failed
     is named besides, and the one line that look gives as an example then serves
     for that run and for all its entries

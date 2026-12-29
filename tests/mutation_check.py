@@ -199,7 +199,7 @@ MUTATIONS = [
         "        if self._state is not None:\n            cause = self._state.blocked_by(wave)\n",
         "        group = self.classification.groups[test]\n"
         "        failed = self._failures.first(group) if group in self.classification.stops else None\n"
-        "        if failed is not None and self._failures.first(id(item)) is None:\n"
+        "        if failed is not None and (self._failures.first(id(item)) is None or test == self._with_group):\n"
         '            self._skips[test] = {"kind": "stopped", "cause": _place(group.wave, group, failed)}\n'
         '            pytest.skip(f"{title(group)} {group.key!r} is stopped: {failed} failed")\n'
         "        if self._state is not None:\n"
@@ -211,7 +211,7 @@ MUTATIONS = [
         "        if cause is not None:\n"
         '            self._skips[test] = {"kind": "blocked", "cause": _place(cause, None, None)}\n'
         '            pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")\n'
-        "        if self._failures.first(id(item)) is not None:\n"
+        "        if self._failures.first(id(item)) is not None and test != self._with_group:\n"
         "            return\n"
         "        group = self.classification.groups[test]\n"
         "        failed = self._failures.first(group) if group in self.classification.stops else None\n"
@@ -220,7 +220,7 @@ MUTATIONS = [
         '            pytest.skip(f"{title(group)} {group.key!r} is stopped: {failed} failed")\n',
         "        group = self.classification.groups[test]\n"
         "        failed = self._failures.first(group) if group in self.classification.stops else None\n"
-        "        if failed is not None and self._failures.first(id(item)) is None:\n"
+        "        if failed is not None and (self._failures.first(id(item)) is None or test == self._with_group):\n"
         '            self._skips[test] = {"kind": "stopped", "cause": _place(group.wave, group, failed)}\n'
         '            pytest.skip(f"{title(group)} {group.key!r} is stopped: {failed} failed")\n'
         "        if cause is not None:\n"
@@ -242,9 +242,249 @@ MUTATIONS = [
     Mutation(
         "stop of a group reaches the failed test itself where a plugin runs it once more, as the runner of buildkite-test-collector does (open item 28)",
         "plugin.py",
-        "        if self._failures.first(id(item)) is not None:\n"
+        "        if self._failures.first(id(item)) is not None and test != self._with_group:\n"
         "            return\n",
         "",
+    ),
+    Mutation(
+        "stop of a group does not reach the failed test where a plugin runs its whole group once more, as pytest-stress does (open item 28)",
+        "plugin.py",
+        " is not None and test != self._with_group:\n",
+        " is not None:\n",
+    ),
+    Mutation(
+        "failed test that comes once more with its group skipped from then on, also where it comes by itself (open item 28)",
+        "plugin.py",
+        "self._comes_whole(test, after) else None\n",
+        "self._comes_whole(test, after) else self._with_group\n",
+    ),
+    Mutation(
+        "test that fails for the first time when its group comes once more skipped where a plugin runs it again at once (open item 28)",
+        "plugin.py",
+        "self._with_group = test if self._failures.first(id(item)) is not None and self._comes_whole(test, after) else None\n",
+        "self._with_group = test if self._comes_whole(test, after) else None\n",
+    ),
+    Mutation(
+        "failed test that comes by itself right after the others of its group taken for one that comes with them (open item 28)",
+        "plugin.py",
+        "        if test != self._last_pair[1] or id(item) in self._row:\n",
+        "        if id(item) in self._row:\n",
+    ),
+    Mutation(
+        "failed test run again where its whole group comes once more in one row with the first time (open item 28)",
+        "plugin.py",
+        "        if test != self._last_pair[1] or id(item) in self._row:\n",
+        "        if test != self._last_pair[1]:\n",
+    ),
+    Mutation(
+        "failed test run again each time where the last test of a run of one group names the first, as with pytest-run-parallel (open item 28)",
+        "plugin.py",
+        "        if test != self._last_pair[1] or id(item) in self._row:\n",
+        "        if test != self._last_pair[1] or after in self._row.values():\n",
+    ),
+    Mutation(
+        "failed test run again each time where its whole group comes and two tests before it have one node id (open item 28)",
+        "plugin.py",
+        "        if test != self._last_pair[1] or id(item) in self._row:\n",
+        "        if test != self._last_pair[1] or test in self._row.values():\n",
+    ),
+    Mutation(
+        "failed test run again each time where its whole group comes and each test of it twice at once (open item 28)",
+        "plugin.py",
+        "        if after is not None and (test, after) == self._last_pair:\n"
+        "            return\n"
+        "        if test != self._last_pair[1] or id(item) in self._row:\n"
+        "            self._came.update(self._row.values())\n"
+        "            self._row = {}\n",
+        "        if test != self._last_pair[1] or id(item) in self._row:\n"
+        "            self._came.update(self._row.values())\n"
+        "            self._row = {}\n"
+        "        if after is not None and (test, after) == self._last_pair:\n"
+        "            return\n",
+    ),
+    Mutation(
+        "failed test that a plugin runs again at once taken for one that comes with its group, whose next test it still names (open item 28)",
+        "plugin.py",
+        "        if after is not None and (test, after) == self._last_pair:\n"
+        "            return\n",
+        "",
+    ),
+    Mutation(
+        "failed test that comes by itself right after its group, whose last one it is, taken for one that is run again at once (open item 28)",
+        "plugin.py",
+        "        if after is not None and (test, after) == self._last_pair:\n",
+        "        if (test, after) == self._last_pair:\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes once more with its group after others of it that come for the first time (open item 28)",
+        "plugin.py",
+        "        self._row[id(item)] = test\n",
+        "        self._row[id(item)] = test\n"
+        "        self._came.add(test)\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes once more with its group where others of it come for the first time (open item 28)",
+        "plugin.py",
+        "            self._came.issuperset(tests)\n"
+        "            and set(",
+        "            set(",
+    ),
+    Mutation(
+        "failed test taken for one that comes once more with its group where one of it that comes later has not come before (open item 28)",
+        "plugin.py",
+        "self._came.issuperset(tests)\n",
+        "self._came.issuperset(before + follower)\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes once more with its group after the first test of it, which comes for the first time (open item 28)",
+        "plugin.py",
+        "self._came.issuperset(tests)\n",
+        "self._came.issuperset(tests[1:])\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where none of those before it comes (open item 28)",
+        "plugin.py",
+        "            and set(self._row.values()).issuperset(before)\n",
+        "",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where of those before it only the last one comes (open item 28)",
+        "plugin.py",
+        "set(self._row.values()).issuperset(before)\n",
+        "set(self._row.values()).issuperset(before[-1:])\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where of those before it only the first one comes (open item 28)",
+        "plugin.py",
+        "set(self._row.values()).issuperset(before)\n",
+        "set(self._row.values()).issuperset(before[:1])\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where the one that follows it there is not the next one (open item 28)",
+        "plugin.py",
+        "            and follower in ([], [after])\n",
+        "",
+    ),
+    Mutation(
+        "failed test that is the last of its group never taken for one that comes with it (open item 28)",
+        "plugin.py",
+        "follower in ([], [after])\n",
+        "follower == [after]\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where a plugin runs all tests with a failed report once more (open item 28)",
+        "plugin.py",
+        "            and not self._had_failure.issuperset(before + follower)\n",
+        "",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where only a test of it that does not come has no failed report (open item 28)",
+        "plugin.py",
+        "            and not self._had_failure.issuperset(before + follower)\n",
+        "            and not self._had_failure.issuperset(tests)\n",
+    ),
+    Mutation(
+        "failed test not taken for one that comes with its whole group where another one of it has a failed report (open item 28)",
+        "plugin.py",
+        "            and not self._had_failure.issuperset(before + follower)\n",
+        "            and self._had_failure.isdisjoint(before + follower)\n",
+    ),
+    Mutation(
+        "failed test that is the first of its group never taken for one that comes with it (open item 28)",
+        "plugin.py",
+        "            and not self._had_failure.issuperset(before + follower)\n",
+        "            and not self._had_failure.issuperset(before)\n",
+    ),
+    Mutation(
+        "failed test not taken for one that comes with its whole group where only one before it has no failed report (open item 28)",
+        "plugin.py",
+        "            and not self._had_failure.issuperset(before + follower)\n",
+        "            and not self._had_failure.issuperset(follower)\n",
+    ),
+    Mutation(
+        "failed test not taken for one that comes with its whole group where the one right before it alone has a failed report (open item 28)",
+        "plugin.py",
+        "            and not self._had_failure.issuperset(before + follower)\n",
+        "            and not self._had_failure.issuperset(before[-1:] + follower)\n",
+    ),
+    Mutation(
+        "failed test not taken for one that comes with its whole group where of those before it the first one alone has a failed report (open item 28)",
+        "plugin.py",
+        "            and not self._had_failure.issuperset(before + follower)\n",
+        "            and not self._had_failure.issuperset(before[:1] + follower)\n",
+    ),
+    Mutation(
+        "failed test run again each time where its whole group comes and another wave has a group of the same name (open item 28)",
+        "plugin.py",
+        "if groups[other] == groups[test]]\n",
+        "if groups[other].key == groups[test].key]\n",
+    ),
+    Mutation(
+        "failed test run again each time where its whole group comes and its wave has another group (open item 28)",
+        "plugin.py",
+        "if groups[other] == groups[test]]\n",
+        "if groups[other].wave == groups[test].wave]\n",
+    ),
+    Mutation(
+        "next test that a plugin names asked for its node id where it is no test (open item 28)",
+        "plugin.py",
+        "self._test_of(nextitem) if isinstance(nextitem, pytest.Item) else None\n",
+        "self._test_of(nextitem) if nextitem is not None else None\n",
+    ),
+    Mutation(
+        "next test that is no function, such as a doctest, taken for none, so that a failed one before it runs with its whole group (open item 28)",
+        "plugin.py",
+        "self._test_of(nextitem) if isinstance(nextitem, pytest.Item) else None\n",
+        "self._test_of(nextitem) if isinstance(nextitem, pytest.Function) else None\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group only where the next test has the node id under which it was classified (open item 28)",
+        "plugin.py",
+        "self._test_of(nextitem) if isinstance(nextitem, pytest.Item) else None\n",
+        "nextitem.nodeid if isinstance(nextitem, pytest.Item) else None\n",
+    ),
+    Mutation(
+        "tests that have come forgotten when the session collects once more, as at each new file of the runner of buildkite-test-collector (open item 28)",
+        "plugin.py",
+        "            self._begun = self._compared = False\n",
+        "            self._begun = self._compared = False\n"
+        "            self._came = set()\n",
+    ),
+    Mutation(
+        "failed reports forgotten when the session collects once more, so that a test with one shows that a failed one comes with its group (open item 28)",
+        "plugin.py",
+        "            self._begun = self._compared = False\n",
+        "            self._begun = self._compared = False\n"
+        "            self._had_failure = set()\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where a test before it has a failed attempt that was taken back (open item 28)",
+        "plugin.py",
+        '            if report.failed or report.outcome == "rerun":\n',
+        "            if report.failed:\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where the failed report of the next one has another node id (open item 28)",
+        "plugin.py",
+        "                self._had_failure.add(test)\n",
+        "                self._had_failure.add(report.nodeid)\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where the next one was skipped, and the teardown of its module failed (open item 28)",
+        "plugin.py",
+        '            if report.failed or report.outcome == "rerun":\n',
+        '            if itself and (report.failed or report.outcome == "rerun"):\n',
+    ),
+    Mutation(
+        "turn of a test noted only after the tryfirst hooks, so that a failed test runs with its group where one of them runs each test itself, as that of pytest-forked (open item 28)",
+        "plugin.py",
+        "        self._run.take_turn(item, nextitem)\n"
+        "        return self._run.leave_out(item, nextitem)\n",
+        "        return self._run.leave_out(item, nextitem)\n"
+        "\n"
+        '    @pytest.hookimpl(specname="pytest_runtest_protocol")\n'
+        "    def pytest_runtest_protocol_turn(self, item: pytest.Item, nextitem: pytest.Item | None) -> None:\n"
+        "        self._run.take_turn(item, nextitem)\n",
     ),
     Mutation(
         "stop of a group reaches a failed test whose report has another node id where a plugin runs it once more (open item 28)",
@@ -440,8 +680,26 @@ MUTATIONS = [
     Mutation(
         "test released by the shutdown command without a verdict reported as an error",
         "plugin.py",
-        "            if wave is not None and self._verdict(wave) is None:\n                return True\n",
-        "            pass\n",
+        "            if wave is not None and self._verdict(wave) is None:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "controller not told of a test that a worker has left out",
+        "plugin.py",
+        "                item.config.workeroutput[_LEFT_OUT] = (self._test_of(item), _plain(wave))\n",
+        "",
+    ),
+    Mutation(
+        "wave of a test that a worker has left out told as the marker has it, which execnet cannot send where it is a member of an enum",
+        "plugin.py",
+        "(self._test_of(item), _plain(wave))",
+        "(self._test_of(item), wave)",
+    ),
+    Mutation(
+        "test that a worker has left out told by the node id that it has by then",
+        "plugin.py",
+        "(self._test_of(item), _plain(wave))",
+        "(item.nodeid, _plain(wave))",
     ),
     Mutation(
         "test released by the shutdown command left out after other runtest hooks (runtest_protocol without tryfirst)",
@@ -1281,9 +1539,11 @@ MUTATIONS = [
         "an order of a plugin's own: looked at only after the tryfirst hooks, so that one of them can run an early test (open item 28)",
         "plugin.py",
         "        self._run.start(item)\n"
+        "        self._run.take_turn(item, nextitem)\n"
         "        return self._run.leave_out(item, nextitem)\n",
         "        if id(item) not in self._run._tests:\n"
         "            self._run.start(item)\n"
+        "        self._run.take_turn(item, nextitem)\n"
         "        return self._run.leave_out(item, nextitem)\n"
         "\n"
         '    @pytest.hookimpl(specname="pytest_runtest_protocol")\n'
@@ -5198,6 +5458,48 @@ MUTATIONS = [
         "            or (self._scheduler is None and self._session.testscollected)\n"
         "            or (self._scheduler is not None and self._scheduler.crash_item(node) is not None)\n"
         "        ):\n",
+    ),
+    Mutation(
+        "test that was left out looked for in the output of a worker that has crashed, which has none",
+        "plugin.py",
+        "        if error is None and _LEFT_OUT in node.workeroutput:\n",
+        "        if _LEFT_OUT in node.workeroutput:\n",
+    ),
+    Mutation(
+        "error for a worker that has left out a test also where a worker has crashed",
+        "plugin.py",
+        "        if not self._crashed or not self._session.testsfailed:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "no error for a worker that has left out a test where another one has crashed and nothing has reported that",
+        "plugin.py",
+        "        if not self._crashed or not self._session.testsfailed:\n",
+        "        if not self._crashed:\n",
+    ),
+    Mutation(
+        "no error for a worker that has left out a test where another test has failed",
+        "plugin.py",
+        "        if not self._crashed or not self._session.testsfailed:\n",
+        "        if not self._session.testsfailed:\n",
+    ),
+    Mutation(
+        "crash of a worker forgotten when another one ends",
+        "plugin.py",
+        "        self._crashed = self._crashed or error is not None\n",
+        "        self._crashed = error is not None\n",
+    ),
+    Mutation(
+        "error for a worker that has left out a test also where pytest-xdist has stopped the run",
+        "plugin.py",
+        "        result = yield\n        if not self._crashed or not self._session.testsfailed:\n",
+        "        try:\n            return (yield)\n        finally:\n          if not self._crashed or not self._session.testsfailed:\n",
+    ),
+    Mutation(
+        "error for a worker that has left out a test after the wrappers of other plugins (runtestloop without trylast)",
+        "plugin.py",
+        "    @pytest.hookimpl(wrapper=True, trylast=True)\n    def pytest_runtestloop(self)",
+        "    @pytest.hookimpl(wrapper=True)\n    def pytest_runtestloop(self)",
     ),
     Mutation(
         "hook of pytest-xdist not optional (pytest_testnodedown)",

@@ -83,6 +83,8 @@ _CHANNEL = "waves_channel"
 _WORKER = "waves_worker"
 #: The key under which the controller finds, in the output of a worker, the configuration error with which the worker ended the run.
 _ERROR = "waves_error"
+#: The key under which the controller finds, in the output of a worker, the test that it left out, and the wave of that test.
+_LEFT_OUT = "waves_left_out"
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -162,6 +164,15 @@ class _Run:
         self._failures = Failures()
         #: The skip of each test that this process skipped when it was last set up, with its cause, for the setup report.
         self._skips: dict[str, dict[str, object]] = {}
+        #: For the stop of a group (take_turn): the tests of the present row by their id(), since two of a group can have one node id,
+        #: those of the rows before it, and the last test that came, with the one that it named as the next.
+        self._row: dict[int, str] = {}
+        self._came: set[str] = set()
+        self._last_pair: tuple[str | None, str | None] = None, None
+        #: The last test that came, if it has failed itself and came with its whole group once more.
+        self._with_group: str | None = None
+        #: The tests that have had a failed report, also one of an attempt that a plugin has run again.
+        self._had_failure: set[str] = set()
         #: The note of each test of the run by its id(), since a hook can give it another node id, and before 9.2 pytest hashes a test
         #: by its node id: the test itself, so that no later one has its id() once a hook has taken it out of the run, and the node id
         #: under which it was classified.
@@ -358,8 +369,8 @@ class _Run:
         begins, a test may not have a node id either that no test of its
         group had.  From then on (``begun``) it is known by its object: a run
         loop of a plugin's own can give each test another node id right
-        before it starts it, as pytest-loop does.  Where a plugin has the
-        session collect more than once, it is the order of one of the
+        before it starts it, as pytest-loop 1.0.13 does.  Where a plugin has
+        the session collect more than once, it is the order of one of the
         collections: tests of an earlier one that a hook puts beside those of
         the last have no place, unless one of the collections has a place for
         all of the tests.  A run loop begins anew after each.
@@ -482,14 +493,62 @@ class _Run:
         channel to the worker does the same.  The scheduler sends the item
         after a test only once the wave of the test has its verdict.  So a
         test without a verdict and without a next item was released while it
-        waited for its wave: the run is being stopped, and the test is neither
-        run nor reported.
+        waited for its wave, in a run that is being stopped, and is to be
+        neither run nor reported; or nothing stops the run, and then the test
+        is lost: the worker does not find the verdict that its wave has,
+        nothing gives one, or a plugin has shut down this worker alone.  Only
+        the controller knows whether the run was stopped, so it is told of
+        the test (_Controller.pytest_runtestloop).
         """
         if self.worker is not None and nextitem is None:
             wave = self._wave(self._test_of(item))
             if wave is not None and self._verdict(wave) is None:
+                item.config.workeroutput[_LEFT_OUT] = (self._test_of(item), _plain(wave))
                 return True
         return None
+
+    def take_turn(self, item: pytest.Item, nextitem: pytest.Item | None) -> None:
+        """Take note that a test has come, and of a failed one whether it comes with its whole group (open item 28).
+
+        pytest gives each test the one that comes next, and so do the plugins
+        that repeat tests.  So the tests come in rows, each of which is what a
+        plugin runs in one go: a row ends where another test comes than the
+        last one has named, or one that is in the row.  Where a plugin runs a
+        test again at once, with the same next one, what its last turn has
+        shown still holds.
+        """
+        test, after = self._test_of(item), self._test_of(nextitem) if isinstance(nextitem, pytest.Item) else None
+        if after is not None and (test, after) == self._last_pair:
+            return
+        if test != self._last_pair[1] or id(item) in self._row:
+            self._came.update(self._row.values())
+            self._row = {}
+        self._last_pair = test, after
+        self._with_group = test if self._failures.first(id(item)) is not None and self._comes_whole(test, after) else None
+        self._row[id(item)] = test
+
+    def _comes_whole(self, test: str, after: str | None) -> bool:
+        """Whether a failed test comes with its whole group once more, as far as the tests before it and the next one show it.
+
+        Every test of the group has to have come in an earlier row, since a
+        plugin can run a failed test once more between tests that are new.
+        Those that stand before it in the order of the collection have to
+        come before it in this row, and the one that follows it there, if
+        there is one, has to be the next.  And one of these has to be without
+        a failed report: a plugin that runs the failed tests once more comes
+        to those that have one as well, also where the stop has skipped such
+        a test and a fixture of its module failed in the teardown.
+        """
+        groups = self.classification.groups
+        tests = [other for other in groups if groups[other] == groups[test]]
+        place = tests.index(test)
+        before, follower = tests[:place], tests[place + 1:place + 2]
+        return (
+            self._came.issuperset(tests)
+            and set(self._row.values()).issuperset(before)
+            and follower in ([], [after])
+            and not self._had_failure.issuperset(before + follower)
+        )
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_setup(self, item: pytest.Item) -> None:
@@ -506,7 +565,9 @@ class _Run:
         tests of the group: a plugin can run it once more and say so in no
         report, as the runner of buildkite-test-collector does.  A test that
         was skipped has not failed itself, also where a fixture of its module
-        then fails in its teardown.
+        then fails in its teardown.  Where a plugin runs the whole group once
+        more, as pytest-stress does, the stop reaches the failed test as
+        well, which would run without the tests before it (take_turn).
 
         A skip is noted with its cause, for the setup report (_put_attribute):
         the wave that caused the block, as the reason names it, or the first
@@ -530,7 +591,7 @@ class _Run:
         if cause is not None:
             self._skips[test] = {"kind": "blocked", "cause": _place(cause, None, None)}
             pytest.skip(f"wave {wave!r} is blocked: wave {cause!r} failed")
-        if self._failures.first(id(item)) is not None:
+        if self._failures.first(id(item)) is not None and test != self._with_group:
             return
         group = self.classification.groups[test]
         failed = self._failures.first(group) if group in self.classification.stops else None
@@ -615,6 +676,8 @@ class _Run:
             running = self._current()
             itself = test == running and test not in self._skips
             self._failures.add(self.classification.groups[test], test, report, id(self.running) if itself else None)
+            if report.failed or report.outcome == "rerun":
+                self._had_failure.add(test)
             if test != running and (report.when != "setup" or not report.passed):
                 self._over.add(test)
 
@@ -718,13 +781,16 @@ class _Around:
     def pytest_runtest_protocol_start(self, item: pytest.Item, nextitem: pytest.Item | None) -> bool | None:
         """End the run at a test that is new or out of the order of the waves, and leave out one that waits when the run is stopped.
 
-        Both (_Run.start, leave_out) come before any other hook can run the
-        test.  They are not in the wrapper: a plugin can enter the wrappers
-        alone, with an object that is no test and never starts.
-        pytest-asyncio-concurrent does so with one that stands for the tests
-        that it runs together.
+        In between comes the note of its turn, for the stop of its group.  All
+        three (_Run.start, take_turn, leave_out) come before any other hook
+        can run the test, but for a tryfirst one that is registered later,
+        such as that of a conftest file that a later collection loads.  They
+        are not in the wrapper: a plugin can enter the wrappers alone, with an
+        object that is no test and never starts.  pytest-asyncio-concurrent
+        does so with one that stands for the tests that it runs together.
         """
         self._run.start(item)
+        self._run.take_turn(item, nextitem)
         return self._run.leave_out(item, nextitem)
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -1246,9 +1312,10 @@ class _Controller:
 
     pytest-xdist calls its hooks in the process that distributes the tests
     and nowhere else.  Without pytest-xdist they are unknown to pytest, which
-    is why they are optional.  pytest calls pytest_sessionstart and
-    pytest_runtest_logreport in every run, but without the scheduler nothing
-    uses what they do, so in a sequential run nothing here is used.
+    is why they are optional.  pytest calls pytest_sessionstart,
+    pytest_runtestloop, pytest_runtest_logstart and pytest_runtest_logreport
+    in every run, but a sequential run has no scheduler and no worker that
+    leaves out a test, so nothing here is used in it.
     """
 
     def __init__(self, config: pytest.Config) -> None:
@@ -1258,6 +1325,10 @@ class _Controller:
         self._scheduler: WaveScheduling | None = None
         #: The session, whose count of failed collection reports the scheduler reads.  Set when it starts.
         self._session: pytest.Session | None = None
+        #: The tests that workers have left out: the worker, the test and its wave.
+        self._left_out: list[tuple[str, str, str]] = []
+        #: Whether a worker has gone down with an error, which ends the run.
+        self._crashed = False
 
     def pytest_sessionstart(self, session: pytest.Session) -> None:
         """Keep the session for the scheduler, which stops a run with collection errors (open item 18)."""
@@ -1385,11 +1456,41 @@ class _Controller:
         """
         if _ERROR in getattr(node, "workeroutput", {}):  # a worker that has crashed has no output
             raise pytest.UsageError(node.workeroutput[_ERROR])
+        if error is None and _LEFT_OUT in node.workeroutput:
+            self._left_out.append((node.workerinput["workerid"], *node.workeroutput[_LEFT_OUT]))
+        self._crashed = self._crashed or error is not None
         if error is None or self._scheduler is None or self._scheduler.crash_item(node) is not None:
             return
         worker = node.workerinput["workerid"]
         message = f"worker {worker} went down with no test running on it: {error}"
         self._config.hook.pytest_collectreport(report=pytest.CollectReport(worker, "failed", message, []))
+
+    @pytest.hookimpl(wrapper=True, trylast=True)
+    def pytest_runtestloop(self) -> Generator[None, object, object]:
+        """Report an error for each test that a worker left out in a run that was not stopped (open item 4).
+
+        A worker leaves out the last test it was sent if it finds no verdict
+        for the wave of the test (_Run.leave_out).  That is right only in a
+        run that is being stopped.  Any other run could pass although the
+        test was neither run nor reported: a test has emptied the temporary
+        directory, and the channel is gone; a plugin has shut down this
+        worker alone while it waited; or a hook has given pytest-xdist
+        another scheduler, and nothing gives a verdict.
+
+        At the end of a run that it has stopped, pytest-xdist raises an
+        exception here, and only where a worker has crashed does it not.
+        Such a crash is a failure, unless the scheduler is another one: then
+        nothing may have reported it, and the run could pass.  The errors
+        come before the wrappers of other plugins go on, which may read how
+        many tests have failed.
+        """
+        result = yield
+        if not self._crashed or not self._session.testsfailed:
+            for worker, test, wave in self._left_out:
+                message = f"worker {worker} did not run {test}: it did not find the verdict for wave {wave!r} in {self._channel.directory}"
+                report = pytest.CollectReport(worker, "failed", message, [])
+                self._config.hook.pytest_collectreport(report=report)
+        return result
 
 
 def _attribute(group: Group, skip: dict[str, object] | None) -> dict[str, object]:

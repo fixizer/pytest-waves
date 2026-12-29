@@ -516,7 +516,7 @@ def test_run_loop_that_gives_each_test_another_node_id_before_it_starts_it_is_no
     loop = '''
 
     def pytest_runtestloop(session):
-        """Runs the tests twice, with the number of the pass in the node ids, as pytest-loop does with --seconds."""
+        """Runs the tests twice, with the number of the pass in the node ids, as pytest-loop 1.0.13 does with --seconds."""
         names = [item.nodeid for item in session.items]
         for number in (1, 2):
             for name, item, following in zip(names, session.items, [*session.items[1:], None]):
@@ -1564,6 +1564,17 @@ def test_worker_leaves_out_a_test_with_another_node_id_that_has_no_verdict(pytes
     assert result.collection_errors == []
 
 
+def test_test_with_another_node_id_that_a_worker_leaves_out_is_named_as_it_was_collected(pytester, run):
+    conftest = hook("pytest_runtest_protocol(item)", f"{SHOW}\nreturn (yield)", "wrapper=True")
+    body = "from xdist.scheduler import LoadScheduling\nreturn LoadScheduling(config, log)"
+    project(pytester, conftest + hook("pytest_xdist_make_scheduler(config, log)", body, "tryfirst=True, optionalhook=True"))
+
+    # No wave gets a verdict in a run with the scheduler of another hook, so the worker leaves out its last test.
+    result = run("-n", "1")
+    assert result.collection_errors == ["gw0"]
+    result.stdout.fnmatch_lines([f"worker gw0 did not run {D}: it did not find the verdict for wave 'late' in *"])
+
+
 # -------------------------------------------------------------------------------------- reports that a plugin makes
 
 LEAK = '''
@@ -1832,7 +1843,8 @@ def test_attempt_of_another_test_with_the_same_node_id_takes_nothing_back(pytest
     assert {result.outcomes[nodeid] for nodeid in (B1, B2)} == {"skipped"}
 
 
-#: Runs each test twice.  No report says of a failed attempt that its test is run again.
+#: Runs each test twice: once more by itself after all others, as the runner of buildkite-test-collector can do, or at once, in a
+#: tryfirst hook as that in which pytest-forked runs a test.  No report says of a failed attempt that its test is run again.
 TWICE = {
     "after all others": hook("pytest_runtestloop(session)", """
     for item in session.items * 2:
@@ -1845,8 +1857,28 @@ TWICE = {
         runtestprotocol(item, nextitem=nextitem)
         item.ihook.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)
     return True
-    """),
+    """, "tryfirst=True"),
 }
+#: A fixture of a module that fails in its teardown.
+TORN = '@pytest.fixture(scope="module", autouse=True)\ndef browser():\n    yield\n    assert False\n\n\n'
+
+
+def in_batches(*batches: str, last: str = "session", calls: int = 1) -> str:
+    """A run loop that runs these batches of tests, as the runner of buildkite-test-collector does.
+
+    A batch has the names of its tests without "test_", or it is a file, which is collected only then.  The last test of a batch
+    names the session as the next one, so its module is torn down then, or what LAST gives.  Each test comes CALLS times at once.
+    """
+    return hook("pytest_runtestloop(session)", f"""
+    known = {{item.name: item for item in session.items}}
+    for batch in {batches}:
+        tests = session.perform_collect([batch]) if batch.endswith(".py") else [known[f"test_{{name}}"] for name in batch.split()]
+        known.update((item.name, item) for item in tests)
+        for item, nextitem in zip(tests, [*tests[1:], {last}]):
+            for _ in range({calls}):
+                item.config.hook.pytest_runtest_protocol(item=item, nextitem=nextitem)
+    return True
+    """)
 
 
 @pytest.mark.parametrize("passes", [False, True], ids=["fails again", "passes then"])
@@ -1870,6 +1902,188 @@ def test_stop_does_not_reach_the_failed_test_when_a_plugin_runs_it_once_more(pyt
     assert A2 not in result.skip_reasons and result.attributes[A2, "setup"] == waves(A2)
 
 
+@pytest.mark.parametrize(
+    "fails, batches",
+    [
+        pytest.param("b2", ["b1 b2 -b3", "-b1 -b2 -b3", "-b1 -b2 -b3"], id="with its group"),
+        pytest.param("b1", ["b1 -b2 -b3", "-b1 -b2 -b3", "-b1 -b2 -b3"], id="with its group, the first of it"),
+        pytest.param("b3", ["b1 b2 b3", "-b1 -b2 -b3", "-b1 -b2 -b3"], id="with its group, the last of it"),
+        pytest.param("b1", ["b1 -b2 -b3 -b1 -b2 -b3"], id="with its group in one batch"),
+        pytest.param("b1", ["b2", "b3", "b1", "-b1 -b2 -b3"], id="with its group, which came one by one"),
+        pytest.param("b3", ["b2 b3", "-b1", "test_c.py", "-b1 -b2 -b3"], id="with its group after a later collection"),
+        pytest.param("b2", ["b1 b2 -b3", "b2", "b2", "-b1 -b2 -b3", "b2"], id="by itself"),
+        pytest.param("b1", ["b1 -b2 -b3", "b1", "-b1 -b2 -b3", "b1"], id="by itself, the first of its group"),
+        pytest.param("b3", ["b1 b2 b3", "b3", "-b1 -b2 -b3", "b3"], id="by itself, the last of its group"),
+        pytest.param("b1", ["b1 -b2 -b3", "b1 b1"], id="by itself twice in a batch"),
+        pytest.param("b3", ["b1 b2 b3", "-b1 -b2", "b3"], id="by itself right after the others"),
+        pytest.param("b3", ["b1 b2 b3", "-b1 b3", "-b2 b3"], id="with one of the two before it"),
+        pytest.param("b2", ["b1 b2 -b3", "-b1 b2", "b2 -b3"], id="with the one before it or the one after it"),
+        pytest.param("b2", ["b1 b2 -b3", "-b1 b2 a1"], id="with the one before it, before one of another group"),
+        pytest.param("b2", ["b2 -b3", "-b1 b2 -b3", "-b1 -b2 -b3"], id="after one that is new"),
+        pytest.param("b3", ["b3", "-b1 -b2 b3", "-b1 -b2 -b3"], id="after others that are new"),
+        pytest.param("b1", ["b1 -b2", "b1 -b2 -b3", "-b1 -b2 -b3"], id="before others of which the last one is new"),
+    ],
+)
+def test_failed_test_of_a_group_that_stops_is_skipped_only_when_its_whole_group_comes_once_more(pytester, run, fails, batches):
+    test_b = module("test_b1", "test_b2", "test_b3", fails=f"test_{fails}", stops=True)
+    project(pytester, in_batches("a1 a2", *(batch.replace("-", "") for batch in batches)), stops=True, test_b=test_b)
+
+    # A batch names its tests in the order in which they come, with a "-" before each one that the stop has to skip.
+    result = run("test_a.py", "test_b.py")
+    group = {"kind": "module", "key": "test_b.py"}
+    stopped = {"kind": "stopped", "cause": {"wave": "main", "group": group, "test": f"test_b.py::test_{fails}"}}
+    names = [name for batch in batches for name in batch.split() if "b" in name]
+    assert [report for report in result.reports if report[1] == "setup" and report[0].startswith("test_b.py")] == [
+        (f"test_b.py::test_{name[-2:]}", "setup", *(("skipped", waves(B1, stopped)) if name[0] == "-" else ("passed", waves(B1))))
+        for name in names
+    ]
+
+
+@pytest.mark.parametrize(
+    "fails, again, setup",
+    [("c2", "b1 b2 c1 c2", "skipped"), ("c2", "c1 c2", "passed"), ("b2", "b1 b2", "passed")],
+    ids=["both files", "the second file", "the first file, whose last test failed"],
+)
+def test_stop_reaches_a_failed_test_only_with_all_files_of_its_group_where_each_was_collected_by_itself(
+    pytester, run, fails, again, setup
+):
+    b, c = (module(*names, fails=f"test_{fails}", stops=True).replace('by="module"', '"x"') for names in (
+        ("test_b1", "test_b2"), ("test_c1", "test_c2")
+    ))
+    project(pytester, in_batches("test_b.py", "test_c.py", again), test_b=b, test_c=c)
+
+    result = run("test_a.py")
+    nodeid = f"test_{fails[0]}.py::test_{fails}"
+    assert result.attributes[nodeid, "setup"]["group"] == {"kind": "name", "key": "x"}
+    assert [report[2] for report in result.reports if report[:2] == (nodeid, "setup")] == ["passed", setup]
+
+
+def test_stop_reaches_a_failed_test_with_its_whole_group_where_two_tests_before_it_have_one_node_id(pytester, run):
+    loop = hook("pytest_runtestloop(session)", """
+    for item, nextitem in [*zip(session.items, [*session.items[1:], None])] * 2:
+        item.config.hook.pytest_runtest_protocol(item=item, nextitem=nextitem)
+    return True
+    """)
+    project(pytester, loop, test_a=module("test_a1", "test_a2", "test_a3", wave="setup", fails="test_a3", stops=True))
+
+    # The file is given after one of its tests, so a second test_a2 stands right before the test that fails.
+    result = run("--keep-duplicates", A2, "test_a.py")
+    setups = [(report[0].split("::")[1], report[2]) for report in result.reports if report[1] == "setup"]
+    assert setups == [(f"test_{name}", outcome) for outcome in ("passed", "skipped") for name in ("a2", "a1", "a2", "a3")]
+
+
+def test_stop_reaches_a_failed_test_with_its_whole_group_where_the_next_one_is_a_doctest(pytester, run):
+    test_a = module("test_a1", wave="setup", stops=True).replace("():\n", '():\n    """\n    >>> 1\n    1\n    """\n')
+    project(pytester, in_batches(*["a a.test_a1 a1"] * 2), test_a=f'"""\n>>> 1\n2\n"""\n{test_a}')
+
+    # pytest puts the doctests of the module before its function.  The first one fails, and the next one is a test but no function.
+    result = run("--doctest-modules", "test_a.py")
+    setups = [(report[0], report[2]) for report in result.reports if report[1] == "setup"]
+    names = [f"test_a.py::{name}" for name in ("test_a", "test_a.test_a1", "test_a1")]
+    assert setups == [(names[0], "passed"), *((name, "skipped") for name in [*names[1:], *names])]
+
+
+def test_stop_reaches_a_failed_test_with_its_whole_group_where_another_wave_has_one_of_the_same_name(pytester, run):
+    a = module("test_a1", "test_a2", wave="setup", stops=True).replace('by="module"', '"x"')
+    b = module("test_b1", "test_b2", fails="test_b2", stops=True).replace('by="module"', '"x"')
+    project(pytester, in_batches("a1 a2", "b1 b2", "b1 b2"), test_a=a, test_b=b)
+
+    result = run("test_a.py", "test_b.py")
+    assert result.attributes[B2, "setup"]["group"] == {"kind": "name", "key": "x"} == result.attributes[A1, "setup"]["group"]
+    assert [report[2] for report in result.reports if report[:2] == (B2, "setup")] == ["passed", "skipped"]
+
+
+@pytest.mark.parametrize(
+    "later, shown, more",
+    [([], False, []), (["test_c.py"], False, []), ([], True, []), (["b3"], False, ["test_b3"])],
+    ids=["in one collection", "after a later one", "where each test gets another node id", "without a third one, which has none"],
+)
+def test_stop_does_not_reach_a_failed_test_that_comes_with_tests_that_all_have_a_failed_report(pytester, run, later, shown, more):
+    conftest = in_batches("a1 a2", "b1 b2", *later, "b1 b2")
+    if shown:
+        conftest += hook("pytest_runtest_protocol(item)", f"{SHOW}\nreturn (yield)", "wrapper=True")
+    test_b = module("test_b1", "test_b2", *more, fails="test_b1", stops=True).replace("def test_b1", f"{TORN}def test_b1")
+    project(pytester, conftest, stops=True, test_b=test_b)
+
+    # The fixture fails when the module is torn down after test_b2, which the stop has skipped.  So a plugin that runs all tests
+    # with a failed report once more comes to this one as well.
+    result = run("test_a.py", "test_b.py")
+    assert [report[2] for report in result.reports if report[0].startswith(B1) and report[1] == "setup"] == ["passed", "passed"]
+
+
+@pytest.mark.parametrize(
+    "names, flaky, fails, times",
+    [("a1 a2", "a1", "a2", 2), ("a1 a2 a3", "a1", "a2", 1), ("a1 a2 a3", "a1", "a3", 1), ("a1 a2 a3", "a2", "a3", 1)],
+    ids=["these two alone", "with one after them", "with one between them", "with one before them"],
+)
+def test_stop_reaches_a_failed_test_after_one_that_passed_when_it_was_run_again_only_with_another_of_its_group(
+    pytester, run, names, flaky, fails, times
+):
+    source = module(*(f"test_{name}" for name in names.split()), wave="setup", fails=f"test_{fails}", stops=True)
+    source = source.replace("import pytest\n", "import pytest\n\nSEEN = []\n")
+    ran = f'{flaky}.ran").touch()\n    '
+    source = source.replace(f"{ran}assert True", f"{ran}SEEN.append(1)\n    assert len(SEEN) > 1")
+    project(pytester, RERUNS + in_batches(names, names), test_a=source)
+
+    # A plugin that goes by the failed attempts runs these two tests once more.  With a third one it can only be the whole group.
+    result = run("test_a.py")
+    outcomes = [[report[2] for report in result.reports if report[:2] == (f"test_a.py::test_{name}", "call")] for name in (flaky, fails)]
+    assert outcomes == [["rerun", "passed"], ["rerun", "failed"] * times]
+
+
+@pytest.mark.parametrize("fails", ["a1", "a2"], ids=["the first test", "the last test"])
+@pytest.mark.parametrize("protocols", [1, 2], ids=["in one protocol", "in two"])
+def test_test_that_fails_when_its_group_comes_once_more_is_skipped_only_when_the_group_comes_again(pytester, run, protocols, fails):
+    source = module("test_a1", "test_a2", wave="setup", fails=f"test_{fails}", stops=True)
+    source = source.replace("import pytest\n", "import pytest\n\nSEEN = []\n")
+    source = source.replace("    assert False", f"    SEEN.append(1)\n    assert len(SEEN) <= {3 - protocols}")
+    loop = hook("pytest_runtestloop(session)", """
+    for item, nextitem in [*zip(session.items, [*session.items[1:], None])] * 3:
+        failed = session.testsfailed
+        item.config.hook.pytest_runtest_protocol(item=item, nextitem=nextitem)
+        if session.testsfailed > failed:
+            item.config.hook.pytest_runtest_protocol(item=item, nextitem=nextitem)
+    return True
+    """)
+    project(pytester, TWICE["at once"] + in_batches(*["a1 a2"] * 3) if protocols == 1 else loop, test_a=source)
+
+    # All tests come three times, and the test fails from the second time on.  One plugin runs each test twice at once, the other
+    # one that has failed.
+    result = run()
+    assert result.outcomes[f"test_a.py::test_{fails}"] == (
+        "passed, passed, failed, failed, skipped, skipped" if protocols == 1 else "passed, failed, failed, skipped"
+    )
+
+
+def test_stop_reaches_a_failed_test_that_comes_once_more_with_its_group_where_each_test_gets_another_node_id(pytester, run):
+    conftest = in_batches("a1 a2", "a1 a2") + hook("pytest_runtest_protocol(item)", f"{SHOW}\nreturn (yield)", "wrapper=True")
+    project(pytester, conftest, fails="test_a1", stops=True)
+
+    # pytest-loop 1.0.13 gives each test another node id right before it starts it, so the next test still has that of its last turn.
+    result = run()
+    setups = [report[2] for report in result.reports if report[0].startswith(A1) and report[1] == "setup"]
+    assert setups == ["passed", "skipped"]
+
+
+@pytest.mark.parametrize("calls", [1, 2], ids=["once each", "twice each at once"])
+def test_stop_reaches_a_failed_test_when_a_run_of_one_group_comes_again_and_its_last_test_names_the_first(pytester, run, calls):
+    project(pytester, in_batches("a1 a2", "a1 a2", last="tests[0]", calls=calls), fails="test_a2", stops=True)
+
+    # pytest-run-parallel and pytest-loop 2.0.4 repeat the list so.  A row ends when test_a1 comes again, not when it is named, and
+    # not when a test comes again at once.
+    result = run("test_a.py")
+    assert [report[2] for report in result.reports if report[:2] == (A2, "setup")] == ["passed"] * calls + ["skipped"] * calls
+
+
+@pytest.mark.parametrize("last", ["False", 'type("End", (), {"listchain": lambda end: [session]})()'], ids=["False", "with a chain alone"])
+def test_what_a_plugin_names_in_place_of_a_next_test_counts_for_none(pytester, run, last):
+    project(pytester, in_batches("a1 a2", "a1", last=last), fails="test_a1", stops=True)
+
+    # pytest takes both: it asks the next one only for listchain(), and only if it counts as true.
+    result = run("test_a.py")
+    assert [report[2] for report in result.reports if report[:2] == (A1, "call")] == ["failed", "failed"]
+
+
 @BOTH
 @pytest.mark.parametrize("fails", ["assert False", "yield\n    assert False"], ids=["in its setup", "in its teardown"])
 def test_stop_does_not_reach_a_test_that_failed_in_its_setup_or_teardown_when_a_plugin_runs_it_once_more(pytester, run, fails):
@@ -1884,9 +2098,8 @@ def test_stop_does_not_reach_a_test_that_failed_in_its_setup_or_teardown_when_a_
 
 @BOTH
 def test_stop_reaches_a_test_that_it_has_skipped_and_that_failed_then_in_the_teardown_of_its_module(pytester, run):
-    fixture = '@pytest.fixture(scope="module", autouse=True)\ndef browser():\n    yield\n    assert False\n\n\n'
     source = module("test_a1", "test_a2", wave="setup", fails="test_a1", stops=True)
-    project(pytester, TWICE["at once"], test_a=source.replace("def test_a1", f"{fixture}def test_a1"))
+    project(pytester, TWICE["at once"], test_a=source.replace("def test_a1", f"{TORN}def test_a1"))
 
     # The module is torn down after its last test, which the stop has skipped: a failure of a test that did not run.
     result = run()

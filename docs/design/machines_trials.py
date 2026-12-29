@@ -1239,7 +1239,8 @@ def _slow(seconds: int, command: str = "", *, after: bool = False) -> str:
 
 @trial
 def _sweep_beside_a_queue(world: World) -> None:
-    """A sweep does not start beside a part, nor beside a queue that reads the records between two of them, which goes on."""
+    """A sweep does not start beside a part, nor beside a queue that reads the records between two of them, which goes on.  A
+    shell whose command names a queue is none."""
     world.machines(pc=2)
     first, second = world.records("pc")
     world.on("pc", f"cd {world.check / 'clone'} && {_slow(15)}")
@@ -1258,6 +1259,10 @@ def _sweep_beside_a_queue(world: World) -> None:
     world.expect("the queue has not started its second part yet", not world.times("pc", second))
     world.on("pc", f"cd {world.check / 'clone'} && {BACK}")
     world.until_idle()
+    asks = "import mutation_sweep; print(repr(mutation_sweep._full_check()))"
+    said = world.on("pc", f"cd {world.check / 'clone'} && PYTHONPATH=tests ../env/bin/python -B -c '{asks}'; "
+                    "echo mutation_machines.py --here queue CHECK")
+    world.expect(f"a shell with these words is not taken for a queue: {said}", said.startswith("''\n"))
     world.finish()
 
 

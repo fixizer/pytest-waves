@@ -81,7 +81,7 @@ DATA = textwrap.dedent(
 )
 
 #: Stands in for a plugin whose tests of a file sit under collectors of its own, and whose names may hold "::",
-#: as pytest-ruff's check test_m.py::ruff::format does: a collector for each line "section: name ..." of a
+#: as the check test_m.py::ruff::format of pytest-ruff 0.5 does: a collector for each line "section: name ..." of a
 #: .sections file, with a test for each name under it, and a test of the whole file named "all::format".  BASE stands
 #: for the class of these collectors.
 SECTIONS = textwrap.dedent(
