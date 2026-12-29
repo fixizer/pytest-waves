@@ -26,8 +26,8 @@ FILE is a TOML file outside of the repository, since it holds addresses:
     check = "/root/check"         # the directory CHECK, the same path on every
                                   # machine, and not below /tmp
     commit = "0123..."            # the commit of the check, in full
-    tests = 2444                  # the tests of the suite at that commit
-    parts = 183                   # into how many parts the list is split
+    tests = 2450                  # the tests of the suite at that commit
+    parts = 184                   # into how many parts the list is split
 
     [machine.pc]                  # the PC: the first machine, and the only one
                                   # without ssh

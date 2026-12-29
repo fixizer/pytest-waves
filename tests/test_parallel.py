@@ -818,7 +818,7 @@ def test_worker_that_leaves_out_a_test_whose_wave_has_a_verdict_is_an_error(pyte
         def pytest_runtestloop(session):
             result = yield
             if not hasattr(session.config, "workerinput"):
-                print("failed at the end of the loop:", session.testsfailed)
+                print("the loop gives", result, "and has failed:", session.testsfailed)
             return result
         """
     )
@@ -856,7 +856,7 @@ def test_worker_that_leaves_out_a_test_whose_wave_has_a_verdict_is_an_error(pyte
     assert result.collection_errors == ["gw0"]
     result.stdout.fnmatch_lines(
         [
-            "*failed at the end of the loop: 1",
+            "*the loop gives True and has failed: 1",
             "worker gw0 did not run test_b.py::test_b: it did not find the verdict for wave 'b' in *pytest-waves-*",
         ]
     )

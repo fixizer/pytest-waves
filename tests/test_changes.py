@@ -1917,6 +1917,8 @@ def test_stop_does_not_reach_the_failed_test_when_a_plugin_runs_it_once_more(pyt
         pytest.param("b1", ["b1 -b2 -b3", "b1 b1"], id="by itself twice in a batch"),
         pytest.param("b3", ["b1 b2 b3", "-b1 -b2", "b3"], id="by itself right after the others"),
         pytest.param("b3", ["b1 b2 b3", "-b1 b3", "-b2 b3"], id="with one of the two before it"),
+        pytest.param("b3", ["b1 b2 b3", "a1 -b2 b3"], id="with one of the two before it, after one of another group"),
+        pytest.param("b1", ["b1 -b2 -b3", "b1 -b3"], id="with one after it, but not the next one"),
         pytest.param("b2", ["b1 b2 -b3", "-b1 b2", "b2 -b3"], id="with the one before it or the one after it"),
         pytest.param("b2", ["b1 b2 -b3", "-b1 b2 a1"], id="with the one before it, before one of another group"),
         pytest.param("b2", ["b2 -b3", "-b1 b2 -b3", "-b1 -b2 -b3"], id="after one that is new"),
@@ -1958,6 +1960,24 @@ def test_stop_reaches_a_failed_test_only_with_all_files_of_its_group_where_each_
     assert [report[2] for report in result.reports if report[:2] == (nodeid, "setup")] == ["passed", setup]
 
 
+def test_stop_reaches_a_failed_test_with_its_whole_group_in_the_order_that_a_hook_has_given_it(pytester, run):
+    reverse = hook("pytest_collection_modifyitems(items)", "items.reverse()")
+    project(pytester, reverse + in_batches("b2 b1", "b2 b1"), fails="test_b2", stops=True)
+
+    # Neither the names of the tests nor their places in the file say which one is the first of the group.
+    result = run("test_b.py")
+    assert [report[2] for report in result.reports if report[:2] == (B2, "setup")] == ["passed", "skipped"]
+
+
+def test_stop_reaches_a_failed_test_with_its_whole_group_where_a_test_before_that_has_named_the_same_next_one(pytester, run):
+    last = 'known["test_b2"] if batch == "c1" else session'
+    project(pytester, in_batches("b1 b2", "c1", "b1 b2", last=last), fails="test_b2", stops=True)
+
+    # test_c1 names test_b2, and then test_b1 comes, which names it too.  That is another test, not test_c1 once more.
+    result = run("test_b.py", "test_c.py")
+    assert [report[2] for report in result.reports if report[:2] == (B2, "setup")] == ["passed", "skipped"]
+
+
 def test_stop_reaches_a_failed_test_with_its_whole_group_where_two_tests_before_it_have_one_node_id(pytester, run):
     loop = hook("pytest_runtestloop(session)", """
     for item, nextitem in [*zip(session.items, [*session.items[1:], None])] * 2:
@@ -1983,13 +2003,16 @@ def test_stop_reaches_a_failed_test_with_its_whole_group_where_the_next_one_is_a
     assert setups == [(names[0], "passed"), *((name, "skipped") for name in [*names[1:], *names])]
 
 
-def test_stop_reaches_a_failed_test_with_its_whole_group_where_another_wave_has_one_of_the_same_name(pytester, run):
-    a = module("test_a1", "test_a2", wave="setup", stops=True).replace('by="module"', '"x"')
-    b = module("test_b1", "test_b2", fails="test_b2", stops=True).replace('by="module"', '"x"')
+@pytest.mark.parametrize("wave, kind", [("setup", "name"), ("main", "module")], ids=["of another wave", "of another kind"])
+def test_stop_reaches_a_failed_test_with_its_whole_group_where_there_is_another_one_with_the_same_key(pytester, run, wave, kind):
+    by_name = '"test_b.py"'
+    a = module("test_a1", "test_a2", wave=wave, stops=True).replace('by="module"', by_name)
+    b = module("test_b1", "test_b2", fails="test_b2", stops=True).replace('by="module"', by_name if kind == "name" else 'by="module"')
     project(pytester, in_batches("a1 a2", "b1 b2", "b1 b2"), test_a=a, test_b=b)
 
     result = run("test_a.py", "test_b.py")
-    assert result.attributes[B2, "setup"]["group"] == {"kind": "name", "key": "x"} == result.attributes[A1, "setup"]["group"]
+    assert result.attributes[A1, "setup"] == {"wave": wave, "group": {"kind": "name", "key": "test_b.py"}, "skip": None}
+    assert result.attributes[B2, "teardown"] == {"wave": "main", "group": {"kind": kind, "key": "test_b.py"}, "skip": None}
     assert [report[2] for report in result.reports if report[:2] == (B2, "setup")] == ["passed", "skipped"]
 
 
@@ -2012,22 +2035,29 @@ def test_stop_does_not_reach_a_failed_test_that_comes_with_tests_that_all_have_a
 
 
 @pytest.mark.parametrize(
-    "names, flaky, fails, times",
-    [("a1 a2", "a1", "a2", 2), ("a1 a2 a3", "a1", "a2", 1), ("a1 a2 a3", "a1", "a3", 1), ("a1 a2 a3", "a2", "a3", 1)],
-    ids=["these two alone", "with one after them", "with one between them", "with one before them"],
+    "names, flaky, when, fails, times",
+    [
+        pytest.param("a1 a2", "a1", "call", "a2", 2, id="these two alone"),
+        pytest.param("a1 a2", "a1", "setup", "a2", 2, id="these two alone, where the setup of the first one failed"),
+        pytest.param("a1 a2 a3", "a1", "call", "a2", 1, id="with one after them"),
+        pytest.param("a1 a2 a3", "a1", "call", "a3", 1, id="with one between them"),
+        pytest.param("a1 a2 a3", "a2", "call", "a3", 1, id="with one before them"),
+    ],
 )
 def test_stop_reaches_a_failed_test_after_one_that_passed_when_it_was_run_again_only_with_another_of_its_group(
-    pytester, run, names, flaky, fails, times
+    pytester, run, names, flaky, when, fails, times
 ):
     source = module(*(f"test_{name}" for name in names.split()), wave="setup", fails=f"test_{fails}", stops=True)
+    fixture = f"@pytest.fixture\ndef attempt():\n    SEEN.append(1)\n    assert {when == 'call'} or len(SEEN) > 1\n\n\n"
     source = source.replace("import pytest\n", "import pytest\n\nSEEN = []\n")
-    ran = f'{flaky}.ran").touch()\n    '
-    source = source.replace(f"{ran}assert True", f"{ran}SEEN.append(1)\n    assert len(SEEN) > 1")
+    source = source.replace(f"def test_{flaky}()", f"{fixture}def test_{flaky}(attempt)")
+    source = source.replace(f'{flaky}.ran").touch()\n    assert True', f'{flaky}.ran").touch()\n    assert len(SEEN) > 1')
     project(pytester, RERUNS + in_batches(names, names), test_a=source)
 
     # A plugin that goes by the failed attempts runs these two tests once more.  With a third one it can only be the whole group.
     result = run("test_a.py")
-    outcomes = [[report[2] for report in result.reports if report[:2] == (f"test_a.py::test_{name}", "call")] for name in (flaky, fails)]
+    phases = (f"test_a.py::test_{flaky}", when), (f"test_a.py::test_{fails}", "call")
+    outcomes = [[report[2] for report in result.reports if report[:2] == phase and report[2] != "skipped"] for phase in phases]
     assert outcomes == [["rerun", "passed"], ["rerun", "failed"] * times]
 
 

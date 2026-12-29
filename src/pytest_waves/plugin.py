@@ -1479,8 +1479,8 @@ class _Controller:
 
         At the end of a run that it has stopped, pytest-xdist raises an
         exception here, and only where a worker has crashed does it not.
-        Such a crash is a failure, unless the scheduler is another one: then
-        nothing may have reported it, and the run could pass.  The errors
+        Such a crash is a failure, unless the scheduler is another one or a
+        hook has changed its report: then the run could pass.  The errors
         come before the wrappers of other plugins go on, which may read how
         many tests have failed.
         """

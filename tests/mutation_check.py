@@ -316,6 +316,12 @@ MUTATIONS = [
         "        if (test, after) == self._last_pair:\n",
     ),
     Mutation(
+        "test that names the same next one as another test before it taken for that one, which a plugin runs again at once (open item 28)",
+        "plugin.py",
+        "        if after is not None and (test, after) == self._last_pair:\n",
+        "        if after is not None and after == self._last_pair[1]:\n",
+    ),
+    Mutation(
         "failed test taken for one that comes once more with its group after others of it that come for the first time (open item 28)",
         "plugin.py",
         "        self._row[id(item)] = test\n",
@@ -358,6 +364,18 @@ MUTATIONS = [
         "plugin.py",
         "set(self._row.values()).issuperset(before)\n",
         "set(self._row.values()).issuperset(before[:1])\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where others come before it in place of one of the group (open item 28)",
+        "plugin.py",
+        "set(self._row.values()).issuperset(before)\n",
+        "len(self._row) >= len(before)\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where the next one is of the group but does not follow it there (open item 28)",
+        "plugin.py",
+        "follower in ([], [after])\n",
+        "(not follower or after in tests[place + 1:])\n",
     ),
     Mutation(
         "failed test taken for one that comes with its whole group where the one that follows it there is not the next one (open item 28)",
@@ -414,10 +432,22 @@ MUTATIONS = [
         "            and not self._had_failure.issuperset(before[:1] + follower)\n",
     ),
     Mutation(
+        "failed test run again each time where its whole group comes in an order that is not that of the names of its tests (open item 28)",
+        "plugin.py",
+        "        tests = [other for other in groups if groups[other] == groups[test]]\n",
+        "        tests = sorted(other for other in groups if groups[other] == groups[test])\n",
+    ),
+    Mutation(
         "failed test run again each time where its whole group comes and another wave has a group of the same name (open item 28)",
         "plugin.py",
         "if groups[other] == groups[test]]\n",
         "if groups[other].key == groups[test].key]\n",
+    ),
+    Mutation(
+        "failed test run again each time where its whole group comes and its wave has a group of another kind with the same key (open item 28)",
+        "plugin.py",
+        "if groups[other] == groups[test]]\n",
+        "if (groups[other].wave, groups[other].key) == (groups[test].wave, groups[test].key)]\n",
     ),
     Mutation(
         "failed test run again each time where its whole group comes and its wave has another group (open item 28)",
@@ -462,6 +492,12 @@ MUTATIONS = [
         "plugin.py",
         '            if report.failed or report.outcome == "rerun":\n',
         "            if report.failed:\n",
+    ),
+    Mutation(
+        "failed test taken for one that comes with its whole group where the setup of a test before it failed and was run again (open item 28)",
+        "plugin.py",
+        '            if report.failed or report.outcome == "rerun":\n',
+        '            if report.when != "setup" and (report.failed or report.outcome == "rerun"):\n',
     ),
     Mutation(
         "failed test taken for one that comes with its whole group where the failed report of the next one has another node id (open item 28)",
@@ -5500,6 +5536,12 @@ MUTATIONS = [
         "plugin.py",
         "    @pytest.hookimpl(wrapper=True, trylast=True)\n    def pytest_runtestloop(self)",
         "    @pytest.hookimpl(wrapper=True)\n    def pytest_runtestloop(self)",
+    ),
+    Mutation(
+        "result of the run loop kept from the wrappers of other plugins",
+        "plugin.py",
+        "                self._config.hook.pytest_collectreport(report=report)\n        return result\n",
+        "                self._config.hook.pytest_collectreport(report=report)\n",
     ),
     Mutation(
         "hook of pytest-xdist not optional (pytest_testnodedown)",
