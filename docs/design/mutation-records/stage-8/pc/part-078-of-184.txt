@@ -1,0 +1,184 @@
+2026-12-30T04:05:36Z tests/mutation_part.py, form 4, a part: /root/pytest-waves-machines/check/env/bin/python tests/mutation_part.py /root/pytest-waves-machines/check/records/part-078-of-184.txt --nice -10 --cores 16-31 -- --workers 8 --part 78/184
+2026-12-30T04:05:36Z state before
+    commit: c82f7fd2608d3ccb942708ffd498e23430c04052dbec772fd10f3a5de741d66b
+    git status --porcelain --untracked-files=all: empty
+    hidden from git status (files marked assume-unchanged or skip-worktree, and untracked files that git ignores, but those below __pycache__/ and src/pytest_waves.egg-info/): none
+    python: /root/pytest-waves-machines/check/env/bin/python 3.15.3
+    python -m pip list:
+    Package      Version Editable project location
+    ------------ ------- ---------------------------------------
+    execnet      2.1.2
+    iniconfig    2.3.1
+    packaging    26.4
+    pip          26.3.1
+    pluggy       1.7.0
+    Pygments     2.21.1
+    pytest       9.2.0
+    pytest-waves 0.2.1   /root/pytest-waves-machines/check/clone
+    pytest-xdist 3.9.0
+    variables taken out of the environment: GIT_EDITOR
+    niceness: -10; cores: 16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    started with --start-anyway: no
+    temporary directory: /tmp
+    files that pytest would read as its configuration, there and above: none
+    df -h /tmp:
+    Filesystem      Size  Used Avail Use% Mounted on
+    tmpfs            32G  1.7G   30G   6% /tmp
+    out-of-memory kills (oom_kill in /proc/vmstat): 2
+    directories of a check in the temporary directory: none
+    processes of a check, of its runs or of tests/mutation_part.py: none
+2026-12-30T04:05:36Z command: /root/pytest-waves-machines/check/env/bin/python /root/pytest-waves-machines/check/clone/tests/mutation_check.py --workers 8 --part 78/184
+2026-12-30T04:05:36Z sample: load 11.86, waited for a processor 37583.0 s, memory available 60905 MB, out-of-memory kills 2, temporary directory 30398 MB free, configuration files: none
+2026-12-30T04:05:36Z | part 78/184: entries 539 to 545 of the 1287 selected
+2026-12-30T04:05:51Z sample: load 11.66, waited for a processor 37583.0 s, memory available 60055 MB, out-of-memory kills 2, temporary directory 30376 MB free, configuration files: none
+2026-12-30T04:06:06Z sample: load 11.89, waited for a processor 37583.1 s, memory available 60027 MB, out-of-memory kills 2, temporary directory 30362 MB free, configuration files: none
+2026-12-30T04:06:21Z sample: load 11.81, waited for a processor 37583.1 s, memory available 59962 MB, out-of-memory kills 2, temporary directory 30354 MB free, configuration files: none
+2026-12-30T04:06:36Z sample: load 12.59, waited for a processor 37583.2 s, memory available 60023 MB, out-of-memory kills 2, temporary directory 30346 MB free, configuration files: none
+2026-12-30T04:06:51Z sample: load 12.75, waited for a processor 37583.3 s, memory available 59919 MB, out-of-memory kills 2, temporary directory 30338 MB free, configuration files: none
+2026-12-30T04:07:06Z sample: load 13.02, waited for a processor 37583.4 s, memory available 59829 MB, out-of-memory kills 2, temporary directory 30332 MB free, configuration files: none
+2026-12-30T04:07:21Z sample: load 13.41, waited for a processor 37583.6 s, memory available 59836 MB, out-of-memory kills 2, temporary directory 30324 MB free, configuration files: none
+2026-12-30T04:07:36Z sample: load 13.57, waited for a processor 37583.7 s, memory available 59850 MB, out-of-memory kills 2, temporary directory 30318 MB free, configuration files: none
+2026-12-30T04:07:48Z | ok        control (no change): 2450 tests passed
+2026-12-30T04:07:48Z sample: load 13.56, waited for a processor 37583.7 s, memory available 60707 MB, out-of-memory kills 2, temporary directory 30314 MB free, configuration files: none
+2026-12-30T04:07:49Z this run: 132 s, 10 samples at most 15.1 s apart, load at most 13.57, waited for a processor 0.8 s, memory available at least 59829 MB, out-of-memory kills 0, temporary directory at least 30314 MB free, configuration files: none
+2026-12-30T04:07:51Z sample: load 13.52, waited for a processor 37583.7 s, memory available 60322 MB, out-of-memory kills 2, temporary directory 30309 MB free, configuration files: none
+2026-12-30T04:08:06Z sample: load 13.39, waited for a processor 37583.8 s, memory available 60034 MB, out-of-memory kills 2, temporary directory 30288 MB free, configuration files: none
+2026-12-30T04:08:21Z sample: load 13.61, waited for a processor 37583.9 s, memory available 59955 MB, out-of-memory kills 2, temporary directory 30276 MB free, configuration files: none
+2026-12-30T04:08:36Z sample: load 12.95, waited for a processor 37583.9 s, memory available 59968 MB, out-of-memory kills 2, temporary directory 30242 MB free, configuration files: none
+2026-12-30T04:08:51Z sample: load 12.98, waited for a processor 37584.0 s, memory available 59853 MB, out-of-memory kills 2, temporary directory 30232 MB free, configuration files: none
+2026-12-30T04:09:06Z sample: load 12.83, waited for a processor 37584.1 s, memory available 59799 MB, out-of-memory kills 2, temporary directory 30225 MB free, configuration files: none
+2026-12-30T04:09:21Z sample: load 13.23, waited for a processor 37584.2 s, memory available 59699 MB, out-of-memory kills 2, temporary directory 30218 MB free, configuration files: none
+2026-12-30T04:09:36Z sample: load 13.70, waited for a processor 37584.4 s, memory available 59812 MB, out-of-memory kills 2, temporary directory 30212 MB free, configuration files: none
+2026-12-30T04:09:51Z sample: load 13.97, waited for a processor 37584.5 s, memory available 59804 MB, out-of-memory kills 2, temporary directory 30206 MB free, configuration files: none
+2026-12-30T04:10:05Z | killed    whole-group selection: of the collectors of a file only the first asked whether its module, which leaves the class out, is in the run, so that every run with doctests is refused (open item 28): tests failed: 4
+2026-12-30T04:10:05Z sample: load 12.94, waited for a processor 37584.6 s, memory available 60635 MB, out-of-memory kills 2, temporary directory 30202 MB free, configuration files: none
+2026-12-30T04:10:05Z |             tests/test_whole.py::test_class_that_its_module_does_not_list_has_the_tests_that_a_hook_gives_of_it_beside_a_copy_of_the_file[sequential]
+2026-12-30T04:10:05Z |             tests/test_whole.py::test_class_that_its_module_does_not_list_has_the_tests_that_a_hook_gives_of_it_beside_a_copy_of_the_file[parallel]
+2026-12-30T04:10:05Z |             tests/test_whole.py::test_class_that_its_module_does_not_list_has_the_tests_that_a_hook_gives_of_it_in_another_file[sequential]
+2026-12-30T04:10:05Z |             tests/test_whole.py::test_class_that_its_module_does_not_list_has_the_tests_that_a_hook_gives_of_it_in_another_file[parallel]
+2026-12-30T04:10:06Z sample: load 12.94, waited for a processor 37584.6 s, memory available 60547 MB, out-of-memory kills 2, temporary directory 30202 MB free, configuration files: none
+2026-12-30T04:10:06Z this run: 137 s, 11 samples at most 15.1 s apart, load at most 13.97, waited for a processor 0.9 s, memory available at least 59699 MB, out-of-memory kills 0, temporary directory at least 30202 MB free, configuration files: none
+2026-12-30T04:10:21Z sample: load 12.97, waited for a processor 37584.6 s, memory available 59850 MB, out-of-memory kills 2, temporary directory 30180 MB free, configuration files: none
+2026-12-30T04:10:36Z sample: load 12.56, waited for a processor 37584.7 s, memory available 59818 MB, out-of-memory kills 2, temporary directory 30167 MB free, configuration files: none
+2026-12-30T04:10:51Z sample: load 13.09, waited for a processor 37584.8 s, memory available 59813 MB, out-of-memory kills 2, temporary directory 30159 MB free, configuration files: none
+2026-12-30T04:11:06Z sample: load 13.32, waited for a processor 37584.9 s, memory available 59631 MB, out-of-memory kills 2, temporary directory 30151 MB free, configuration files: none
+2026-12-30T04:11:21Z sample: load 12.74, waited for a processor 37584.9 s, memory available 59714 MB, out-of-memory kills 2, temporary directory 30143 MB free, configuration files: none
+2026-12-30T04:11:36Z sample: load 12.93, waited for a processor 37585.0 s, memory available 59726 MB, out-of-memory kills 2, temporary directory 30137 MB free, configuration files: none
+2026-12-30T04:11:51Z sample: load 13.16, waited for a processor 37585.2 s, memory available 59777 MB, out-of-memory kills 2, temporary directory 30130 MB free, configuration files: none
+2026-12-30T04:12:06Z sample: load 13.12, waited for a processor 37585.3 s, memory available 59515 MB, out-of-memory kills 2, temporary directory 30125 MB free, configuration files: none
+2026-12-30T04:12:21Z sample: load 13.11, waited for a processor 37585.4 s, memory available 59582 MB, out-of-memory kills 2, temporary directory 30118 MB free, configuration files: none
+2026-12-30T04:12:26Z | killed    whole-group selection: of the collectors of a file only the last asked whether its module, which leaves the class out, is in the run, so that every run is refused where a plugin collects the file after it (open item 28): tests failed: 2
+2026-12-30T04:12:26Z sample: load 12.14, waited for a processor 37585.4 s, memory available 60833 MB, out-of-memory kills 2, temporary directory 30286 MB free, configuration files: none
+2026-12-30T04:12:26Z |             tests/test_whole.py::test_class_that_its_module_does_not_list_has_the_tests_given_of_it_where_a_plugin_collects_the_file_after_the_module[sequential]
+2026-12-30T04:12:26Z |             tests/test_whole.py::test_class_that_its_module_does_not_list_has_the_tests_given_of_it_where_a_plugin_collects_the_file_after_the_module[parallel]
+2026-12-30T04:12:27Z this run: 141 s, 12 samples at most 15.1 s apart, load at most 13.32, waited for a processor 0.8 s, memory available at least 59515 MB, out-of-memory kills 0, temporary directory at least 30118 MB free, configuration files: none
+2026-12-30T04:12:36Z sample: load 11.97, waited for a processor 37585.4 s, memory available 60059 MB, out-of-memory kills 2, temporary directory 30269 MB free, configuration files: none
+2026-12-30T04:12:51Z sample: load 11.68, waited for a processor 37585.5 s, memory available 59973 MB, out-of-memory kills 2, temporary directory 30254 MB free, configuration files: none
+2026-12-30T04:13:06Z sample: load 11.76, waited for a processor 37585.6 s, memory available 59946 MB, out-of-memory kills 2, temporary directory 30245 MB free, configuration files: none
+2026-12-30T04:13:21Z sample: load 12.53, waited for a processor 37585.6 s, memory available 59893 MB, out-of-memory kills 2, temporary directory 30239 MB free, configuration files: none
+2026-12-30T04:13:36Z sample: load 12.40, waited for a processor 37585.7 s, memory available 59852 MB, out-of-memory kills 2, temporary directory 30228 MB free, configuration files: none
+2026-12-30T04:13:51Z sample: load 12.45, waited for a processor 37585.8 s, memory available 59899 MB, out-of-memory kills 2, temporary directory 30222 MB free, configuration files: none
+2026-12-30T04:14:06Z sample: load 12.88, waited for a processor 37585.9 s, memory available 59804 MB, out-of-memory kills 2, temporary directory 30215 MB free, configuration files: none
+2026-12-30T04:14:21Z sample: load 12.90, waited for a processor 37586.1 s, memory available 59778 MB, out-of-memory kills 2, temporary directory 30208 MB free, configuration files: none
+2026-12-30T04:14:36Z sample: load 13.37, waited for a processor 37586.2 s, memory available 59890 MB, out-of-memory kills 2, temporary directory 30202 MB free, configuration files: none
+2026-12-30T04:14:46Z | killed    whole-group selection: a module that the session collected for a collector in its place counted by its own report, so that every run is refused (open item 28): tests failed: 46
+2026-12-30T04:14:46Z sample: load 11.55, waited for a processor 37586.2 s, memory available 60888 MB, out-of-memory kills 2, temporary directory 30285 MB free, configuration files: none
+2026-12-30T04:14:46Z |             tests/test_whole.py::test_what_stands_in_place_of_a_module_that_the_session_collected_says_which_tests_it_has[a module with its own tests-class-sequential]
+2026-12-30T04:14:46Z |             tests/test_whole.py::test_what_stands_in_place_of_a_module_that_the_session_collected_says_which_tests_it_has[a module with its own tests-class-parallel]
+2026-12-30T04:14:46Z |             tests/test_whole.py::test_what_stands_in_place_of_a_module_that_the_session_collected_says_which_tests_it_has[a module with other objects of the tests-module-sequential]
+2026-12-30T04:14:46Z |             tests/test_whole.py::test_what_stands_in_place_of_a_module_that_the_session_collected_says_which_tests_it_has[a module with other objects of the tests-module-parallel]
+2026-12-30T04:14:46Z |             ...
+2026-12-30T04:14:47Z this run: 140 s, 11 samples at most 15.1 s apart, load at most 13.37, waited for a processor 0.8 s, memory available at least 59778 MB, out-of-memory kills 0, temporary directory at least 30202 MB free, configuration files: none
+2026-12-30T04:14:51Z sample: load 11.59, waited for a processor 37586.2 s, memory available 60279 MB, out-of-memory kills 2, temporary directory 30274 MB free, configuration files: none
+2026-12-30T04:15:06Z sample: load 11.54, waited for a processor 37586.3 s, memory available 59852 MB, out-of-memory kills 2, temporary directory 30255 MB free, configuration files: none
+2026-12-30T04:15:21Z sample: load 11.39, waited for a processor 37586.3 s, memory available 59843 MB, out-of-memory kills 2, temporary directory 30245 MB free, configuration files: none
+2026-12-30T04:15:36Z sample: load 12.04, waited for a processor 37586.4 s, memory available 59885 MB, out-of-memory kills 2, temporary directory 30237 MB free, configuration files: none
+2026-12-30T04:15:51Z sample: load 11.97, waited for a processor 37586.5 s, memory available 59895 MB, out-of-memory kills 2, temporary directory 30226 MB free, configuration files: none
+2026-12-30T04:16:06Z sample: load 12.86, waited for a processor 37586.6 s, memory available 59799 MB, out-of-memory kills 2, temporary directory 30220 MB free, configuration files: none
+2026-12-30T04:16:21Z sample: load 13.02, waited for a processor 37586.8 s, memory available 59829 MB, out-of-memory kills 2, temporary directory 30214 MB free, configuration files: none
+2026-12-30T04:16:36Z sample: load 12.78, waited for a processor 37587.0 s, memory available 59787 MB, out-of-memory kills 2, temporary directory 30207 MB free, configuration files: none
+2026-12-30T04:16:51Z sample: load 12.83, waited for a processor 37587.1 s, memory available 59855 MB, out-of-memory kills 2, temporary directory 30201 MB free, configuration files: none
+2026-12-30T04:16:55Z | killed    whole-group selection: a module that the session collected for another directory taken for one that the run has, so that a part of it passes there (open item 28): tests failed: 6
+2026-12-30T04:16:55Z sample: load 12.83, waited for a processor 37587.1 s, memory available 60699 MB, out-of-memory kills 2, temporary directory 30284 MB free, configuration files: none
+2026-12-30T04:16:55Z |             tests/test_whole.py::test_tests_of_a_module_that_the_session_collected_for_another_directory_are_a_part_of_it[module-sequential]
+2026-12-30T04:16:55Z |             tests/test_whole.py::test_tests_of_a_module_that_the_session_collected_for_another_directory_are_a_part_of_it[module-parallel]
+2026-12-30T04:16:55Z |             tests/test_whole.py::test_tests_of_a_module_that_the_session_collected_for_another_directory_are_a_part_of_it[class-sequential]
+2026-12-30T04:16:55Z |             tests/test_whole.py::test_tests_of_a_module_that_the_session_collected_for_another_directory_are_a_part_of_it[class-parallel]
+2026-12-30T04:16:55Z |             ...
+2026-12-30T04:16:56Z this run: 129 s, 11 samples at most 15.1 s apart, load at most 13.02, waited for a processor 0.9 s, memory available at least 59787 MB, out-of-memory kills 0, temporary directory at least 30201 MB free, configuration files: none
+2026-12-30T04:17:06Z sample: load 12.67, waited for a processor 37587.1 s, memory available 60196 MB, out-of-memory kills 2, temporary directory 30265 MB free, configuration files: none
+2026-12-30T04:17:21Z sample: load 12.62, waited for a processor 37587.2 s, memory available 59855 MB, out-of-memory kills 2, temporary directory 30250 MB free, configuration files: none
+2026-12-30T04:17:36Z sample: load 12.32, waited for a processor 37587.3 s, memory available 59877 MB, out-of-memory kills 2, temporary directory 30241 MB free, configuration files: none
+2026-12-30T04:17:51Z sample: load 12.88, waited for a processor 37587.3 s, memory available 59880 MB, out-of-memory kills 2, temporary directory 30232 MB free, configuration files: none
+2026-12-30T04:18:06Z sample: load 12.72, waited for a processor 37587.4 s, memory available 59727 MB, out-of-memory kills 2, temporary directory 30224 MB free, configuration files: none
+2026-12-30T04:18:21Z sample: load 14.04, waited for a processor 37587.6 s, memory available 59734 MB, out-of-memory kills 2, temporary directory 30217 MB free, configuration files: none
+2026-12-30T04:18:36Z sample: load 14.00, waited for a processor 37587.7 s, memory available 59820 MB, out-of-memory kills 2, temporary directory 30210 MB free, configuration files: none
+2026-12-30T04:18:51Z sample: load 13.76, waited for a processor 37587.8 s, memory available 59625 MB, out-of-memory kills 2, temporary directory 30203 MB free, configuration files: none
+2026-12-30T04:19:01Z | killed    whole-group selection: what a hook gives of a class in a module that the session collected for the one in its place counted, so that every run is refused (open item 28): tests failed: 4
+2026-12-30T04:19:01Z sample: load 12.98, waited for a processor 37587.9 s, memory available 60767 MB, out-of-memory kills 2, temporary directory 30313 MB free, configuration files: none
+2026-12-30T04:19:01Z |             tests/test_whole.py::test_what_stands_in_place_of_a_module_that_the_session_collected_says_which_tests_it_has[a module around one with all of them-class-sequential]
+2026-12-30T04:19:01Z |             tests/test_whole.py::test_what_stands_in_place_of_a_module_that_the_session_collected_says_which_tests_it_has[a module around one with all of them-class-parallel]
+2026-12-30T04:19:01Z |             tests/test_whole.py::test_tests_of_a_module_that_the_session_collected_for_another_directory_are_a_part_of_it[class, its tests in its place-sequential]
+2026-12-30T04:19:01Z |             tests/test_whole.py::test_tests_of_a_module_that_the_session_collected_for_another_directory_are_a_part_of_it[class, its tests in its place-parallel]
+2026-12-30T04:19:02Z this run: 127 s, 10 samples at most 15.1 s apart, load at most 14.04, waited for a processor 0.8 s, memory available at least 59625 MB, out-of-memory kills 0, temporary directory at least 30203 MB free, configuration files: none
+2026-12-30T04:19:06Z sample: load 12.74, waited for a processor 37587.9 s, memory available 60256 MB, out-of-memory kills 2, temporary directory 30303 MB free, configuration files: none
+2026-12-30T04:19:21Z sample: load 12.88, waited for a processor 37588.0 s, memory available 59817 MB, out-of-memory kills 2, temporary directory 30285 MB free, configuration files: none
+2026-12-30T04:19:36Z sample: load 12.29, waited for a processor 37588.0 s, memory available 59766 MB, out-of-memory kills 2, temporary directory 30274 MB free, configuration files: none
+2026-12-30T04:19:51Z sample: load 12.38, waited for a processor 37588.1 s, memory available 59872 MB, out-of-memory kills 2, temporary directory 30266 MB free, configuration files: none
+2026-12-30T04:20:06Z sample: load 12.36, waited for a processor 37588.2 s, memory available 59878 MB, out-of-memory kills 2, temporary directory 30256 MB free, configuration files: none
+2026-12-30T04:20:21Z sample: load 12.58, waited for a processor 37588.3 s, memory available 59833 MB, out-of-memory kills 2, temporary directory 30249 MB free, configuration files: none
+2026-12-30T04:20:36Z sample: load 12.78, waited for a processor 37588.4 s, memory available 59707 MB, out-of-memory kills 2, temporary directory 30243 MB free, configuration files: none
+2026-12-30T04:20:51Z sample: load 13.15, waited for a processor 37588.6 s, memory available 59747 MB, out-of-memory kills 2, temporary directory 30236 MB free, configuration files: none
+2026-12-30T04:21:06Z sample: load 12.95, waited for a processor 37588.7 s, memory available 59702 MB, out-of-memory kills 2, temporary directory 30229 MB free, configuration files: none
+2026-12-30T04:21:11Z | killed    whole-group selection: what a hook gives of a class in a module that the session collected for another directory taken for all of it, so that a part passes (open item 28): tests failed: 4
+2026-12-30T04:21:11Z sample: load 12.08, waited for a processor 37588.7 s, memory available 60769 MB, out-of-memory kills 2, temporary directory 30313 MB free, configuration files: none
+2026-12-30T04:21:11Z |             tests/test_whole.py::test_tests_of_a_module_that_the_session_collected_for_another_directory_are_a_part_of_it[class, its tests in its place-sequential]
+2026-12-30T04:21:11Z |             tests/test_whole.py::test_tests_of_a_module_that_the_session_collected_for_another_directory_are_a_part_of_it[class, its tests in its place-parallel]
+2026-12-30T04:21:11Z |             tests/test_whole.py::test_module_that_is_given_by_a_collector_that_another_one_has_collected_is_read_once[made in the module-sequential]
+2026-12-30T04:21:11Z |             tests/test_whole.py::test_module_that_is_given_by_a_collector_that_another_one_has_collected_is_read_once[made in the module-parallel]
+2026-12-30T04:21:12Z this run: 130 s, 11 samples at most 15.1 s apart, load at most 13.15, waited for a processor 0.8 s, memory available at least 59702 MB, out-of-memory kills 0, temporary directory at least 30229 MB free, configuration files: none
+2026-12-30T04:21:21Z sample: load 11.84, waited for a processor 37588.7 s, memory available 59809 MB, out-of-memory kills 2, temporary directory 30296 MB free, configuration files: none
+2026-12-30T04:21:36Z sample: load 11.93, waited for a processor 37588.8 s, memory available 59941 MB, out-of-memory kills 2, temporary directory 30280 MB free, configuration files: none
+2026-12-30T04:21:51Z sample: load 11.68, waited for a processor 37588.8 s, memory available 59812 MB, out-of-memory kills 2, temporary directory 30271 MB free, configuration files: none
+2026-12-30T04:22:06Z sample: load 12.15, waited for a processor 37588.9 s, memory available 59660 MB, out-of-memory kills 2, temporary directory 30263 MB free, configuration files: none
+2026-12-30T04:22:21Z sample: load 11.92, waited for a processor 37589.0 s, memory available 59710 MB, out-of-memory kills 2, temporary directory 30253 MB free, configuration files: none
+2026-12-30T04:22:36Z sample: load 11.86, waited for a processor 37589.1 s, memory available 59672 MB, out-of-memory kills 2, temporary directory 30247 MB free, configuration files: none
+2026-12-30T04:22:51Z sample: load 12.18, waited for a processor 37589.3 s, memory available 59648 MB, out-of-memory kills 2, temporary directory 30240 MB free, configuration files: none
+2026-12-30T04:23:06Z sample: load 12.08, waited for a processor 37589.4 s, memory available 59738 MB, out-of-memory kills 2, temporary directory 30233 MB free, configuration files: none
+2026-12-30T04:23:21Z sample: load 11.14, waited for a processor 37589.5 s, memory available 60591 MB, out-of-memory kills 2, temporary directory 30229 MB free, configuration files: none
+2026-12-30T04:23:22Z | killed    whole-group selection: a module in the report of the directory left out where only a collector beside it is named, so that a part of it passes (open item 28): tests failed: 12
+2026-12-30T04:23:22Z sample: load 11.14, waited for a processor 37589.5 s, memory available 60817 MB, out-of-memory kills 2, temporary directory 30313 MB free, configuration files: none
+2026-12-30T04:23:22Z |             tests/test_whole.py::test_module_counts_where_a_file_beside_it_that_gives_a_part_of_its_tests_had_the_session_collect_it[module-a module class-sequential]
+2026-12-30T04:23:22Z |             tests/test_whole.py::test_module_counts_where_a_file_beside_it_that_gives_a_part_of_its_tests_had_the_session_collect_it[module-a module class-parallel]
+2026-12-30T04:23:22Z |             tests/test_whole.py::test_module_counts_where_a_file_beside_it_that_gives_a_part_of_its_tests_had_the_session_collect_it[module-its tests-sequential]
+2026-12-30T04:23:22Z |             tests/test_whole.py::test_module_counts_where_a_file_beside_it_that_gives_a_part_of_its_tests_had_the_session_collect_it[module-its tests-parallel]
+2026-12-30T04:23:22Z |             ...
+2026-12-30T04:23:22Z this run: 131 s, 11 samples at most 15.1 s apart, load at most 12.18, waited for a processor 0.8 s, memory available at least 59648 MB, out-of-memory kills 0, temporary directory at least 30229 MB free, configuration files: none
+2026-12-30T04:23:22Z | 7 killed, 0 SURVIVED, 0 STALE, 0 BROKEN
+2026-12-30T04:23:22Z exit code: 0
+2026-12-30T04:23:22Z state after
+    commit: c82f7fd2608d3ccb942708ffd498e23430c04052dbec772fd10f3a5de741d66b
+    git status --porcelain --untracked-files=all: empty
+    hidden from git status (files marked assume-unchanged or skip-worktree, and untracked files that git ignores, but those below __pycache__/ and src/pytest_waves.egg-info/): none
+    python: /root/pytest-waves-machines/check/env/bin/python 3.15.3
+    python -m pip list:
+    Package      Version Editable project location
+    ------------ ------- ---------------------------------------
+    execnet      2.1.2
+    iniconfig    2.3.1
+    packaging    26.4
+    pip          26.3.1
+    pluggy       1.7.0
+    Pygments     2.21.1
+    pytest       9.2.0
+    pytest-waves 0.2.1   /root/pytest-waves-machines/check/clone
+    pytest-xdist 3.9.0
+    variables taken out of the environment: GIT_EDITOR
+    temporary directory: /tmp
+    files that pytest would read as its configuration, there and above: none
+    df -h /tmp:
+    Filesystem      Size  Used Avail Use% Mounted on
+    tmpfs            32G  1.7G   30G   6% /tmp
+    out-of-memory kills (oom_kill in /proc/vmstat): 2
+    directories of a check in the temporary directory: none
+    processes of a check, of its runs or of tests/mutation_part.py: none

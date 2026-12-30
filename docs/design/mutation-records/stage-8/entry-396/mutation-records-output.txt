@@ -1,0 +1,75 @@
+checkout: b61c51039242a73373f7c646150aa58f205eeec5643ff1a0d6b1d44f0385445d, the commit of the check; its list has 1287 entries; the suite has 2450 tests
+records: /root/pytest-waves-machines/check/records/part-001-of-184.txt, /root/pytest-waves-machines/check/records-396/by-name-396.txt
+the measure of the versions, no run without words: the run that started first, of those without pytest-xdist 3.8.0: /root/pytest-waves-machines/check/records/part-001-of-184.txt #1 (2026-12-29T13:04:13Z), Python 3.15.3, pytest-xdist 3.9.0
+
+THE RUNS, in the order in which they started
+  /root/pytest-waves-machines/check/records/part-001-of-184.txt #1 (2026-12-29T13:04:13Z): part 1/184 of the whole list
+    state before [2026-12-29T13:04:13Z]: commit c82f7fd2608d (ANOTHER COMMIT); tree clean; Python /root/pytest-waves-machines/check/env/bin/python 3.15.3; pytest-xdist 3.9.0; temporary directory /tmp; files 0; directories 0; processes 0
+    state after [2026-12-29T13:19:53Z]: commit c82f7fd2608d (ANOTHER COMMIT); tree clean; Python /root/pytest-waves-machines/check/env/bin/python 3.15.3; pytest-xdist 3.9.0; temporary directory /tmp; files 0; directories 0; processes 0
+    arguments of the check: --workers 8 --part 1/184; versions: the versions of the check
+    first line of the check: part 1/184: entries 1 to 6 of the 1287 selected
+    control: ok        control (no change): 2450 tests passed (its control reports every test of the suite as passed)
+    the run of the control: 126 s, 10 samples at most 15.1 s apart, load at most 13.24, waited for a processor 0.7 s, memory available at least 59009 MB, out-of-memory kills 0, temporary directory at least 30314 MB free, configuration files: none
+    ended: exit code 0; last line 2026-12-29T13:19:53Z
+    2026-12-29T13:08:29Z killed '--no-waves ignored' (30 failing): does not count: another commit: listed apart
+    2026-12-29T13:10:41Z killed 'order applied after other plugins have seen the tests (collection_finish without tryfirst)' (39 failing): does not count: another commit: listed apart
+    2026-12-29T13:12:48Z killed 'blocked test skipped after other setup hooks (runtest_setup without tryfirst)' (8 failing): does not count: another commit: listed apart
+    2026-12-29T13:15:19Z killed 'blocked tests not skipped' (151 failing): does not count: another commit: listed apart
+    2026-12-29T13:17:24Z killed 'skip of a blocked test reported at the location of the test, so -rs prints one line for each blocked test' (2 failing: tests/test_stop.py::test_skips_with_the_same_reason_are_one_line_of_the_summary[sequential], tests/test_stop.py::test_skips_with_the_same_reason_are_one_line_of_the_summary[parallel]): does not count: another commit: listed apart
+    2026-12-29T13:19:53Z killed 'reports not counted' (211 failing): does not count: another commit: listed apart
+  /root/pytest-waves-machines/check/records-396/by-name-396.txt #1 (2026-12-30T23:05:51Z): a run by name with --part 1/1
+    state before [2026-12-30T23:05:51Z]: commit b61c51039242 (the commit of the check); tree clean; Python /root/pytest-waves-machines/check/env/bin/python 3.15.3; pytest-xdist 3.9.0; temporary directory /tmp; files 0; directories 0; processes 0
+    state after [2026-12-30T23:10:31Z]: commit b61c51039242 (the commit of the check); tree clean; Python /root/pytest-waves-machines/check/env/bin/python 3.15.3; pytest-xdist 3.9.0; temporary directory /tmp; files 0; directories 0; processes 0
+    arguments of the check: --workers 8 --part 1/1 'whole-group selection: a collector that reported collected again for the check'; versions: the versions of the check
+    first line of the check: part 1/1: entries 1 to 1 of the 1 selected
+    control: ok        control (no change): 2450 tests passed (its control reports every test of the suite as passed)
+    the run of the control: 126 s, 10 samples at most 15.1 s apart, load at most 11.71, waited for a processor 0.8 s, memory available at least 59985 MB, out-of-memory kills 0, temporary directory at least 30314 MB free, configuration files: none
+    ended: exit code 0; last line 2026-12-30T23:10:31Z
+    2026-12-30T23:10:30Z killed 'whole-group selection: a collector that reported collected again for the check' (177 failing): counts
+
+TO BE DEALT WITH BEFORE THE NEXT PART STARTS
+  with a report to the user:
+    none
+  without one:
+    none
+
+TO RUN AGAIN BY NAME (plan section 6), each with its rule
+    none
+
+OVER ALL RECORDS
+  the runs without words of the commit of the check, with its versions, neither started with --start-anyway nor a trial, hold not every entry: missing 1 to 1287
+  names of the list without a line that counts: 1286: 1 to 395, 397 to 1287
+  verdicts: 1 killed; reported without a verdict: 0; without a line that counts: 1286
+
+LINES "NOT AGAIN" (plan section 6): no test that failed in the first run of the entry failed in the second look at it; the report of the check names the entries whose line counts
+  none
+
+RUNS OF ANOTHER COMMIT, listed apart without a verdict: their lines hold only by the rule of plan section 6 for a later commit (tests/mutation_list.py against that commit, and the tests judged by hand)
+  /root/pytest-waves-machines/check/records/part-001-of-184.txt #1 (2026-12-29T13:04:13Z): commit c82f7fd2608d, part 1/184 of the whole list
+    killed '--no-waves ignored' (30 failing: tests/test_channel.py::test_run_in_which_no_worker_writes_makes_no_channel[turned off], tests/test_changes.py::test_run_with_pytest_waves_turned_off_is_no_error[sequential-one more test], tests/test_changes.py::test_run_with_pytest_waves_turned_off_is_no_error[sequential-another test in the place of one], tests/test_changes.py::test_run_with_pytest_waves_turned_off_is_no_error[parallel-another test in the place of one], ...)
+    killed 'order applied after other plugins have seen the tests (collection_finish without tryfirst)' (39 failing: tests/test_changes.py::test_test_whose_wave_is_not_known_ends_the_run_before_any_test[another node id for a test-sequential], tests/test_changes.py::test_test_whose_wave_is_not_known_ends_the_run_before_any_test[another node id for a test-one worker, before it sends its list], tests/test_changes.py::test_test_whose_wave_is_not_known_ends_the_run_before_any_test[another node id for a test-two workers, before they send their lists], tests/test_changes.py::test_test_whose_wave_is_not_known_ends_the_run_before_any_test[one more test-sequential], ...)
+    killed 'blocked test skipped after other setup hooks (runtest_setup without tryfirst)' (8 failing: tests/test_failure.py::test_blocked_test_is_skipped_before_the_setup_hooks_of_its_directory[sequential], tests/test_failure.py::test_blocked_test_is_skipped_before_the_setup_hooks_of_its_directory[parallel], tests/test_reports.py::test_setup_report_of_a_blocked_test_carries_the_wave_that_caused_the_block[sequential], tests/test_reports.py::test_setup_report_of_a_blocked_test_carries_the_wave_that_caused_the_block[parallel], ...)
+    killed 'blocked tests not skipped' (151 failing: tests/test_changes.py::test_tests_that_a_plugin_runs_without_the_hook_for_it_block_and_stop_as_all_others, tests/test_changes.py::test_test_has_run_once_a_plugin_reports_its_call_its_teardown_or_a_setup_that_did_not_pass[by itself-call-failed-True], tests/test_changes.py::test_test_has_run_once_a_plugin_reports_its_call_its_teardown_or_a_setup_that_did_not_pass[by itself-setup-failed-True], tests/test_changes.py::test_test_has_run_once_a_plugin_reports_its_call_its_teardown_or_a_setup_that_did_not_pass[in the hook of the next test-call-failed-True], ...)
+    killed 'skip of a blocked test reported at the location of the test, so -rs prints one line for each blocked test' (2 failing: tests/test_stop.py::test_skips_with_the_same_reason_are_one_line_of_the_summary[sequential], tests/test_stop.py::test_skips_with_the_same_reason_are_one_line_of_the_summary[parallel])
+    killed 'reports not counted' (211 failing: tests/test_changes.py::test_failed_report_of_the_test_before_stops_the_test_that_is_about_to_run, tests/test_changes.py::test_stop_does_not_reach_a_test_that_failed_in_its_setup_or_teardown_when_a_plugin_runs_it_once_more[in its setup-sequential], tests/test_changes.py::test_test_of_a_group_that_is_stopped_is_over_as_well, tests/test_changes.py::test_tests_that_a_plugin_runs_without_the_hook_for_it_block_and_stop_as_all_others, ...)
+
+RUNS WITH PYTEST-XDIST 3.8.0, listed apart: they do not count for a verdict
+  none
+
+RUNS STARTED WITH --START-ANYWAY AND TRIALS, listed and used in no rule
+  none
+
+FOR EACH PART (architecture section 7): the commit, the start and the end (UTC), the entries, the verdicts
+  /root/pytest-waves-machines/check/records/part-001-of-184.txt #1 (2026-12-29T13:04:13Z): part 1/184 of the whole list, commit c82f7fd2608d, 2026-12-29T13:04:13Z to 2026-12-29T13:19:53Z, entries 1 to 6 of 1287, 6 killed; the versions of the check
+  /root/pytest-waves-machines/check/records-396/by-name-396.txt #1 (2026-12-30T23:05:51Z): a run by name with --part 1/1, commit b61c51039242, 2026-12-30T23:05:51Z to 2026-12-30T23:10:31Z, 1 entries by name, 1 killed; the versions of the check
+
+NOT CHECKED HERE
+  whether a test that failed under an entry, or what it uses from tests/conftest.py or from its own module, changed since a line of an earlier commit (the third condition of plan section 6 for a later commit): judged by hand
+  what the limits of a run do not catch: a condition shorter than the 15 seconds between two samples, and load on other cores (plan section 6)
+  that the commit of the check is the reviewed one, and that the versions of the measure are those of CI's latest job
+  that "worker ends with the configuration error itself" and "worker writes the configuration error into the channel and ends with it as well" have their lines with pytest-xdist 3.8.0 (plan section 6; the look of tests/mutation_machines.py names one that has none)
+  that an entry that survived has its line with pytest-xdist 3.8.0 (plan section 6; the same look names it)
+  that a line of pytest's output that reads like a line of the check is none
+  that the clocks of the machines agree, by which the lines of an entry are ordered
+
+exit code 1: the runs without words do not hold every entry; not every entry has the verdict killed

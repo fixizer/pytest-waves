@@ -1,0 +1,163 @@
+2026-12-30T10:26:53Z tests/mutation_part.py, form 4, a part: /root/pytest-waves-machines/check/env/bin/python tests/mutation_part.py /root/pytest-waves-machines/check/records/part-121-of-184.txt --nice -10 --cores 16-31 -- --workers 8 --part 121/184
+2026-12-30T10:26:53Z state before
+    commit: c82f7fd2608d3ccb942708ffd498e23430c04052dbec772fd10f3a5de741d66b
+    git status --porcelain --untracked-files=all: empty
+    hidden from git status (files marked assume-unchanged or skip-worktree, and untracked files that git ignores, but those below __pycache__/ and src/pytest_waves.egg-info/): none
+    python: /root/pytest-waves-machines/check/env/bin/python 3.15.3
+    python -m pip list:
+    Package      Version Editable project location
+    ------------ ------- ---------------------------------------
+    execnet      2.1.2
+    iniconfig    2.3.1
+    packaging    26.4
+    pip          26.3.1
+    pluggy       1.7.0
+    Pygments     2.21.1
+    pytest       9.2.0
+    pytest-waves 0.2.1   /root/pytest-waves-machines/check/clone
+    pytest-xdist 3.9.0
+    variables taken out of the environment: GIT_EDITOR
+    niceness: -10; cores: 16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    started with --start-anyway: no
+    temporary directory: /tmp
+    files that pytest would read as its configuration, there and above: none
+    df -h /tmp:
+    Filesystem      Size  Used Avail Use% Mounted on
+    tmpfs            32G  1.7G   30G   6% /tmp
+    out-of-memory kills (oom_kill in /proc/vmstat): 2
+    directories of a check in the temporary directory: none
+    processes of a check, of its runs or of tests/mutation_part.py: none
+2026-12-30T10:26:53Z command: /root/pytest-waves-machines/check/env/bin/python /root/pytest-waves-machines/check/clone/tests/mutation_check.py --workers 8 --part 121/184
+2026-12-30T10:26:53Z sample: load 12.22, waited for a processor 37708.2 s, memory available 60888 MB, out-of-memory kills 2, temporary directory 30398 MB free, configuration files: none
+2026-12-30T10:26:53Z | part 121/184: entries 840 to 846 of the 1287 selected
+2026-12-30T10:27:08Z sample: load 12.03, waited for a processor 37708.2 s, memory available 60158 MB, out-of-memory kills 2, temporary directory 30376 MB free, configuration files: none
+2026-12-30T10:27:23Z sample: load 11.79, waited for a processor 37708.2 s, memory available 60131 MB, out-of-memory kills 2, temporary directory 30362 MB free, configuration files: none
+2026-12-30T10:27:38Z sample: load 12.15, waited for a processor 37708.3 s, memory available 60102 MB, out-of-memory kills 2, temporary directory 30354 MB free, configuration files: none
+2026-12-30T10:27:53Z sample: load 12.19, waited for a processor 37708.4 s, memory available 60086 MB, out-of-memory kills 2, temporary directory 30344 MB free, configuration files: none
+2026-12-30T10:28:08Z sample: load 12.61, waited for a processor 37708.5 s, memory available 60007 MB, out-of-memory kills 2, temporary directory 30336 MB free, configuration files: none
+2026-12-30T10:28:23Z sample: load 12.91, waited for a processor 37708.6 s, memory available 59890 MB, out-of-memory kills 2, temporary directory 30330 MB free, configuration files: none
+2026-12-30T10:28:38Z sample: load 13.07, waited for a processor 37708.8 s, memory available 59987 MB, out-of-memory kills 2, temporary directory 30323 MB free, configuration files: none
+2026-12-30T10:28:53Z sample: load 13.29, waited for a processor 37708.9 s, memory available 59864 MB, out-of-memory kills 2, temporary directory 30316 MB free, configuration files: none
+2026-12-30T10:28:59Z | ok        control (no change): 2450 tests passed
+2026-12-30T10:28:59Z sample: load 13.03, waited for a processor 37709.0 s, memory available 60377 MB, out-of-memory kills 2, temporary directory 30314 MB free, configuration files: none
+2026-12-30T10:29:00Z this run: 126 s, 10 samples at most 15.1 s apart, load at most 13.29, waited for a processor 0.8 s, memory available at least 59864 MB, out-of-memory kills 0, temporary directory at least 30314 MB free, configuration files: none
+2026-12-30T10:29:08Z sample: load 12.73, waited for a processor 37709.0 s, memory available 60109 MB, out-of-memory kills 2, temporary directory 30297 MB free, configuration files: none
+2026-12-30T10:29:23Z sample: load 12.91, waited for a processor 37709.0 s, memory available 59907 MB, out-of-memory kills 2, temporary directory 30282 MB free, configuration files: none
+2026-12-30T10:29:38Z sample: load 12.63, waited for a processor 37709.1 s, memory available 59853 MB, out-of-memory kills 2, temporary directory 30272 MB free, configuration files: none
+2026-12-30T10:29:53Z sample: load 13.16, waited for a processor 37709.2 s, memory available 59740 MB, out-of-memory kills 2, temporary directory 30264 MB free, configuration files: none
+2026-12-30T10:30:08Z sample: load 13.37, waited for a processor 37709.2 s, memory available 59980 MB, out-of-memory kills 2, temporary directory 30254 MB free, configuration files: none
+2026-12-30T10:30:23Z sample: load 13.56, waited for a processor 37709.4 s, memory available 59918 MB, out-of-memory kills 2, temporary directory 30248 MB free, configuration files: none
+2026-12-30T10:30:38Z sample: load 13.56, waited for a processor 37709.5 s, memory available 59835 MB, out-of-memory kills 2, temporary directory 30241 MB free, configuration files: none
+2026-12-30T10:30:53Z sample: load 13.59, waited for a processor 37709.7 s, memory available 59652 MB, out-of-memory kills 2, temporary directory 30234 MB free, configuration files: none
+2026-12-30T10:31:06Z | killed    file of the channel read with the open that is there then, which a fixture that is still set up can have replaced: tests failed: 2
+2026-12-30T10:31:06Z sample: load 13.48, waited for a processor 37709.8 s, memory available 60599 MB, out-of-memory kills 2, temporary directory 30230 MB free, configuration files: none
+2026-12-30T10:31:06Z |             tests/test_channel.py::test_verdict_is_read_where_a_fixture_has_replaced_what_reads_files[builtins.open]
+2026-12-30T10:31:06Z |             tests/test_channel.py::test_files_are_written_where_a_conftest_has_replaced_what_writes_them[builtins.open]
+2026-12-30T10:31:07Z this run: 127 s, 10 samples at most 15.1 s apart, load at most 13.59, waited for a processor 0.8 s, memory available at least 59652 MB, out-of-memory kills 0, temporary directory at least 30230 MB free, configuration files: none
+2026-12-30T10:31:08Z sample: load 13.60, waited for a processor 37709.8 s, memory available 60277 MB, out-of-memory kills 2, temporary directory 30226 MB free, configuration files: none
+2026-12-30T10:31:23Z sample: load 13.01, waited for a processor 37709.8 s, memory available 59802 MB, out-of-memory kills 2, temporary directory 30204 MB free, configuration files: none
+2026-12-30T10:31:38Z sample: load 12.95, waited for a processor 37709.9 s, memory available 59760 MB, out-of-memory kills 2, temporary directory 30192 MB free, configuration files: none
+2026-12-30T10:31:53Z sample: load 13.08, waited for a processor 37710.0 s, memory available 59794 MB, out-of-memory kills 2, temporary directory 30185 MB free, configuration files: none
+2026-12-30T10:32:08Z sample: load 13.60, waited for a processor 37710.1 s, memory available 59795 MB, out-of-memory kills 2, temporary directory 30174 MB free, configuration files: none
+2026-12-30T10:32:23Z sample: load 13.53, waited for a processor 37710.2 s, memory available 59720 MB, out-of-memory kills 2, temporary directory 30167 MB free, configuration files: none
+2026-12-30T10:32:38Z sample: load 13.49, waited for a processor 37710.3 s, memory available 59702 MB, out-of-memory kills 2, temporary directory 30160 MB free, configuration files: none
+2026-12-30T10:32:53Z sample: load 13.90, waited for a processor 37710.5 s, memory available 59587 MB, out-of-memory kills 2, temporary directory 30153 MB free, configuration files: none
+2026-12-30T10:33:08Z sample: load 13.64, waited for a processor 37710.6 s, memory available 59478 MB, out-of-memory kills 2, temporary directory 30147 MB free, configuration files: none
+2026-12-30T10:33:13Z | killed    open of the channel held by a name of its module, where pyfakefs finds it: tests failed: 1
+2026-12-30T10:33:13Z sample: load 13.51, waited for a processor 37710.6 s, memory available 60720 MB, out-of-memory kills 2, temporary directory 30313 MB free, configuration files: none
+2026-12-30T10:33:13Z |             tests/test_channel.py::test_verdict_is_read_where_a_fixture_has_replaced_open_in_every_module
+2026-12-30T10:33:14Z this run: 127 s, 11 samples at most 15.1 s apart, load at most 13.90, waited for a processor 0.8 s, memory available at least 59478 MB, out-of-memory kills 0, temporary directory at least 30147 MB free, configuration files: none
+2026-12-30T10:33:23Z sample: load 12.55, waited for a processor 37710.6 s, memory available 60029 MB, out-of-memory kills 2, temporary directory 30296 MB free, configuration files: none
+2026-12-30T10:33:38Z sample: load 12.27, waited for a processor 37710.7 s, memory available 59938 MB, out-of-memory kills 2, temporary directory 30280 MB free, configuration files: none
+2026-12-30T10:33:53Z sample: load 12.49, waited for a processor 37710.7 s, memory available 59914 MB, out-of-memory kills 2, temporary directory 30271 MB free, configuration files: none
+2026-12-30T10:34:08Z sample: load 12.62, waited for a processor 37710.8 s, memory available 59934 MB, out-of-memory kills 2, temporary directory 30262 MB free, configuration files: none
+2026-12-30T10:34:23Z sample: load 12.79, waited for a processor 37710.9 s, memory available 59830 MB, out-of-memory kills 2, temporary directory 30254 MB free, configuration files: none
+2026-12-30T10:34:38Z sample: load 12.77, waited for a processor 37711.0 s, memory available 59778 MB, out-of-memory kills 2, temporary directory 30247 MB free, configuration files: none
+2026-12-30T10:34:53Z sample: load 13.06, waited for a processor 37711.1 s, memory available 59712 MB, out-of-memory kills 2, temporary directory 30240 MB free, configuration files: none
+2026-12-30T10:35:08Z sample: load 12.85, waited for a processor 37711.2 s, memory available 59642 MB, out-of-memory kills 2, temporary directory 30233 MB free, configuration files: none
+2026-12-30T10:35:19Z | killed    file of the channel read with json.loads, which a fixture that is still set up can have replaced: tests failed: 1
+2026-12-30T10:35:19Z sample: load 11.92, waited for a processor 37711.3 s, memory available 60529 MB, out-of-memory kills 2, temporary directory 30314 MB free, configuration files: none
+2026-12-30T10:35:19Z |             tests/test_channel.py::test_verdict_is_read_where_a_fixture_has_replaced_what_reads_files[json.loads]
+2026-12-30T10:35:20Z this run: 126 s, 10 samples at most 15.1 s apart, load at most 13.51, waited for a processor 0.7 s, memory available at least 59642 MB, out-of-memory kills 0, temporary directory at least 30233 MB free, configuration files: none
+2026-12-30T10:35:23Z sample: load 11.92, waited for a processor 37711.3 s, memory available 60281 MB, out-of-memory kills 2, temporary directory 30305 MB free, configuration files: none
+2026-12-30T10:35:38Z sample: load 11.99, waited for a processor 37711.4 s, memory available 59939 MB, out-of-memory kills 2, temporary directory 30286 MB free, configuration files: none
+2026-12-30T10:35:53Z sample: load 11.98, waited for a processor 37711.5 s, memory available 59959 MB, out-of-memory kills 2, temporary directory 30274 MB free, configuration files: none
+2026-12-30T10:36:08Z sample: load 12.20, waited for a processor 37711.5 s, memory available 59812 MB, out-of-memory kills 2, temporary directory 30267 MB free, configuration files: none
+2026-12-30T10:36:23Z sample: load 11.80, waited for a processor 37711.6 s, memory available 59942 MB, out-of-memory kills 2, temporary directory 30257 MB free, configuration files: none
+2026-12-30T10:36:38Z sample: load 11.91, waited for a processor 37711.7 s, memory available 59801 MB, out-of-memory kills 2, temporary directory 30249 MB free, configuration files: none
+2026-12-30T10:36:53Z sample: load 12.52, waited for a processor 37711.9 s, memory available 59714 MB, out-of-memory kills 2, temporary directory 30243 MB free, configuration files: none
+2026-12-30T10:37:08Z sample: load 12.35, waited for a processor 37712.0 s, memory available 59758 MB, out-of-memory kills 2, temporary directory 30236 MB free, configuration files: none
+2026-12-30T10:37:23Z sample: load 12.56, waited for a processor 37712.2 s, memory available 59755 MB, out-of-memory kills 2, temporary directory 30230 MB free, configuration files: none
+2026-12-30T10:37:26Z | killed    path of a verdict joined when a worker reads it, by the os.path.join that a fixture that is still set up can have replaced: tests failed: 3
+2026-12-30T10:37:26Z sample: load 11.95, waited for a processor 37712.2 s, memory available 60615 MB, out-of-memory kills 2, temporary directory 30314 MB free, configuration files: none
+2026-12-30T10:37:26Z |             tests/test_channel.py::test_verdict_is_read_where_a_fixture_has_replaced_what_reads_files[pathlib.PurePath.__fspath__]
+2026-12-30T10:37:26Z |             tests/test_channel.py::test_verdict_is_read_where_a_fixture_has_replaced_what_reads_files[os.path.join]
+2026-12-30T10:37:26Z |             tests/test_channel.py::test_files_are_written_where_a_conftest_has_replaced_what_writes_them[os.path.join]
+2026-12-30T10:37:27Z this run: 127 s, 11 samples at most 15.1 s apart, load at most 12.56, waited for a processor 0.9 s, memory available at least 59714 MB, out-of-memory kills 0, temporary directory at least 30230 MB free, configuration files: none
+2026-12-30T10:37:38Z sample: load 12.12, waited for a processor 37712.2 s, memory available 59915 MB, out-of-memory kills 2, temporary directory 30293 MB free, configuration files: none
+2026-12-30T10:37:53Z sample: load 11.94, waited for a processor 37712.3 s, memory available 59788 MB, out-of-memory kills 2, temporary directory 30278 MB free, configuration files: none
+2026-12-30T10:38:08Z sample: load 11.45, waited for a processor 37712.3 s, memory available 59921 MB, out-of-memory kills 2, temporary directory 30270 MB free, configuration files: none
+2026-12-30T10:38:23Z sample: load 11.55, waited for a processor 37712.4 s, memory available 59777 MB, out-of-memory kills 2, temporary directory 30260 MB free, configuration files: none
+2026-12-30T10:38:38Z sample: load 11.64, waited for a processor 37712.5 s, memory available 59844 MB, out-of-memory kills 2, temporary directory 30252 MB free, configuration files: none
+2026-12-30T10:38:53Z sample: load 12.08, waited for a processor 37712.6 s, memory available 59798 MB, out-of-memory kills 2, temporary directory 30246 MB free, configuration files: none
+2026-12-30T10:39:08Z sample: load 12.44, waited for a processor 37712.7 s, memory available 59611 MB, out-of-memory kills 2, temporary directory 30239 MB free, configuration files: none
+2026-12-30T10:39:23Z sample: load 12.96, waited for a processor 37712.8 s, memory available 59688 MB, out-of-memory kills 2, temporary directory 30232 MB free, configuration files: none
+2026-12-30T10:39:32Z | killed    directory of the channel joined with the os.path.join that is there then, which a conftest can have replaced for a while: tests failed: 1
+2026-12-30T10:39:32Z sample: load 12.88, waited for a processor 37712.9 s, memory available 60740 MB, out-of-memory kills 2, temporary directory 30313 MB free, configuration files: none
+2026-12-30T10:39:32Z |             tests/test_channel.py::test_verdict_is_found_where_a_conftest_had_replaced_os_path_join_while_the_channel_was_made
+2026-12-30T10:39:33Z this run: 126 s, 10 samples at most 15.1 s apart, load at most 12.96, waited for a processor 0.7 s, memory available at least 59611 MB, out-of-memory kills 0, temporary directory at least 30232 MB free, configuration files: none
+2026-12-30T10:39:38Z sample: load 12.97, waited for a processor 37712.9 s, memory available 60142 MB, out-of-memory kills 2, temporary directory 30302 MB free, configuration files: none
+2026-12-30T10:39:53Z sample: load 12.83, waited for a processor 37713.0 s, memory available 59851 MB, out-of-memory kills 2, temporary directory 30284 MB free, configuration files: none
+2026-12-30T10:40:08Z sample: load 12.86, waited for a processor 37713.0 s, memory available 59744 MB, out-of-memory kills 2, temporary directory 30273 MB free, configuration files: none
+2026-12-30T10:40:23Z sample: load 12.45, waited for a processor 37713.1 s, memory available 59864 MB, out-of-memory kills 2, temporary directory 30265 MB free, configuration files: none
+2026-12-30T10:40:38Z sample: load 12.41, waited for a processor 37713.1 s, memory available 59848 MB, out-of-memory kills 2, temporary directory 30255 MB free, configuration files: none
+2026-12-30T10:40:53Z sample: load 12.39, waited for a processor 37713.3 s, memory available 59848 MB, out-of-memory kills 2, temporary directory 30248 MB free, configuration files: none
+2026-12-30T10:41:08Z sample: load 12.75, waited for a processor 37713.4 s, memory available 59816 MB, out-of-memory kills 2, temporary directory 30241 MB free, configuration files: none
+2026-12-30T10:41:23Z sample: load 12.86, waited for a processor 37713.5 s, memory available 59710 MB, out-of-memory kills 2, temporary directory 30234 MB free, configuration files: none
+2026-12-30T10:41:38Z sample: load 12.65, waited for a processor 37713.6 s, memory available 60580 MB, out-of-memory kills 2, temporary directory 30269 MB free, configuration files: none
+2026-12-30T10:41:38Z | killed    path of a classification joined when it is used, by the os.path.join that a conftest can have replaced for a while: tests failed: 2
+2026-12-30T10:41:38Z sample: load 12.65, waited for a processor 37713.6 s, memory available 60677 MB, out-of-memory kills 2, temporary directory 30313 MB free, configuration files: none
+2026-12-30T10:41:38Z |             tests/test_channel.py::test_files_are_written_where_a_conftest_has_replaced_what_writes_them[os.path.join in a worker]
+2026-12-30T10:41:38Z |             tests/test_channel.py::test_files_are_written_where_a_conftest_has_replaced_what_writes_them[os.path.join]
+2026-12-30T10:41:39Z this run: 126 s, 11 samples at most 15.1 s apart, load at most 12.97, waited for a processor 0.7 s, memory available at least 59710 MB, out-of-memory kills 0, temporary directory at least 30234 MB free, configuration files: none
+2026-12-30T10:41:53Z sample: load 12.21, waited for a processor 37713.7 s, memory available 59969 MB, out-of-memory kills 2, temporary directory 30290 MB free, configuration files: none
+2026-12-30T10:42:08Z sample: load 11.79, waited for a processor 37713.7 s, memory available 59785 MB, out-of-memory kills 2, temporary directory 30277 MB free, configuration files: none
+2026-12-30T10:42:23Z sample: load 11.92, waited for a processor 37713.8 s, memory available 59975 MB, out-of-memory kills 2, temporary directory 30269 MB free, configuration files: none
+2026-12-30T10:42:38Z sample: load 11.79, waited for a processor 37713.9 s, memory available 59887 MB, out-of-memory kills 2, temporary directory 30259 MB free, configuration files: none
+2026-12-30T10:42:53Z sample: load 11.83, waited for a processor 37713.9 s, memory available 59581 MB, out-of-memory kills 2, temporary directory 30251 MB free, configuration files: none
+2026-12-30T10:43:08Z sample: load 11.96, waited for a processor 37714.1 s, memory available 59722 MB, out-of-memory kills 2, temporary directory 30245 MB free, configuration files: none
+2026-12-30T10:43:23Z sample: load 12.56, waited for a processor 37714.2 s, memory available 59764 MB, out-of-memory kills 2, temporary directory 30238 MB free, configuration files: none
+2026-12-30T10:43:38Z sample: load 12.57, waited for a processor 37714.3 s, memory available 59603 MB, out-of-memory kills 2, temporary directory 30231 MB free, configuration files: none
+2026-12-30T10:43:44Z | killed    path of a verdict no text but a Path, whose methods and whose os.name a fixture that is still set up can have replaced: tests failed: 2
+2026-12-30T10:43:44Z sample: load 12.12, waited for a processor 37714.4 s, memory available 60779 MB, out-of-memory kills 2, temporary directory 30313 MB free, configuration files: none
+2026-12-30T10:43:44Z |             tests/test_channel.py::test_verdict_is_read_where_a_fixture_has_replaced_what_reads_files[pathlib.PurePath.__fspath__]
+2026-12-30T10:43:44Z |             tests/test_channel.py::test_files_are_written_where_a_conftest_has_replaced_what_writes_them[os.name]
+2026-12-30T10:43:45Z this run: 126 s, 10 samples at most 15.1 s apart, load at most 12.65, waited for a processor 0.8 s, memory available at least 59581 MB, out-of-memory kills 0, temporary directory at least 30231 MB free, configuration files: none
+2026-12-30T10:43:45Z | 7 killed, 0 SURVIVED, 0 STALE, 0 BROKEN
+2026-12-30T10:43:45Z exit code: 0
+2026-12-30T10:43:45Z state after
+    commit: c82f7fd2608d3ccb942708ffd498e23430c04052dbec772fd10f3a5de741d66b
+    git status --porcelain --untracked-files=all: empty
+    hidden from git status (files marked assume-unchanged or skip-worktree, and untracked files that git ignores, but those below __pycache__/ and src/pytest_waves.egg-info/): none
+    python: /root/pytest-waves-machines/check/env/bin/python 3.15.3
+    python -m pip list:
+    Package      Version Editable project location
+    ------------ ------- ---------------------------------------
+    execnet      2.1.2
+    iniconfig    2.3.1
+    packaging    26.4
+    pip          26.3.1
+    pluggy       1.7.0
+    Pygments     2.21.1
+    pytest       9.2.0
+    pytest-waves 0.2.1   /root/pytest-waves-machines/check/clone
+    pytest-xdist 3.9.0
+    variables taken out of the environment: GIT_EDITOR
+    temporary directory: /tmp
+    files that pytest would read as its configuration, there and above: none
+    df -h /tmp:
+    Filesystem      Size  Used Avail Use% Mounted on
+    tmpfs            32G  1.7G   30G   6% /tmp
+    out-of-memory kills (oom_kill in /proc/vmstat): 2
+    directories of a check in the temporary directory: none
+    processes of a check, of its runs or of tests/mutation_part.py: none

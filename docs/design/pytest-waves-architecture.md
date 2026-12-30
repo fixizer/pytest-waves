@@ -615,6 +615,224 @@ The review of 322bc21 and of its full mutation check, and one round before the f
 * The figures of the next check. A whole part of the list of a4bf01f, 98/183 with its entries 679 to 685, ran on the quiet PC and on a board on 2026-12-29: 17.2 and 90.4 minutes, 123 to 140 and 670 to 701 seconds a run, with a load of at most 13.8 and 7.3; the verdicts, the numbers of failing tests and the tests that the records list, at most four of an entry, were the same, and nothing was marked. With the 1,287 entries of d5ae790 the check has 184 parts, 11 of them with an entry of `scheduler.py`: 118 for the PC and 22 for each board, about 34 hours. With this commit the plan document (§6) has these figures.
 * Corrected in place of what 322bc21 wrote, as the review of 322bc21 found it. In the record above of the round of e8d91e0: which items of that round were carried out only in part, and that two of the moments in which a signal did harm are on the planned path of a part; the trials of that round, (b), (s), (v), (w) and (x), where the record said more than was run, gave one case for all or named the wrong line, and (d), where of the two runs marked after the stop only one had waited behind it (found by a reader of this record); what a signal right after the last line of a state alone or of a refused start did; the command lines that make a file no record; and what that round corrected in place and what it brought up to date. In the plan document (the revision history and §6): the same of these moments; that the reasons given with four decisions of the user are the review's, on which the user decided; two additions of 2026-12-16 that stood inside a decision of the day before, and the missing day of another; what a signal at those two moments did; which lines "tests/mutation_part.py failed" are reported; the run without a state before; which script passed a list without an entry; the directory whose `__pycache__/` stands beside an empty directory; that a process that a command of the state leaves in a session of its own is not ended and no state names it; the time of a state in which git hangs, about 196 seconds and not "195 seconds at most", here and in the docstring of the command of a part; the wait after the limit of a git of the script of the records; and the descriptions of the trials (f), (u), (v) and (x).
 
+The full mutation check of stage 8, on c82f7fd and for one entry on b61c510 (2026-12-29 to 2026-12-31; §6 of pytest-waves-architecture-plan.md). It ran on the PC and the three boards from 2026-12-29 19:21:19 to 2026-12-31 08:03:27 KST, 36 hours and 42 minutes (in its records 2026-12-29T10:21:19Z to 2026-12-30T23:03:27Z). 1,286 of the 1,287 entries were killed on c82f7fd. At the other one a part hung (below). It got another text in b61c510, which changes nothing else, and was killed there, where the verdicts of all the others hold. So the check is closed by hand and has passed for b61c510 (the user's decision of 2026-12-30). Its records are in `docs/design/mutation-records/stage-8/`: a directory for each machine, `mutation-records-output.txt`, the last output of `tests/mutation_records.py` over all of them, and `entry-396/` with the record of the run on b61c510 and what that script says of it.
+
+* Before it, on 2026-12-29 (the plan document, §6, step (1)). The review confirmed c82f7fd that day. Each machine got a directory of its own for the check, with Python 3.15.3, a clone of c82f7fd and an environment with pytest 9.2.0 and pytest-xdist 3.9.0, the versions of CI's latest job of that day, and the PC a second environment with pytest-xdist 3.8.0. All 2,450 tests passed once in each of the two clones of a machine, that of the check and that of the trials, in 113 seconds on the PC and in 600 to 608 on a board. Then part 99/184 ran on the PC and on board-1 for the shares of the machines: the same verdicts, numbers of failing tests and listed tests in all eight runs, in 1,031 and 5,412 seconds. So the PC got 118 of the 184 parts and each board 22, and the PC also the run of the two entries of the versions with pytest-xdist 3.8.0.
+* The runs. The PC ran its 118 parts, the two entries of the versions and two runs by name, each board its 22 parts, and board-1 and board-2 one run by name each: 189 runs of the script, each with a control in which all 2,450 tests passed. Their 1,293 lines of entries all say "killed", five of them of an entry that ran a second time (below) and two with pytest-xdist 3.8.0. On the PC a control took 122 to 148 seconds and an entry 121 to 655, in the median 126 and 127; on a board 665 to 677 and 661 to 3,836, in the median 669 and 673. The load was at most 14.7 on the PC and 7.6 on a board, where 16 marks a run, and but for the run that hung at least 58,691 MB of memory were available on the PC and 12,987 MB on a board. The boards ended between 05:30 and 05:38 KST on 2026-12-31, the PC about two and a half hours later.
+* Part 57/184 was cut off on the PC, at entry 396, "whole-group selection: a collector that reported collected again for the check". Its run began at 08:26:35 KST on 2026-12-30 and took all memory of the PC, 63 GB and 16 GB of swap, in eight workers. The kernel ended two of them, at 08:42 and at 08:49, and nothing else. `look` named the part at 08:56, once it had written no line for 30 minutes, and it was ended at 08:57:47 with the command that `look` printed. The directory that it left in `/tmp` was removed, and the queue started again at 09:01:03. The other two entries of the part without a line, 397 and 398, ran by name and were killed. Until the end of the check the memory of the machines was watched besides, with a script of the implementer's; it did not run short again.
+  * The cause (read in the code by the implementer and by the review). The entry, which is of the first commit of stage 8 (fc220a3), has the check of the groups collect again every collector that has reported. Since bb9cd80 (2026-12-26) that check goes on as long as new collectors report (`_Collection.collect_around`, `_not_selected`). The code itself collects each collector once, so it comes to an end. With the change it does not where a hook or a collector of a project has the session collect something whenever a collector is collected, as in most of the tests in which the workers stood: each look at the reports brings a new one, and more to collect again than the look before.
+  * The time limit of the tests did not end the runs. It interrupts a run once, after 20 seconds, with an exception. When that comes while a collector is being collected, pytest makes a failed report of the collector, and the changed code does not look at the report (the plan document, §6).
+  * The sweeps of the round did not show it. They run an entry only against tests that failed under it before, and the tests in which the workers stood came with bb9cd80 and later commits.
+  * The user decided on 2026-12-30: once the check is over, the entry gets another text, and on the commit that brings it this entry alone runs with all tests; the check closed by hand like this counts as passed. Rejected: to take the hang for noticed and to leave the entry as it is. The entry did not run a second time as it was, though the plan document asked for that (§6; the review's).
+  * The new text breaks the same rule, but collects again each collector once and at most a hundred of them, so it always ends. Before the commit the sweep of this entry said "killed". `python -B tests/mutation_list.py c82f7fd` said that `src/` is the same, that this entry is changed and none is new, gone or renamed, and that `tests/mutation_check.py`, which no test uses, is the only file of `tests/` that differs.
+  * On b61c510 it ran alone in the clone of the check on the PC, from 2026-12-31 08:05:51 to 08:10:31 KST: the control passed all 2,450 tests in 126 seconds, and the entry was killed in 153 seconds, by 177 tests, with a load of at most 13.0 and at least 59,743 MB of memory available. `tests/mutation_records.py`, given this record and that of part 1/184, said that its versions are those of the check, that nothing is to be dealt with or to run again, and that the entry is killed; its exit code is 1, since those two records do not hold every entry.
+* What ran again by name because its first run took more than twice as long as the shortest run of a control of its machine (122 seconds on the PC, 665 on board-3), though at most a tenth of the tests failed (the plan document, §6). All five were killed again:
+
+  | Entry | First run | Second run |
+  | --- | --- | --- |
+  | 725, "scheduler expects one worker less than there are" | PC, 274 seconds, 72 tests failed | board-1, 1,024 seconds, 57 tests failed |
+  | 761, "tests handed out before every worker has sent its test list" | PC, 298 seconds, 82 tests failed | PC, 332 seconds, 74 tests failed |
+  | 776, "first wave without tests not passed when the tests are handed out, so that no wave after it starts" | PC, 290 seconds, 7 tests failed | PC, 292 seconds, 7 tests failed |
+  | 778, "worker parks on the most distant wave, not the nearest" | PC, 655 seconds, 25 tests failed | PC, 655 seconds, 25 tests failed |
+  | 804, "run taken for one that ends as soon as one worker is shutting down" | board-3, 3,827 seconds, 129 tests failed | board-2, 3,836 seconds, 129 tests failed |
+
+* No line said "not again", no line was marked, and no record was replaced or could not be read. The last parts of the machines left nothing behind.
+* The entries "worker ends with the configuration error itself" and "worker writes the configuration error into the channel and ends with it as well" were killed with pytest-xdist 3.8.0 too, by 668 tests each.
+* Before they were committed, the records were searched as the plan document asks (§6): every kind of line that they have, every `=` in a listed command line, and words and patterns for tokens, for the name and the address of a person, for the paths of a session or of a home, and for the addresses and the host names of the machines. Nothing was found.
+* The runs one by one, on c82f7fd, with the times in KST. All but the one with pytest-xdist 3.8.0 had the versions of the check.
+
+| Machine | Record | Start | End | Entries | Verdicts |
+| --- | --- | --- | --- | --- | --- |
+| pc | `part-099-of-184.txt` | 12-29 19:21:19 | 12-29 19:38:15 | 686 to 692 | 7 killed |
+| pc | `part-109-of-184.txt` | 12-29 19:38:16 | 12-29 19:58:28 | 756 to 762 | 7 killed |
+| pc | `part-110-of-184.txt` | 12-29 19:58:28 | 12-29 20:17:33 | 763 to 769 | 7 killed |
+| pc | `part-111-of-184.txt` | 12-29 20:17:33 | 12-29 20:39:54 | 770 to 776 | 7 killed |
+| pc | `part-112-of-184.txt` | 12-29 20:39:54 | 12-29 21:11:54 | 777 to 783 | 7 killed |
+| pc | `part-116-of-184.txt` | 12-29 21:11:55 | 12-29 21:30:03 | 805 to 811 | 7 killed |
+| pc | `part-117-of-184.txt` | 12-29 21:30:03 | 12-29 21:47:25 | 812 to 818 | 7 killed |
+| pc | `part-118-of-184.txt` | 12-29 21:47:25 | 12-29 22:04:13 | 819 to 825 | 7 killed |
+| pc | `part-001-of-184.txt` | 12-29 22:04:13 | 12-29 22:19:53 | 1 to 6 | 6 killed |
+| pc | `part-002-of-184.txt` | 12-29 22:19:53 | 12-29 22:37:04 | 7 to 13 | 7 killed |
+| pc | `part-006-of-184.txt` | 12-29 22:37:04 | 12-29 22:53:51 | 35 to 41 | 7 killed |
+| pc | `part-007-of-184.txt` | 12-29 22:53:51 | 12-29 23:10:58 | 42 to 48 | 7 killed |
+| pc | `part-008-of-184.txt` | 12-29 23:10:58 | 12-29 23:29:06 | 49 to 55 | 7 killed |
+| pc | `part-009-of-184.txt` | 12-29 23:29:06 | 12-29 23:47:36 | 56 to 62 | 7 killed |
+| pc | `part-010-of-184.txt` | 12-29 23:47:36 | 12-30 00:06:29 | 63 to 69 | 7 killed |
+| pc | `part-011-of-184.txt` | 12-30 00:06:29 | 12-30 00:24:11 | 70 to 76 | 7 killed |
+| pc | `part-015-of-184.txt` | 12-30 00:24:12 | 12-30 00:43:49 | 98 to 104 | 7 killed |
+| pc | `part-016-of-184.txt` | 12-30 00:43:50 | 12-30 01:03:30 | 105 to 111 | 7 killed |
+| pc | `part-017-of-184.txt` | 12-30 01:03:30 | 12-30 01:23:10 | 112 to 118 | 7 killed |
+| pc | `part-018-of-184.txt` | 12-30 01:23:10 | 12-30 01:41:37 | 119 to 125 | 7 killed |
+| pc | `part-019-of-184.txt` | 12-30 01:41:37 | 12-30 02:03:29 | 126 to 132 | 7 killed |
+| pc | `part-023-of-184.txt` | 12-30 02:03:29 | 12-30 02:21:07 | 154 to 160 | 7 killed |
+| pc | `part-024-of-184.txt` | 12-30 02:21:07 | 12-30 02:37:39 | 161 to 167 | 7 killed |
+| pc | `part-025-of-184.txt` | 12-30 02:37:39 | 12-30 02:54:12 | 168 to 174 | 7 killed |
+| pc | `part-026-of-184.txt` | 12-30 02:54:12 | 12-30 03:10:45 | 175 to 181 | 7 killed |
+| pc | `part-027-of-184.txt` | 12-30 03:10:46 | 12-30 03:27:21 | 182 to 188 | 7 killed |
+| pc | `part-031-of-184.txt` | 12-30 03:27:21 | 12-30 03:45:22 | 210 to 216 | 7 killed |
+| pc | `part-032-of-184.txt` | 12-30 03:45:22 | 12-30 04:02:02 | 217 to 223 | 7 killed |
+| pc | `part-033-of-184.txt` | 12-30 04:02:03 | 12-30 04:18:45 | 224 to 230 | 7 killed |
+| pc | `part-034-of-184.txt` | 12-30 04:18:45 | 12-30 04:35:18 | 231 to 237 | 7 killed |
+| pc | `part-035-of-184.txt` | 12-30 04:35:18 | 12-30 04:52:01 | 238 to 244 | 7 killed |
+| pc | `part-036-of-184.txt` | 12-30 04:52:01 | 12-30 05:08:38 | 245 to 251 | 7 killed |
+| pc | `part-040-of-184.txt` | 12-30 05:08:38 | 12-30 05:25:15 | 273 to 279 | 7 killed |
+| pc | `part-041-of-184.txt` | 12-30 05:25:15 | 12-30 05:41:52 | 280 to 286 | 7 killed |
+| pc | `part-042-of-184.txt` | 12-30 05:41:52 | 12-30 05:59:15 | 287 to 293 | 7 killed |
+| pc | `part-043-of-184.txt` | 12-30 05:59:15 | 12-30 06:15:55 | 294 to 300 | 7 killed |
+| pc | `part-044-of-184.txt` | 12-30 06:15:55 | 12-30 06:32:32 | 301 to 307 | 7 killed |
+| pc | `part-048-of-184.txt` | 12-30 06:32:32 | 12-30 06:51:37 | 329 to 335 | 7 killed |
+| pc | `part-049-of-184.txt` | 12-30 06:51:38 | 12-30 07:08:19 | 336 to 342 | 7 killed |
+| pc | `part-050-of-184.txt` | 12-30 07:08:19 | 12-30 07:25:52 | 343 to 349 | 7 killed |
+| pc | `part-051-of-184.txt` | 12-30 07:25:53 | 12-30 07:42:30 | 350 to 356 | 7 killed |
+| pc | `part-052-of-184.txt` | 12-30 07:42:31 | 12-30 07:59:33 | 357 to 363 | 7 killed |
+| pc | `part-056-of-184.txt` | 12-30 07:59:33 | 12-30 08:16:09 | 385 to 391 | 7 killed |
+| pc | `part-057-of-184.txt` | 12-30 08:16:09 | 12-30 08:57:49 | 392 to 398 | 4 killed; cut off at 396 |
+| pc | `part-058-of-184.txt` | 12-30 09:01:03 | 12-30 09:18:16 | 399 to 405 | 7 killed |
+| pc | `part-059-of-184.txt` | 12-30 09:18:16 | 12-30 09:36:02 | 406 to 412 | 7 killed |
+| pc | `part-060-of-184.txt` | 12-30 09:36:02 | 12-30 09:53:33 | 413 to 419 | 7 killed |
+| pc | `part-061-of-184.txt` | 12-30 09:53:34 | 12-30 10:11:59 | 420 to 426 | 7 killed |
+| pc | `part-065-of-184.txt` | 12-30 10:12:00 | 12-30 10:28:55 | 448 to 454 | 7 killed |
+| pc | `part-066-of-184.txt` | 12-30 10:28:55 | 12-30 10:45:55 | 455 to 461 | 7 killed |
+| pc | `part-067-of-184.txt` | 12-30 10:45:55 | 12-30 11:02:45 | 462 to 468 | 7 killed |
+| pc | `part-068-of-184.txt` | 12-30 11:02:46 | 12-30 11:19:47 | 469 to 475 | 7 killed |
+| pc | `part-069-of-184.txt` | 12-30 11:19:47 | 12-30 11:36:52 | 476 to 482 | 7 killed |
+| pc | `part-073-of-184.txt` | 12-30 11:36:52 | 12-30 11:53:54 | 504 to 510 | 7 killed |
+| pc | `part-074-of-184.txt` | 12-30 11:53:55 | 12-30 12:11:21 | 511 to 517 | 7 killed |
+| pc | `part-075-of-184.txt` | 12-30 12:11:21 | 12-30 12:29:16 | 518 to 524 | 7 killed |
+| pc | `part-076-of-184.txt` | 12-30 12:29:17 | 12-30 12:46:54 | 525 to 531 | 7 killed |
+| pc | `part-077-of-184.txt` | 12-30 12:46:54 | 12-30 13:05:35 | 532 to 538 | 7 killed |
+| pc | `part-078-of-184.txt` | 12-30 13:05:36 | 12-30 13:23:22 | 539 to 545 | 7 killed |
+| pc | `part-082-of-184.txt` | 12-30 13:23:23 | 12-30 13:40:28 | 567 to 573 | 7 killed |
+| pc | `part-083-of-184.txt` | 12-30 13:40:28 | 12-30 13:57:39 | 574 to 580 | 7 killed |
+| pc | `part-084-of-184.txt` | 12-30 13:57:40 | 12-30 14:14:45 | 581 to 587 | 7 killed |
+| pc | `part-085-of-184.txt` | 12-30 14:14:45 | 12-30 14:31:59 | 588 to 594 | 7 killed |
+| pc | `part-086-of-184.txt` | 12-30 14:31:59 | 12-30 14:48:58 | 595 to 601 | 7 killed |
+| pc | `part-090-of-184.txt` | 12-30 14:48:59 | 12-30 15:07:08 | 623 to 629 | 7 killed |
+| pc | `part-091-of-184.txt` | 12-30 15:07:09 | 12-30 15:24:31 | 630 to 636 | 7 killed |
+| pc | `part-092-of-184.txt` | 12-30 15:24:31 | 12-30 15:41:43 | 637 to 643 | 7 killed |
+| pc | `part-093-of-184.txt` | 12-30 15:41:44 | 12-30 15:58:56 | 644 to 650 | 7 killed |
+| pc | `part-094-of-184.txt` | 12-30 15:58:56 | 12-30 16:16:04 | 651 to 657 | 7 killed |
+| pc | `part-098-of-184.txt` | 12-30 16:16:04 | 12-30 16:32:57 | 679 to 685 | 7 killed |
+| pc | `part-100-of-184.txt` | 12-30 16:32:57 | 12-30 16:55:58 | 693 to 699 | 7 killed |
+| pc | `part-101-of-184.txt` | 12-30 16:55:59 | 12-30 17:13:26 | 700 to 706 | 7 killed |
+| pc | `part-102-of-184.txt` | 12-30 17:13:27 | 12-30 17:39:01 | 707 to 713 | 7 killed |
+| pc | `part-103-of-184.txt` | 12-30 17:39:02 | 12-30 18:01:13 | 714 to 720 | 7 killed |
+| pc | `part-104-of-184.txt` | 12-30 18:01:13 | 12-30 18:31:12 | 721 to 727 | 7 killed |
+| pc | `part-108-of-184.txt` | 12-30 18:31:12 | 12-30 18:48:11 | 749 to 755 | 7 killed |
+| pc | `part-119-of-184.txt` | 12-30 18:48:12 | 12-30 19:08:51 | 826 to 832 | 7 killed |
+| pc | `part-120-of-184.txt` | 12-30 19:08:51 | 12-30 19:26:52 | 833 to 839 | 7 killed |
+| pc | `part-121-of-184.txt` | 12-30 19:26:53 | 12-30 19:43:45 | 840 to 846 | 7 killed |
+| pc | `part-122-of-184.txt` | 12-30 19:43:45 | 12-30 20:01:05 | 847 to 853 | 7 killed |
+| pc | `part-126-of-184.txt` | 12-30 20:01:05 | 12-30 20:18:07 | 875 to 881 | 7 killed |
+| pc | `part-127-of-184.txt` | 12-30 20:18:07 | 12-30 20:36:47 | 882 to 888 | 7 killed |
+| pc | `part-128-of-184.txt` | 12-30 20:36:48 | 12-30 20:53:46 | 889 to 895 | 7 killed |
+| pc | `part-129-of-184.txt` | 12-30 20:53:47 | 12-30 21:10:54 | 896 to 902 | 7 killed |
+| pc | `part-130-of-184.txt` | 12-30 21:10:55 | 12-30 21:27:54 | 903 to 909 | 7 killed |
+| pc | `part-134-of-184.txt` | 12-30 21:27:54 | 12-30 21:45:38 | 931 to 937 | 7 killed |
+| pc | `part-135-of-184.txt` | 12-30 21:45:38 | 12-30 22:11:32 | 938 to 944 | 7 killed |
+| pc | `part-136-of-184.txt` | 12-30 22:11:32 | 12-30 22:29:36 | 945 to 951 | 7 killed |
+| pc | `part-137-of-184.txt` | 12-30 22:29:37 | 12-30 22:47:31 | 952 to 958 | 7 killed |
+| pc | `part-138-of-184.txt` | 12-30 22:47:32 | 12-30 23:04:36 | 959 to 965 | 7 killed |
+| pc | `part-139-of-184.txt` | 12-30 23:04:36 | 12-30 23:22:20 | 966 to 972 | 7 killed |
+| pc | `part-143-of-184.txt` | 12-30 23:22:20 | 12-30 23:39:13 | 994 to 1000 | 7 killed |
+| pc | `part-144-of-184.txt` | 12-30 23:39:13 | 12-30 23:57:28 | 1001 to 1007 | 7 killed |
+| pc | `part-145-of-184.txt` | 12-30 23:57:28 | 12-31 00:14:33 | 1008 to 1014 | 7 killed |
+| pc | `part-146-of-184.txt` | 12-31 00:14:34 | 12-31 00:32:28 | 1015 to 1021 | 7 killed |
+| pc | `part-147-of-184.txt` | 12-31 00:32:28 | 12-31 00:49:46 | 1022 to 1028 | 7 killed |
+| pc | `part-151-of-184.txt` | 12-31 00:49:46 | 12-31 01:10:36 | 1050 to 1056 | 7 killed |
+| pc | `part-152-of-184.txt` | 12-31 01:10:37 | 12-31 01:28:13 | 1057 to 1063 | 7 killed |
+| pc | `part-153-of-184.txt` | 12-31 01:28:13 | 12-31 01:45:57 | 1064 to 1070 | 7 killed |
+| pc | `part-154-of-184.txt` | 12-31 01:45:57 | 12-31 02:04:00 | 1071 to 1077 | 7 killed |
+| pc | `part-155-of-184.txt` | 12-31 02:04:00 | 12-31 02:20:52 | 1078 to 1084 | 7 killed |
+| pc | `part-159-of-184.txt` | 12-31 02:20:53 | 12-31 02:37:53 | 1106 to 1112 | 7 killed |
+| pc | `part-160-of-184.txt` | 12-31 02:37:53 | 12-31 02:54:57 | 1113 to 1119 | 7 killed |
+| pc | `part-161-of-184.txt` | 12-31 02:54:57 | 12-31 03:13:28 | 1120 to 1126 | 7 killed |
+| pc | `part-162-of-184.txt` | 12-31 03:13:28 | 12-31 03:30:51 | 1127 to 1133 | 7 killed |
+| pc | `part-163-of-184.txt` | 12-31 03:30:52 | 12-31 03:47:59 | 1134 to 1140 | 7 killed |
+| pc | `part-164-of-184.txt` | 12-31 03:48:00 | 12-31 04:04:52 | 1141 to 1147 | 7 killed |
+| pc | `part-168-of-184.txt` | 12-31 04:04:53 | 12-31 04:22:41 | 1169 to 1175 | 7 killed |
+| pc | `part-169-of-184.txt` | 12-31 04:22:42 | 12-31 04:39:59 | 1176 to 1182 | 7 killed |
+| pc | `part-170-of-184.txt` | 12-31 04:40:00 | 12-31 04:57:05 | 1183 to 1189 | 7 killed |
+| pc | `part-171-of-184.txt` | 12-31 04:57:06 | 12-31 05:17:25 | 1190 to 1196 | 7 killed |
+| pc | `part-172-of-184.txt` | 12-31 05:17:26 | 12-31 05:34:20 | 1197 to 1203 | 7 killed |
+| pc | `part-176-of-184.txt` | 12-31 05:34:20 | 12-31 05:51:23 | 1225 to 1231 | 7 killed |
+| pc | `part-177-of-184.txt` | 12-31 05:51:24 | 12-31 06:08:25 | 1232 to 1238 | 7 killed |
+| pc | `part-178-of-184.txt` | 12-31 06:08:25 | 12-31 06:25:52 | 1239 to 1245 | 7 killed |
+| pc | `part-179-of-184.txt` | 12-31 06:25:52 | 12-31 06:42:46 | 1246 to 1252 | 7 killed |
+| pc | `part-180-of-184.txt` | 12-31 06:42:46 | 12-31 06:59:51 | 1253 to 1259 | 7 killed |
+| pc | `part-181-of-184.txt` | 12-31 06:59:51 | 12-31 07:16:50 | 1260 to 1266 | 7 killed |
+| pc | `xdist-3.8.0-1.txt` | 12-31 07:16:50 | 12-31 07:33:39 | 706, 708 | 2 killed; pytest-xdist 3.8.0 |
+| pc | `by-name-1.txt` | 12-31 07:33:39 | 12-31 07:57:05 | 761, 776, 778 | 3 killed |
+| pc | `by-name-2.txt` | 12-31 07:57:06 | 12-31 08:03:27 | 397, 398 | 2 killed |
+| board-1 | `part-113-of-184.txt` | 12-29 19:21:23 | 12-29 20:52:52 | 784 to 790 | 7 killed |
+| board-1 | `part-003-of-184.txt` | 12-29 20:52:53 | 12-29 22:22:45 | 14 to 20 | 7 killed |
+| board-1 | `part-012-of-184.txt` | 12-29 22:22:46 | 12-29 23:56:15 | 77 to 83 | 7 killed |
+| board-1 | `part-020-of-184.txt` | 12-29 23:56:16 | 12-30 01:26:47 | 133 to 139 | 7 killed |
+| board-1 | `part-028-of-184.txt` | 12-30 01:26:47 | 12-30 02:56:37 | 189 to 195 | 7 killed |
+| board-1 | `part-037-of-184.txt` | 12-30 02:56:38 | 12-30 04:41:52 | 252 to 258 | 7 killed |
+| board-1 | `part-045-of-184.txt` | 12-30 04:41:53 | 12-30 06:11:43 | 308 to 314 | 7 killed |
+| board-1 | `part-053-of-184.txt` | 12-30 06:11:43 | 12-30 07:41:42 | 364 to 370 | 7 killed |
+| board-1 | `part-062-of-184.txt` | 12-30 07:41:42 | 12-30 09:15:32 | 427 to 433 | 7 killed |
+| board-1 | `part-070-of-184.txt` | 12-30 09:15:33 | 12-30 10:45:38 | 483 to 489 | 7 killed |
+| board-1 | `part-079-of-184.txt` | 12-30 10:45:38 | 12-30 12:15:53 | 546 to 552 | 7 killed |
+| board-1 | `part-087-of-184.txt` | 12-30 12:15:53 | 12-30 13:45:58 | 602 to 608 | 7 killed |
+| board-1 | `part-095-of-184.txt` | 12-30 13:45:59 | 12-30 15:17:54 | 658 to 664 | 7 killed |
+| board-1 | `part-105-of-184.txt` | 12-30 15:17:55 | 12-30 16:49:14 | 728 to 734 | 7 killed |
+| board-1 | `part-123-of-184.txt` | 12-30 16:49:14 | 12-30 18:19:15 | 854 to 860 | 7 killed |
+| board-1 | `part-131-of-184.txt` | 12-30 18:19:15 | 12-30 19:49:16 | 910 to 916 | 7 killed |
+| board-1 | `part-140-of-184.txt` | 12-30 19:49:17 | 12-30 21:27:17 | 973 to 979 | 7 killed |
+| board-1 | `part-148-of-184.txt` | 12-30 21:27:18 | 12-30 22:57:20 | 1029 to 1035 | 7 killed |
+| board-1 | `part-156-of-184.txt` | 12-30 22:57:21 | 12-31 00:27:54 | 1085 to 1091 | 7 killed |
+| board-1 | `part-165-of-184.txt` | 12-31 00:27:55 | 12-31 02:02:44 | 1148 to 1154 | 7 killed |
+| board-1 | `part-173-of-184.txt` | 12-31 02:02:45 | 12-31 03:35:20 | 1204 to 1210 | 7 killed |
+| board-1 | `part-182-of-184.txt` | 12-31 03:35:21 | 12-31 05:07:48 | 1267 to 1273 | 7 killed |
+| board-1 | `by-name-1.txt` | 12-31 05:07:49 | 12-31 05:36:06 | 725 | 1 killed |
+| board-2 | `part-114-of-184.txt` | 12-29 19:21:24 | 12-29 20:51:05 | 791 to 797 | 7 killed |
+| board-2 | `part-004-of-184.txt` | 12-29 20:51:06 | 12-29 22:20:24 | 21 to 27 | 7 killed |
+| board-2 | `part-013-of-184.txt` | 12-29 22:20:25 | 12-29 23:50:31 | 84 to 90 | 7 killed |
+| board-2 | `part-021-of-184.txt` | 12-29 23:50:31 | 12-30 01:19:56 | 140 to 146 | 7 killed |
+| board-2 | `part-029-of-184.txt` | 12-30 01:19:56 | 12-30 02:49:14 | 196 to 202 | 7 killed |
+| board-2 | `part-038-of-184.txt` | 12-30 02:49:14 | 12-30 04:18:42 | 259 to 265 | 7 killed |
+| board-2 | `part-046-of-184.txt` | 12-30 04:18:42 | 12-30 05:48:06 | 315 to 321 | 7 killed |
+| board-2 | `part-054-of-184.txt` | 12-30 05:48:06 | 12-30 07:17:55 | 371 to 377 | 7 killed |
+| board-2 | `part-063-of-184.txt` | 12-30 07:17:55 | 12-30 08:48:23 | 434 to 440 | 7 killed |
+| board-2 | `part-071-of-184.txt` | 12-30 08:48:24 | 12-30 10:17:56 | 490 to 496 | 7 killed |
+| board-2 | `part-080-of-184.txt` | 12-30 10:17:56 | 12-30 11:47:55 | 553 to 559 | 7 killed |
+| board-2 | `part-088-of-184.txt` | 12-30 11:47:56 | 12-30 13:19:56 | 609 to 615 | 7 killed |
+| board-2 | `part-096-of-184.txt` | 12-30 13:19:57 | 12-30 14:49:25 | 665 to 671 | 7 killed |
+| board-2 | `part-106-of-184.txt` | 12-30 14:49:25 | 12-30 16:19:21 | 735 to 741 | 7 killed |
+| board-2 | `part-124-of-184.txt` | 12-30 16:19:22 | 12-30 17:49:25 | 861 to 867 | 7 killed |
+| board-2 | `part-132-of-184.txt` | 12-30 17:49:26 | 12-30 19:19:47 | 917 to 923 | 7 killed |
+| board-2 | `part-141-of-184.txt` | 12-30 19:19:48 | 12-30 20:50:34 | 980 to 986 | 7 killed |
+| board-2 | `part-149-of-184.txt` | 12-30 20:50:35 | 12-30 22:20:09 | 1036 to 1042 | 7 killed |
+| board-2 | `part-157-of-184.txt` | 12-30 22:20:10 | 12-30 23:50:03 | 1092 to 1098 | 7 killed |
+| board-2 | `part-166-of-184.txt` | 12-30 23:50:04 | 12-31 01:20:04 | 1155 to 1161 | 7 killed |
+| board-2 | `part-174-of-184.txt` | 12-31 01:20:05 | 12-31 02:52:30 | 1211 to 1217 | 7 killed |
+| board-2 | `part-183-of-184.txt` | 12-31 02:52:31 | 12-31 04:22:02 | 1274 to 1280 | 7 killed |
+| board-2 | `by-name-1.txt` | 12-31 04:22:03 | 12-31 05:37:10 | 804 | 1 killed |
+| board-3 | `part-115-of-184.txt` | 12-29 19:21:25 | 12-29 21:43:13 | 798 to 804 | 7 killed |
+| board-3 | `part-005-of-184.txt` | 12-29 21:43:14 | 12-29 23:12:01 | 28 to 34 | 7 killed |
+| board-3 | `part-014-of-184.txt` | 12-29 23:12:02 | 12-30 00:41:22 | 91 to 97 | 7 killed |
+| board-3 | `part-022-of-184.txt` | 12-30 00:41:22 | 12-30 02:10:25 | 147 to 153 | 7 killed |
+| board-3 | `part-030-of-184.txt` | 12-30 02:10:26 | 12-30 03:39:17 | 203 to 209 | 7 killed |
+| board-3 | `part-039-of-184.txt` | 12-30 03:39:17 | 12-30 05:08:27 | 266 to 272 | 7 killed |
+| board-3 | `part-047-of-184.txt` | 12-30 05:08:28 | 12-30 06:38:40 | 322 to 328 | 7 killed |
+| board-3 | `part-055-of-184.txt` | 12-30 06:38:41 | 12-30 08:09:24 | 378 to 384 | 7 killed |
+| board-3 | `part-064-of-184.txt` | 12-30 08:09:25 | 12-30 09:38:52 | 441 to 447 | 7 killed |
+| board-3 | `part-072-of-184.txt` | 12-30 09:38:53 | 12-30 11:07:57 | 497 to 503 | 7 killed |
+| board-3 | `part-081-of-184.txt` | 12-30 11:07:57 | 12-30 12:37:03 | 560 to 566 | 7 killed |
+| board-3 | `part-089-of-184.txt` | 12-30 12:37:03 | 12-30 14:07:33 | 616 to 622 | 7 killed |
+| board-3 | `part-097-of-184.txt` | 12-30 14:07:33 | 12-30 15:36:28 | 672 to 678 | 7 killed |
+| board-3 | `part-107-of-184.txt` | 12-30 15:36:28 | 12-30 17:18:43 | 742 to 748 | 7 killed |
+| board-3 | `part-125-of-184.txt` | 12-30 17:18:44 | 12-30 18:49:01 | 868 to 874 | 7 killed |
+| board-3 | `part-133-of-184.txt` | 12-30 18:49:01 | 12-30 20:29:46 | 924 to 930 | 7 killed |
+| board-3 | `part-142-of-184.txt` | 12-30 20:29:47 | 12-30 22:01:26 | 987 to 993 | 7 killed |
+| board-3 | `part-150-of-184.txt` | 12-30 22:01:27 | 12-30 23:30:37 | 1043 to 1049 | 7 killed |
+| board-3 | `part-158-of-184.txt` | 12-30 23:30:38 | 12-31 01:00:58 | 1099 to 1105 | 7 killed |
+| board-3 | `part-167-of-184.txt` | 12-31 01:00:58 | 12-31 02:30:00 | 1162 to 1168 | 7 killed |
+| board-3 | `part-175-of-184.txt` | 12-31 02:30:01 | 12-31 03:59:12 | 1218 to 1224 | 7 killed |
+| board-3 | `part-184-of-184.txt` | 12-31 03:59:13 | 12-31 05:30:26 | 1281 to 1287 | 7 killed |
+
 ## 8. Concept cross-check
 
 | Concept | Rule | Handled by |
