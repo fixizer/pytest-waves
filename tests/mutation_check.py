@@ -3027,7 +3027,9 @@ MUTATIONS = [
         "plugin.py",
         "        collector = self._that_reported(collector)\n",
         "        collector = self._that_reported(collector)\n"
-        "        if self.reported(collector):\n"
+        '        again = self.__dict__.setdefault("_again", set())\n'
+        "        if self.reported(collector) and id(collector) not in again and len(again) < 100:  # else the loops of the check may not end\n"
+        "            again.add(id(collector))\n"
         "            return collect_one_node(collector).result\n",
     ),
     Mutation(
