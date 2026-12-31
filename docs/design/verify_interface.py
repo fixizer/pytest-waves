@@ -33,13 +33,21 @@ What it checks
     4. --waves-plan can be made to end without running tests, using public
        hooks only
     5. the README documents all eight public names, and its configuration
-       and test examples are read as they are under the strict options
+       and test examples (its first toml and its first python block) are read
+       as they are under the strict options
     6. the design documents (pytest-waves-*.md) in the directory of this script
        use only public names for settings, markers and options
+    7. a wave with subwaves (stage 9, 2026-12-31; open item 30): the README
+       shows one in a toml and in an ini block, which give the same settings;
+       and from every configuration file, over several lines, in quotes and
+       with -o, pytest gives the entry whole or in pieces, which are the same
+       waves once the pieces are joined
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -100,26 +108,79 @@ def test_plain():
     pass
 '''
 
-INI = "waves = install web cleanup\nwaves_default = web\nwaves_continue_on_failure = web\n"
-INI_LINES = "waves =\n    install\n    web\n    cleanup\nwaves_default = web\nwaves_continue_on_failure = web\n"
-TOML_LIST = 'waves = ["install", "web", "cleanup"]\nwaves_default = "web"\nwaves_continue_on_failure = ["web"]\n'
-TOML_STR = 'waves = "install web cleanup"\nwaves_default = "web"\nwaves_continue_on_failure = "web"\n'
 
+def ini(waves: list[str], default: str, going_on: list[str]) -> str:
+    return f"waves = {' '.join(waves)}\nwaves_default = {default}\nwaves_continue_on_failure = {' '.join(going_on)}\n"
+
+
+def ini_lines(waves: list[str], default: str, going_on: list[str]) -> str:
+    lines = "".join(f"\n    {wave}" for wave in waves)
+    return f"waves ={lines}\nwaves_default = {default}\nwaves_continue_on_failure = {' '.join(going_on)}\n"
+
+
+def toml_list(waves: list[str], default: str, going_on: list[str]) -> str:
+    return f'waves = {json.dumps(waves)}\nwaves_default = "{default}"\nwaves_continue_on_failure = {json.dumps(going_on)}\n'
+
+
+def toml_str(waves: list[str], default: str, going_on: list[str]) -> str:
+    return f'waves = "{" ".join(waves)}"\nwaves_default = "{default}"\nwaves_continue_on_failure = "{" ".join(going_on)}"\n'
+
+
+#: Each kind of configuration file: its name in the output, that of the file, its table or section, and how the settings are written there.
 CONFIG_FILES = [
-    ("pytest.ini", "pytest.ini", "[pytest]\n" + INI),
-    ("pytest.ini, one per line", "pytest.ini", "[pytest]\n" + INI_LINES),
-    ("tox.ini", "tox.ini", "[pytest]\n" + INI),
-    ("setup.cfg", "setup.cfg", "[tool:pytest]\n" + INI),
-    ("pyproject.toml [tool.pytest], list", "pyproject.toml", "[tool.pytest]\n" + TOML_LIST),
-    ("pyproject.toml [tool.pytest.ini_options], list", "pyproject.toml", "[tool.pytest.ini_options]\n" + TOML_LIST),
-    ("pyproject.toml [tool.pytest.ini_options], string", "pyproject.toml", "[tool.pytest.ini_options]\n" + TOML_STR),
-    ("pytest.toml, list", "pytest.toml", "[pytest]\n" + TOML_LIST),
+    ("pytest.ini", "pytest.ini", "[pytest]\n", ini),
+    ("pytest.ini, one per line", "pytest.ini", "[pytest]\n", ini_lines),
+    ("tox.ini", "tox.ini", "[pytest]\n", ini),
+    ("setup.cfg", "setup.cfg", "[tool:pytest]\n", ini),
+    ("pyproject.toml [tool.pytest], list", "pyproject.toml", "[tool.pytest]\n", toml_list),
+    ("pyproject.toml [tool.pytest.ini_options], list", "pyproject.toml", "[tool.pytest.ini_options]\n", toml_list),
+    ("pyproject.toml [tool.pytest.ini_options], string", "pyproject.toml", "[tool.pytest.ini_options]\n", toml_str),
+    ("pytest.toml, list", "pytest.toml", "[pytest]\n", toml_list),
 ]
+SETTINGS = (["install", "web", "cleanup"], "web", ["web"])
 EXPECTED = "STUB waves=['install', 'web', 'cleanup'] default='web' continue=['web']"
 PUBLIC_NAMES = (
     "waves", "waves_default", "waves_continue_on_failure", "wave(", "wave_group(",
     "--waves-plan", "--no-waves", "report.waves",
 )
+
+
+def given(out: str) -> tuple[list[str], str, list[str]] | None:
+    """The three settings as pytest gave them to the stub, from its line in the output."""
+    line = re.search(r"^STUB waves=(\[.*\]) default=(.*) continue=(\[.*\])$", out, flags=re.M)
+    return None if line is None else tuple(ast.literal_eval(value) for value in line.groups())
+
+
+def joined(pieces: list[str]) -> list[str]:
+    """The entries of waves: from a piece with an open brace on, the pieces are one entry until the brace is closed."""
+    entries: list[str] = []
+    for piece in pieces:
+        if entries and entries[-1].count("{") > entries[-1].count("}"):
+            entries[-1] += " " + piece
+        else:
+            entries.append(piece)
+    return entries
+
+
+def run_order(pieces: list[str]) -> tuple[list[str], set[str]] | None:
+    """The waves that hold tests, in run order, and the divided ones; None if an entry with a brace has not the form of the README."""
+    waves: list[str] = []
+    divided: set[str] = set()
+    for entry in joined(pieces):
+        if "{" not in entry and "}" not in entry:
+            waves.append(entry)
+            continue
+        form = re.fullmatch(r"\s*([^{}/]*[^{}/\s])/\{([^{}/]+)\}\s*", entry)
+        if form is None:
+            return None
+        names = [name.strip() for name in form[2].split(",")]
+        if len(names) > 1 and not names[-1]:
+            names.pop()  # a comma after the last subwave
+        if any(len(name.split()) != 1 for name in names):
+            return None
+        divided.add(form[1])
+        waves.extend(f"{form[1]}/{name}" for name in names)
+    return waves, divided
 
 
 def main(argv: list[str]) -> int:
@@ -169,15 +230,15 @@ def main(argv: list[str]) -> int:
         check("the two markers are registered", code == 0 and "@pytest.mark.wave(name)" in out and "@pytest.mark.wave_group(" in out)
 
         # 2. Every configuration file gives the same values
-        for name, config_name, config_text in CONFIG_FILES:
-            code, out = run(installed, project(TEST_WITH_WAVES, config_name, config_text))
+        for name, config_name, head, write in CONFIG_FILES:
+            code, out = run(installed, project(TEST_WITH_WAVES, config_name, head + write(*SETTINGS)))
             check(f"read from {name}", code == 0 and EXPECTED in out)
-        code, out = run(installed, project(TEST_WITH_WAVES, "pyproject.toml", "[tool.pytest]\n" + TOML_STR))
+        code, out = run(installed, project(TEST_WITH_WAVES, "pyproject.toml", "[tool.pytest]\n" + toml_str(*SETTINGS)))
         check("pyproject.toml [tool.pytest]: pytest rejects a string (a list is required)",
               code != 0 and EXPECTED not in out)
 
         # 3. The case for a separate option to turn the plugin off
-        using = project(TEST_WITH_WAVES, "pytest.ini", "[pytest]\n" + INI)
+        using = project(TEST_WITH_WAVES, "pytest.ini", "[pytest]\n" + ini(*SETTINGS))
         code, out = run(installed, using, "--no-waves")
         check("project using the plugin: --no-waves runs without warnings", code == 0 and "warning" not in out.lower())
         code, out = run(installed, using, "-p", "no:waves")
@@ -204,11 +265,58 @@ def main(argv: list[str]) -> int:
             check("the README's configuration and test examples are read as they are under the strict options",
                   code == 0 and "STUB waves=[\'" in out and "warning" not in out.lower())
 
-    # 6. Names used in the design documents
-    allowed = {"waves_default", "waves_continue_on_failure", "wave_group", "--waves-plan", "--no-waves"}
-    for doc in sorted(Path(__file__).parent.glob("pytest-waves-*.md")):
-        used = set(re.findall(r"(?<![\w-])(waves?_[a-z_]+|--[a-z-]*wave[a-z-]*)", doc.read_text(encoding="utf-8")))
-        check(f"{doc.name} uses only public names", used <= allowed)
+        # 6. Names used in the design documents
+        allowed = {"waves_default", "waves_continue_on_failure", "wave_group", "--waves-plan", "--no-waves"}
+        for doc in sorted(Path(__file__).parent.glob("pytest-waves-*.md")):
+            used = set(re.findall(r"(?<![\w-])(waves?_[a-z_]+|--[a-z-]*wave[a-z-]*)", doc.read_text(encoding="utf-8")))
+            check(f"{doc.name} uses only public names", used <= allowed)
+
+        # 7. A wave with subwaves, in the form that the README shows
+        if readme.is_file():
+            shown = {}
+            for kind, config_name in (("toml", "pyproject.toml"), ("ini", "pytest.ini")):
+                texts = [block for block in re.findall(rf"```{kind}\n(.*?)```", text, flags=re.S) if "{" in block]
+                check(f"the README has one {kind} block with a divided wave", len(texts) == 1)
+                for block in texts:
+                    code, out = run(installed, project(TEST_PLAIN, config_name, block), "--strict-config")
+                    settings = given(out) if code == 0 and "warning" not in out.lower() else None
+                    order = None if settings is None else run_order(settings[0])
+                    check(f"the README's {kind} block with a divided wave is read, and the wave has its form", order is not None and bool(order[1]))
+                    if order is not None:
+                        waves, divided = order
+                        check(f"the README's {kind} block with a divided wave: every wave once, and the other settings name a wave of it",
+                              len(set(waves)) == len(waves) and settings[1] in waves and set(settings[2]) <= {*waves, *divided})
+                        shown[kind] = (settings, order)
+            check("the README's toml and ini blocks with a divided wave give the same settings",
+                  len(shown) == 2 and shown["toml"][1] == shown["ini"][1] and shown["toml"][0][1:] == shown["ini"][0][1:])
+            if "toml" in shown:
+                (entries, default, going_on), order = shown["toml"]
+                in_pieces = " ".join(entries).split()
+                check("a divided wave: the README's form has white space in it, so a string gives it in pieces",
+                      joined(entries) == entries and len(in_pieces) > len(entries))
+                forms = [(name, config_name, head + write(entries, default, going_on), [], entries if write is toml_list else in_pieces)
+                         for name, config_name, head, write in CONFIG_FILES]
+                # The same over several lines, with a comma after the last subwave.
+                lines = [re.sub(r"\{\s*(.*?)\s*,?\s*\}", lambda form: "{\n        " + re.sub(r",\s*", ",\n        ", form[1]) + ",\n    }", entry)
+                         for entry in entries]
+                in_lines = " ".join(lines).split()
+                forms += [
+                    ("pytest.ini, over several lines", "pytest.ini", "[pytest]\n" + ini_lines(lines, default, going_on), [], in_lines),
+                    ("pyproject.toml [tool.pytest], over several lines", "pyproject.toml",
+                     "[tool.pytest]\nwaves = [\n" + "".join(f'    """{entry}""",\n' for entry in lines) + "]\n", [], lines),
+                    ("pyproject.toml [tool.pytest.ini_options], string over several lines", "pyproject.toml",
+                     '[tool.pytest.ini_options]\nwaves = """\n' + "\n".join(lines) + '"""\n', [], in_lines),
+                    ("pyproject.toml [tool.pytest], a list that is split after the commas", "pyproject.toml",
+                     f"[tool.pytest]\nwaves = {json.dumps(in_pieces)}\n", [], in_pieces),
+                    ("pytest.ini, in quotes", "pytest.ini", "[pytest]\nwaves = " + " ".join(f'"{entry}"' for entry in entries) + "\n", [], entries),
+                    ("-o", "pytest.ini", "[pytest]\n", ["-o", "waves=" + " ".join(entries)], in_pieces),
+                ]
+                for name, config_name, config_text, args, expected in forms:
+                    code, out = run(installed, project(TEST_PLAIN, config_name, config_text), *args)
+                    settings = given(out) if code == 0 else None
+                    how = "whole" if joined(expected) == expected else "in pieces"
+                    check(f"a divided wave from {name}: {how}, and the same waves",
+                          settings is not None and settings[0] == expected and run_order(settings[0]) == order)
 
     print("result:", "all checks passed" if ok else "some checks failed")
     return 0 if ok else 1

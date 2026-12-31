@@ -13,9 +13,10 @@ pytest-waves meets this need.
 Its core goals are:
 
 * Tests are divided into waves, which are sequential stages of execution.
+* A wave can be divided into subwaves, which are sequential stages within it (§2.1).
 * Within each wave, tests are bundled into groups.
 * The tests of a group run one at a time, in order.
-* Different groups of the same wave may run in parallel.
+* Different groups of the same wave, in a divided wave of the same subwave, may run in parallel.
 * The next wave starts only after every group of the previous wave has finished.
 * The same execution rules hold with plain pytest and with pytest-xdist.
 
@@ -47,22 +48,26 @@ The names and the order of the waves are declared in one place, and the declared
 
 The wave is the top-level logical unit: waves structure the whole test run into stages.
 
+A wave can be divided into subwaves, for a stage that itself consists of several steps. The subwaves of a wave are declared with it, in their run order (§4.1), and each test of a divided wave belongs to one of them (§4.2). There are only these two levels: a subwave is not divided any further.
+
+What this document says of waves holds for the subwaves of a wave as well, in their order within the wave, unless it says otherwise. So a subwave does not start before the previous one has finished, and groups of two subwaves never run in parallel.
+
 ### 2.2 Group
 
-A group is an execution unit that bundles tests within a single wave.
+A group is an execution unit that bundles tests within a single wave, in a divided wave within a single subwave.
 
 The core rules for groups are:
 
-* A group belongs to exactly one wave.
+* A group belongs to exactly one wave, in a divided wave to exactly one of its subwaves.
 * The tests of a group run one at a time, in order. Under pytest-xdist, one worker runs all the tests of the group consecutively.
-* Different groups of the same wave may run in parallel.
+* Different groups of the same wave, in a divided wave of the same subwave, may run in parallel.
 * A group is complete when every one of its tests has its final outcome. A test that runs gets its final outcome only after its teardown has finished.
 
 A group is not just a way of categorizing tests; it is the unit that determines the execution order and the scope of parallel execution. A group defines the execution order, not dependencies between its tests. By default, the later tests of a group still run when an earlier test of the same group fails (§5.2); a test author may have a group stop at its first failure instead (§5.6).
 
 ### 2.3 Barrier
 
-A barrier is the synchronization point that marks the end of a wave.
+A barrier is the synchronization point that marks the end of a wave. A divided wave has a barrier after each of its subwaves, and the one after the last subwave marks the end of the wave as well.
 
 The barrier is reached when every group of the current wave is complete. Once it is reached, the next wave is started or blocked, depending on the outcome of the wave (§5.1) and the failure policy (§5).
 
@@ -77,7 +82,7 @@ The purpose of the barrier is to guarantee the completion of the current stage a
 pytest-waves runs tests as follows:
 
 * Waves run in the declared order.
-* Within a wave, several groups may run in parallel.
+* Within a wave, in a divided wave within a subwave, several groups may run in parallel.
 * Within a group, tests run one at a time, in order.
 * When every group of the current wave is complete, the barrier is reached, and the next wave is started or blocked according to the outcome of the wave and the failure policy.
 
@@ -100,7 +105,7 @@ Wave 2 does not start until every group of wave 1 is complete. Once the barrier 
 * Group D: test D1 → test D2
 * Group E: test E1 → test E2
 
-Wave 2 runs by the same rules.
+Wave 2 runs by the same rules. If a wave is divided, each of its subwaves has the structure that a wave has here, and a barrier stands between one subwave and the next.
 
 This structure combines control over the order of tests with parallel execution.
 
@@ -110,17 +115,21 @@ pytest-waves leaves a run alone if the configuration contains none of its settin
 
 ### 4.1 Declaring waves
 
-The names and the order of the waves are declared in one place, and the declared order is the run order.
+The names and the order of the waves are declared in one place, and the declared order is the run order. A divided wave is declared there together with its subwaves, in their run order.
+
+A subwave is named by its wave and a name of its own, with a "/" between them, as in `web/login`. So that such a name has one meaning, neither a divided wave nor a subwave has a "/" in its own name, and beside a divided wave `web` no other wave has a name that begins with `web/`. A wave that is not divided may otherwise have a "/" in its name, and it is an ordinary wave. A wave is declared only once, divided or not, and so is a subwave within its wave. A declaration that breaks one of these rules, or that divides a subwave, is a configuration error, reported during collection.
 
 Assigning a test to a wave name that has not been declared is a configuration error, reported during collection.
 
 ### 4.2 Assigning waves
 
-Test authors assign each test to a wave.
+Test authors assign each test to a wave, in a divided wave to one of its subwaves.
 
 A test without an assigned wave belongs to the default wave, if one is declared. If no default wave is declared, leaving a test without an assigned wave is a configuration error, reported during collection.
 
 Tests without an assigned wave are never given an implicit position. If they were placed first, they would run without any preceding stage; if they were placed last, a failure in an earlier wave would block them as well. Either way risks going against the test author's intent.
+
+Nor is a test given an implicit position among the subwaves of a divided wave. Assigning a test to the divided wave itself, or declaring a divided wave as the default wave, is a configuration error, reported during collection, that names the subwaves. A subwave may be the default wave.
 
 ### 4.3 Forming groups
 
@@ -135,7 +144,7 @@ Tests without an assigned group are grouped by module. The tests of one module t
 
 Some tests are not collected from a module. Another plugin may collect them from a file with a collector of its own that is not a module, such as a linter's check of a module or the tests of a non-Python file, and a hook may add a test that no file holds. Such tests are grouped by their file: the tests of one file that belong to the same wave form one group, which runs consecutively on one worker, in the order pytest determined, as the tests of a module do. A test that no file holds is grouped in the same way, by the path that its node id names, so the tests that a hook adds directly under the session form one such group in each wave, unless the hook gives their node ids paths of their own. The group of a file is not that of the module with the same path, since such tests have no part in the order within the module or in its module-scoped fixtures, for which a module is grouped. Grouping such a test by module or by class groups it by its file. Unless its plugin or a hook assigns it a wave, it belongs to the default wave, like any test without an assigned wave (§4.2).
 
-A group is identified by its wave, its kind and its key. The kind says how the group is formed: by module, by class, by function, by name or by file; the key is the module, the class, the function, the given name or the file, or, for a test that no file holds, the path that its node id names. The same key in different waves, or with another kind, identifies different groups: a group named like a module is not the group of that module, and the group of a file is not that of the module with the same path.
+A group is identified by its wave, its kind and its key. The kind says how the group is formed: by module, by class, by function, by name or by file; the key is the module, the class, the function, the given name or the file, or, for a test that no file holds, the path that its node id names. The same key in different waves, or with another kind, identifies different groups: a group named like a module is not the group of that module, and the group of a file is not that of the module with the same path. In a divided wave, the wave of a group is its subwave, so the tests of one module in two subwaves form two groups, as those in two waves do.
 
 Forming groups determines the execution order, the scope of parallel execution and how far the stop of a group reaches: a test author may have a group stop at its first failure, except a group formed by function (§5.6), and may have a group formed by module or by class be selected only whole (§8.2). It does not automatically provide data sharing between tests or resource management. Belonging to the same group does not by itself guarantee that fixture instances or test data are shared.
 
@@ -151,13 +160,17 @@ A wave has one of the following three outcomes. Blocked follows from the outcome
 
 The tests that count as failures are those whose final outcome is failed or error, including errors in setup and teardown. Skipped tests and expected failures (xfailed) do not count as failures.
 
+A divided wave is blocked if an earlier wave blocks it. Otherwise its outcome is decided once as well, at the barrier after its last subwave: failed if one of its subwaves failed, passed if none did.
+
 ### 5.2 Default policy
 
 If the previous wave passed, the next wave starts. If the previous wave failed, the next wave starts only if continue on failure is enabled for the failed wave (§5.3); otherwise the next wave is blocked. If the previous wave was blocked, the next wave is blocked too. A block therefore extends to every later wave.
 
+In a divided wave, the policy holds level by level. A failed subwave blocks the subwaves after it in its own wave, and that block ends with the wave: whether the next wave starts depends on the outcome of the divided wave as a whole (§5.1). When an earlier wave blocks a divided wave, all its subwaves are blocked.
+
 This policy prevents a later stage from running when an earlier stage did not complete normally.
 
-A failure does not stop the current wave; it runs to the end. The other groups of the same wave keep running, and so do the remaining tests of the same group, unless the group stops at its first failure (§5.6). If a wave stopped as soon as a test failed, which groups had run would depend on timing, and sequential and parallel runs would give different results (§6.4).
+A failure does not stop the current wave, in a divided wave the current subwave; it runs to the end. The other groups in it keep running, and so do the remaining tests of the same group, unless the group stops at its first failure (§5.6). If a wave stopped as soon as a test failed, which groups had run would depend on timing, and sequential and parallel runs would give different results (§6.4).
 
 To stop the whole run at the first failure, use pytest's `-x` or `--maxfail`. Tests that then do not run are handled as described in §5.4.
 
@@ -166,6 +179,8 @@ A failed test is reported as an ordinary pytest failure.
 ### 5.3 Continue on failure
 
 Test authors may enable continue on failure for individual waves. When a wave with continue on failure fails, the next wave still starts.
+
+In a divided wave, continue on failure is enabled for the wave and for each of its subwaves separately, and each acts on its own level only. Enabled for the wave, it lets the next wave start; within the wave, the subwaves after a failed one stay blocked. Enabled for a subwave, it lets the next subwave start; the wave has failed all the same. Enabled for the last subwave of a wave but not for the wave, it would have no effect where another wave follows, so there it is a configuration error, reported during collection.
 
 Continue on failure only decides whether the next wave proceeds; it does not turn the failure into a success:
 
@@ -194,7 +209,7 @@ If a worker crashes under pytest-xdist, the test that was running is reported as
 
 Test authors may have a group stop at its first failure. Once a test of such a group counts as a failure (§5.1), the remaining tests of the group do not run; they are reported as skipped, and the reason names the test that failed (§5.4).
 
-The stop reaches only its own group, and the other groups of the wave keep running. A group is identified by its wave, its kind and its key (§4.3), so the stop never reaches a group with the same key in another wave, or a group of another kind with the same key. Nor does the stop change the failure policy (§5.2, §5.3): the wave fails as described in §5.1, and the next wave is started or blocked as before.
+The stop reaches only its own group, and the other groups of the wave, in a divided wave of the subwave, keep running. A group is identified by its wave, its kind and its key (§4.3), so the stop never reaches a group with the same key in another wave or subwave, or a group of another kind with the same key. Nor does the stop change the failure policy (§5.2, §5.3): the wave fails as described in §5.1, and the next wave is started or blocked as before.
 
 Stopping a group is the group's counterpart of continue on failure for a wave (§5.3): the test author chooses what a failure of one test does to the rest of its group. It does not make pytest-waves decide dependencies between tests (§7.4). The tests of a group run one at a time, in order, in one process (§2.2, §6.2), so which tests a stop skips depends only on the earlier tests of the same group, and it is the same in sequential and parallel runs (§6.4).
 
@@ -237,7 +252,7 @@ Under pytest-xdist, a worker that has more tests to run does not run its current
 * Parking uses real test items; no dummy tests or barrier tests are added.
 * Time spent waiting does not count toward the duration or the timeout of any test.
 
-The barrier is the synchronization point that marks the end of a wave; parking is how that point is enforced under pytest-xdist. Sequential runs do not need parking.
+The barrier is the synchronization point that marks the end of a wave; parking is how that point is enforced under pytest-xdist. A worker parks on a later subwave of the current wave as it does on a later wave. Sequential runs do not need parking.
 
 ### 6.4 Consistent execution rules
 
@@ -245,7 +260,7 @@ Sequential and parallel runs work differently but satisfy the same ordering cons
 
 * Waves start in the declared order, and no test of a later wave starts before the barrier of the earlier wave is reached.
 * The tests of a group run one at a time, in the order pytest determined.
-* Within a wave, neither the order in which groups start nor the order in which they finish is guaranteed.
+* Within a wave, in a divided wave within a subwave, neither the order in which groups start nor the order in which they finish is guaranteed.
 
 Given the same test outcomes, the wave outcomes, the extent of blocking, the tests that a stopped group skips and what the reports say about the waves, the groups and the skips of the tests (§7.1) do not depend on the execution mode either, and a run with collection errors runs no test in either mode (§5.4). In other words, waves and groups mean the same thing in every execution environment.
 
@@ -260,9 +275,9 @@ pytest-waves keeps pytest's test identification and its standard result reportin
 * pytest's usual reporting and result gathering are kept.
 * The reporting hooks and result formats that other pytest plugins use are not changed.
 
-pytest-waves tells tests and groups apart by the node ids that pytest gives them. pytest can give two files the same node id, as it does for some files outside its root directory. The tests of such files cannot be run in waves, so in a run that pytest-waves takes part in (§4, §8.3), two files with the same node id are a configuration error, reported during collection. Two selected tests with the same node id in different groups or waves are a configuration error as well, since pytest-waves could not tell which of the two a result belongs to. After pytest-waves has put the tests in order at the end of the collection, a hook can still add a test to the run, give a test a node id that no test of its group has, or put it in a place that is not its group's. Then the wave of a test may not be known, or the waves and groups may no longer run in their order. So the run ends with a configuration error when a hook adds a test or puts one in such a place before the first test starts, or gives one such a node id before the run loop begins (a wrapper or a tryfirst hook of `pytest_runtestloop` can still come before that). A new test that a hook adds to the run only later is the same error when it starts, and the run ends before it. A node id that changes later is no configuration error, since pytest-waves knows the test by then whatever its node id is. In a sequential run, a plugin can also start the tests in an order of its own. Then the waves do not hold, so the run ends with a configuration error at the first test that shows it: one that starts while a test of an earlier wave has not run yet, or after a test of a later wave. A test that has run may start again, and one that has been taken out of the run before it started is not waited for. In a parallel run pytest-waves hands out the tests itself. Where another plugin or a hook has pytest-xdist hand them out in a way of its own instead, the waves do not hold either, so the run ends with a configuration error before any test runs. Where a plugin collects tests while the tests run, their order is that of the plugin.
+pytest-waves tells tests and groups apart by the node ids that pytest gives them. pytest can give two files the same node id, as it does for some files outside its root directory. The tests of such files cannot be run in waves, so in a run that pytest-waves takes part in (§4, §8.3), two files with the same node id are a configuration error, reported during collection. Two selected tests with the same node id in different groups, waves or subwaves are a configuration error as well, since pytest-waves could not tell which of the two a result belongs to. After pytest-waves has put the tests in order at the end of the collection, a hook can still add a test to the run, give a test a node id that no test of its group has, or put it in a place that is not its group's. Then the wave of a test may not be known, or the waves and groups may no longer run in their order. So the run ends with a configuration error when a hook adds a test or puts one in such a place before the first test starts, or gives one such a node id before the run loop begins (a wrapper or a tryfirst hook of `pytest_runtestloop` can still come before that). A new test that a hook adds to the run only later is the same error when it starts, and the run ends before it. A node id that changes later is no configuration error, since pytest-waves knows the test by then whatever its node id is. In a sequential run, a plugin can also start the tests in an order of its own. Then the waves do not hold, so the run ends with a configuration error at the first test that shows it: one that starts while a test of an earlier wave or subwave has not run yet, or after a test of a later one. A test that has run may start again, and one that has been taken out of the run before it started is not waited for. In a parallel run pytest-waves hands out the tests itself. Where another plugin or a hook has pytest-xdist hand them out in a way of its own instead, the waves do not hold either, so the run ends with a configuration error before any test runs. Where a plugin collects tests while the tests run, their order is that of the plugin.
 
-In a run that pytest-waves takes part in (§4, §8.3), the reports of each test also carry the wave and the group of the test, and the report of a test that pytest-waves skips (§5.4) says why it skips the test, so that tools need not read the reason. This is added to the reports, and nothing that exists in them changes: result formats built from chosen parts of a report, such as JUnit XML, stay as they are, and those that write every part of a report, such as the log of pytest-reportlog, write the addition as well.
+In a run that pytest-waves takes part in (§4, §8.3), the reports of each test also carry the wave and the group of the test, and the report of a test that pytest-waves skips (§5.4) says why it skips the test, so that tools need not read the reason. For a test in a divided wave, the wave is its subwave. The cause of a block within a divided wave is the subwave that failed; for the waves after it, and for their subwaves, it is the divided wave as a whole (§5.2). This is added to the reports, and nothing that exists in them changes: result formats built from chosen parts of a report, such as JUnit XML, stay as they are, and those that write every part of a report, such as the log of pytest-reportlog, write the addition as well.
 
 Beyond this, compatibility with other options or plugins is not guaranteed.
 
@@ -270,17 +285,17 @@ Beyond this, compatibility with other options or plugins is not guaranteed.
 
 pytest-waves controls the execution order of tests and the units of parallel execution.
 
-It makes no separate guarantees about the lifecycle of fixture instances or about data sharing between tests. Fixtures are created and torn down by the rules of pytest and pytest-xdist, and pytest-waves does not tear them down at wave boundaries. A wave boundary is therefore not a fixture lifecycle boundary. If a test and the next test to run belong to the same class, module or package, fixtures of that scope are not torn down, even across a barrier. Under pytest-xdist, a test assigned in advance by parking also counts as the next test to run (§6.3).
+It makes no separate guarantees about the lifecycle of fixture instances or about data sharing between tests. Fixtures are created and torn down by the rules of pytest and pytest-xdist, and pytest-waves does not tear them down at the boundaries of waves or subwaves. Such a boundary is therefore not a fixture lifecycle boundary. If a test and the next test to run belong to the same class, module or package, fixtures of that scope are not torn down, even across a barrier. Under pytest-xdist, a test assigned in advance by parking also counts as the next test to run (§6.3).
 
 In particular, under pytest-xdist even session-scoped fixtures exist separately in each worker process. The same holds for plugins that keep their state in the test process, such as pytest-dependency: in a parallel run they see only the tests of their own worker, and only the tests of one group are certain to run on the same worker (§2.2).
 
-If groups are split finely, or the tests of one class, module or package are split across several waves, fixture instances and teardown timing are not guaranteed to match a plain pytest run. Test authors therefore must not rely on fixtures being shared, or on fixtures being torn down at a particular wave boundary.
+If groups are split finely, or the tests of one class, module or package are split across several waves or subwaves, fixture instances and teardown timing are not guaranteed to match a plain pytest run. Test authors therefore must not rely on fixtures being shared, or on fixtures being torn down at a particular wave boundary.
 
 If tests need to share data or resources, test authors manage this themselves with external storage, files, a database or dedicated fixtures. The only thing the barrier guarantees is the execution order: a later wave starts after the earlier wave has finished. Storing and sharing data is up to the test author.
 
 ### 7.3 Exclusive resources
 
-For tests that cannot use the same external resource at the same time, test authors prevent concurrent execution by putting the tests in the same group or in different waves. Even across waves, a resource held by a fixture stays held until that fixture is torn down (§7.2).
+For tests that cannot use the same external resource at the same time, test authors prevent concurrent execution by putting the tests in the same group or in different waves or subwaves. Even across waves, a resource held by a fixture stays held until that fixture is torn down (§7.2).
 
 This exclusivity holds only within a single pytest run. pytest-waves does not control resource use by tests that run in a separate pytest process or on another machine.
 
@@ -310,12 +325,12 @@ pytest-waves provides a way to print the plan of waves and groups without runnin
 
 The plan shows:
 
-* The waves in run order, and for each wave whether continue on failure is enabled
-* The groups of each wave, whether each group stops at its first failure (§5.6) and whether it may be selected only whole (§8.2), and the tests of each group
+* The waves in run order, a divided wave with all its subwaves under it, and for each wave and each subwave whether continue on failure is enabled
+* The groups of each wave or subwave, whether each group stops at its first failure (§5.6) and whether it may be selected only whole (§8.2), and the tests of each group
 
 ### 8.2 Partial runs
 
-pytest's test selection (`-k`, `-m`, node ids and so on) may be used to run only some of the tests. The wave order and the failure policy still apply, and the stop of a group follows its selected tests (§5.6). A wave with no selected tests counts as passed unless it is blocked (§5.1).
+pytest's test selection (`-k`, `-m`, node ids and so on) may be used to run only some of the tests. The wave order and the failure policy still apply, and the stop of a group follows its selected tests (§5.6). A wave or a subwave with no selected tests counts as passed unless it is blocked (§5.1).
 
 Test authors may have a group formed by module or by class be selected only whole. A selection that includes some of its tests but not all of them is then a configuration error, reported during collection, whatever made the selection; the error names the group, tests left out and how to run the whole group. A selection that leaves out the whole group is not an error. A group may both stop at its first failure and be selected only whole. Asking for it on a group formed by name, by function or by file is a configuration error as well: the other modules of a named group may not be collected at all, so its partial selection could not be seen, and a group formed by function holds a single test or separate parametrized cases (§5.6).
 
@@ -333,11 +348,11 @@ This is for running tests regardless of their wave layout, or for finding out wh
 
 pytest-waves is built on the following principles:
 
-1. A simple execution model: test execution is organized around waves, groups and barriers.
-2. A clear execution order: waves proceed in the declared order, and the tests of a group run one at a time, in order.
-3. Limited parallelism: only different groups of the same wave are candidates for parallel execution.
-4. Explicit stage transitions: the next wave starts only when every group of the current wave is complete and the failure policy lets the run proceed.
-5. Safe worker waiting: parking assigns a real test in advance and makes it wait until the wave it belongs to starts or is blocked.
+1. A simple execution model: test execution is organized around waves, groups and barriers, and a wave can be divided into subwaves.
+2. A clear execution order: waves, and the subwaves of a wave, proceed in the declared order, and the tests of a group run one at a time, in order.
+3. Limited parallelism: only different groups of the same wave, in a divided wave of the same subwave, are candidates for parallel execution.
+4. Explicit stage transitions: the next wave or subwave starts only when every group of the current one is complete and the failure policy lets the run proceed.
+5. Safe worker waiting: parking assigns a real test in advance and makes it wait until the wave or subwave it belongs to starts or is blocked.
 6. Consistent execution rules: sequential runs and parallel runs with pytest-xdist follow the same execution rules.
 7. Preserved failures: even when the next wave proceeds, test outcomes and the exit code are not changed.
 8. Complete outcomes: except when the run is cut short, every selected test has exactly one final outcome.
