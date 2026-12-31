@@ -41,7 +41,9 @@ What it checks
        shows one in a toml and in an ini block, which give the same settings;
        and from every configuration file, over several lines, in quotes and
        with -o, pytest gives the entry whole or in pieces, which are the same
-       waves once the pieces are joined
+       waves once the pieces are joined.  The configuration errors of
+       pytest-waves itself, as web/extra beside a divided web, are for the
+       test that runs these blocks with the plugin
 """
 from __future__ import annotations
 
