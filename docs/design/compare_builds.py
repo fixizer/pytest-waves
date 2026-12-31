@@ -19,32 +19,39 @@ What differs by nature
       of the build and, for the files that the sdist takes from the tree, the
       modes that they have there
     - in the wheel, the line Generator of WHEEL, where both name setuptools,
-      and the line of WHEEL in RECORD, which has to differ exactly when WHEEL
-      does
+      and with it the line of WHEEL in RECORD, which gives the hash and the
+      size of WHEEL
 
 What it compares
     The names of the two files and, in each of them, the list of the members,
     a name that comes twice, the contents, the kind of a member, the target of
     a link and the executable bit of a file.  A file has that bit if anybody
     may execute it, since the umask can take it from the group and the others.
+    In each of the two wheels, whether the line of WHEEL in RECORD gives the
+    hash and the size of WHEEL: that line may differ, so nothing else would
+    show a wrong one.
 
 What it does not look at
     The order of the members, how they are packed (compression, comments,
     extra fields and other headers), the setuid, setgid and sticky bits, and
-    what stands in an archive outside of its members.
+    what stands in an archive outside of its members, but for what stands
+    behind the end of the sdist (exit code 2).
 
 Exit codes
     0   Only that differs which differs by nature.
     1   Anything else that it compares differs, or anything stands beside the
         two files in BUILT, since the workflow uploads all that its artifact
         holds.
-    2   It cannot compare: a file is missing or cannot be read, anything but
-        a file SHA256SUMS stands beside the two files in KEPT, or a file is
-        the same on both sides, byte for byte.  The times of two builds
-        differ, so the same file was given twice then.  2 goes before 1.
+    2   It cannot compare: it was not given two directories, a file is missing
+        or cannot be read (an sdist also where anything stands behind its end
+        that is no further gzip part), anything but SHA256SUMS stands beside
+        the two files in KEPT, or a file is the same on both sides, byte for
+        byte.  The times of two builds differ, so the same file was given
+        twice then.  2 goes before 1.
 """
 from __future__ import annotations
 
+import base64
 import collections
 import hashlib
 import io
@@ -78,7 +85,8 @@ class Member(NamedTuple):
 
 
 def read_wheel(data: bytes) -> list[tuple[str, Member]]:
-    kinds = {0: "file", stat.S_IFREG: "file", stat.S_IFDIR: "directory", stat.S_IFLNK: "symbolic link"}
+    # A member without a type (0) is no "file" here: pip never makes it executable, whatever its mode says.
+    kinds = {stat.S_IFREG: "file", stat.S_IFDIR: "directory", stat.S_IFLNK: "symbolic link"}
     members = []
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         for info in archive.infolist():
@@ -92,15 +100,14 @@ def read_wheel(data: bytes) -> list[tuple[str, Member]]:
 
 def read_sdist(data: bytes) -> list[tuple[str, Member]]:
     # tarfile takes a file that is cut off behind the end mark of the archive for a whole one.
+    # What stands behind the end of its gzip part has to be a further part: pip reads one behind zero bytes as well.
     unpacked = b""
-    while True:
+    while data:
         stream = zlib.decompressobj(wbits=31)
         unpacked += stream.decompress(data)
         if not stream.eof:
             raise EOFError("the file is cut off")
         data = stream.unused_data
-        if not data.startswith(b"\x1f\x8b"):  # no further part, as gzip itself reads it
-            break
     members = []
     with tarfile.open(fileobj=io.BytesIO(unpacked), mode="r:") as archive:
         for info in archive.getmembers():
@@ -120,12 +127,23 @@ READERS = {".whl": read_wheel, ".tar.gz": read_sdist}
 def first_difference(old: bytes, new: bytes) -> str:
     pairs = itertools.zip_longest(old.split(b"\n"), new.split(b"\n"))
     number, pair = next((number, pair) for number, pair in enumerate(pairs, 1) if pair[0] != pair[1])
-    kept, built = ("no such line" if line is None else repr(line[:100]) for line in pair)
-    return f"first in line {number}, {kept} in the kept file and {built} in the built one"
+    # A line can be long, so the part around the first byte that differs is shown.
+    byte = 0 if None in pair else sum(1 for _ in itertools.takewhile(lambda two: two[0] == two[1], zip(*pair)))
+    kept, built = ("no such line" if line is None else repr(line[max(byte - 40, 0):byte + 60]) for line in pair)
+    return f"first in line {number} at byte {byte + 1}, {kept} in the kept file and {built} in the built one"
 
 
 def lines_of(pattern: re.Pattern[bytes], text: bytes) -> list[bytes]:
     return [line for line in text.split(b"\n") if pattern.fullmatch(line)]
+
+
+def right_lines(name: str, content: bytes) -> list[bytes]:
+    """The lines of RECORD that are right for a name and its content, one for each hash that a wheel can give."""
+    lines = []
+    for algorithm in "sha256", "sha384", "sha512":
+        digest = base64.urlsafe_b64encode(hashlib.new(algorithm, content).digest()).rstrip(b"=")
+        lines.append(b"%s,%s=%s,%d" % (name.encode(), algorithm.encode(), digest, len(content)))
+    return lines
 
 
 def differ_only_in(pattern: re.Pattern[bytes], old: bytes, new: bytes) -> bool:
@@ -139,17 +157,17 @@ def natural_contents(old: dict[str, Member], new: dict[str, Member], wrong: list
     natural = {}
     for wheel in filter(WHEEL.fullmatch, old.keys() & new.keys()):
         a, b = old[wheel].content, new[wheel].content
-        if a == b:
-            continue
-        if differ_only_in(GENERATOR, a, b):
+        if a != b and differ_only_in(GENERATOR, a, b):
             lines = " and ".join(line.decode(errors="replace") for text in (a, b) for line in lines_of(GENERATOR, text))
             natural[wheel] = f"the line Generator of WHEEL, {lines}"
         record = wheel.removesuffix("WHEEL") + "RECORD"
         of_wheel = re.compile(re.escape(wheel.encode()) + rb",.*")
-        a, b = (side[record].content if record in side else b"" for side in (old, new))
-        if lines_of(of_wheel, a) == lines_of(of_wheel, b):
-            wrong.append(f"{wheel!r} differs, but not its line in {record!r}")
-        elif differ_only_in(of_wheel, a, b):
+        records = [members[record].content if record in members else b"" for members in (old, new)]
+        for side, text, content in ("kept", records[0], a), ("built", records[1], b):
+            found = lines_of(of_wheel, text)
+            if len(found) != 1 or found[0] not in right_lines(wheel, content):
+                wrong.append(f"{record!r} does not give the hash and the size of {wheel!r} in the {side} file")
+        if a != b and differ_only_in(of_wheel, *records):
             natural[record] = "the line of WHEEL in RECORD"
     return natural
 
@@ -219,7 +237,7 @@ def main(argv: list[str]) -> int:
             path = directory / files[side]
             try:
                 data[side] = path.read_bytes()
-                print(f"{path}: {len(data[side])} bytes, SHA-256 {hashlib.sha256(data[side]).hexdigest()}")
+                print(f"{side}: {path}, {len(data[side])} bytes, SHA-256 {hashlib.sha256(data[side]).hexdigest()}")
                 members[side] = read(data[side])
             except Exception as error:  # whatever is wrong with the file, it cannot be compared
                 unable.append(f"{path} cannot be read: {type(error).__name__}: {error}")
